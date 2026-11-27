@@ -88,9 +88,6 @@ interface EventItemDao {
     @Query("SELECT * FROM events WHERE `from` >= :fromT AND `from` < :toT AND type is 'EXAM' AND hidden = 0 order by `from` asc")
     fun getExamsDuringSync(fromT: Long, toT: Long): List<EventItem>
 
-    @Query("SELECT * FROM events WHERE `from` < :toT AND `to` > :fromT AND hidden = 0")
-    fun getEventsDurin(fromT: Long, toT: Long): LiveData<List<EventItem>>
-
 
     @Query("SELECT * FROM events WHERE subjectId is :subjectId AND hidden = 0")
     fun getClassesOfSubjectSync(subjectId: String): List<EventItem>

@@ -45,10 +45,6 @@ class SubjectRepository internal constructor(
         return subjectDao.getSubjectById(subjectId)
     }
 
-    fun getSubjectColors(subjectId: String): LiveData<TermSubject> {
-        return subjectDao.getSubjectById(subjectId)
-    }
-
     fun getTeachersInfo(timetableId: String): LiveData<MutableList<TeacherInfo>> {
         return eventItemDao.getTeachersOfTimetable(timetableId).map{
             val result = mutableListOf<TeacherInfo>()
