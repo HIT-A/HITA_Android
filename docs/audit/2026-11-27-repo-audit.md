@@ -1,0 +1,46 @@
+# 仓库审计与修复记录（2026-11-27）
+
+分支 `refactor/repo-audit`（自 `main`），未合并、未推送。范围为整个仓库：`app`、`hitauser`、`component`、`style`、`timetable-core`、`scripts`、`docs` 与构建配置。
+
+本报告的每条发现只有三种状态：**已修复**（附 commit）、**不修**（附理由与影响）、**待验证**（附具体缺口）。P0/P1 条目全部为「已修复」或「不修（不可修证据）」。
+
+## 一、已修复
+
+| # | 级别 | 发现 | 影响 | 修复 |
+|---|---|---|---|---|
+| 1 | P1 | `SubjectDao.getSubjectById` / `TimetableDao.getTimetableById` 声明为**非空** `LiveData`，但 Room 单行查询无行时投递 `null`（生成的 `SubjectDao_Impl` 存在 `_result = null` 分支） | 非空类型让 Kotlin 把调用方判空视为恒真并从字节码移除：删除课程后 `SubjectViewModel.subjectObserver` 的 `subject != null` 消失，观察器直接解引用即 NPE；同页课表观察器同样失效 | `a76681f8` 按 Room 契约把两条单行观察链改为可空，并对齐 `SubjectPageInputs`、`SubjectViewModel`、`EventItemViewModel`、`TimetableDetailViewModel` |
+| 2 | P1 | `CourseReminderWorker` / `ExamReminderWorker` 是自调度的一次性链，`doWork` 内任一异常会让 WorkManager 判失败且不重跑 | 一轮数据库或通知异常即永久断链，用户此后收不到课程/考试提醒，且无任何恢复入口 | `fix/reminder-chain` 提交：`doWork` 包住整轮计算，异常时按默认间隔重排下一次；重抛 `CancellationException` |
+| 3 | P1 | `CourseReminderWorker.getTodayEventsSync` 只把时、分归零，秒/毫秒沿用当前时刻，今日窗口起点落在 `00:00:00.345` | 恰好在 `00:00` 开始的事件（跨天事件、手填 0 点）被排除在「今天」之外；桌面小组件与今日页共用该窗口 | `c46d31e5` 抽出 `todayWindow()` 一并清零秒/毫秒 |
+| 4 | P1 | `UserLocal.setGender` 写成 `if (gender == "MALE") MALE else FEMALE` | 设置页提供「其他」，保存 `OTHER` 后每次读取都被改写成 `FEMALE`，用户选择被永久覆盖且无法察觉 | `7c0401f0` 显式映射 MALE/FEMALE/OTHER，未知值仍回退 FEMALE；同步修正把该缺陷当契约的既有测试 |
+| 5 | P2 | `CourseReminderStore.getReminderMinutes()` 直接 `leads.first()` | 提前量档位缺失时抛 `NoSuchElementException` 进入设置页 | `69649b4d` 改为 `firstOrNull() ?: DEFAULT_LEAD_MINUTES` |
+| 6 | P2 | `AdditionalWebSource` 讲座条目解析对缺失字段整条 `return null` | 单条讲座缺字段会让整页列表少数据；对爬取型来源应尽量保留条目 | `71cca87d` 缺字段降级为空串，只丢失该字段 |
+| 7 | P2 | 时间/日期格式化使用设备默认 `Locale`（`SimpleDateFormat`、`String.format`） | 泰语（佛历）等区域会输出 `2569` 这类年份、阿拉伯语区域输出阿拉伯-印度数字，污染机器可读的课表时间与日期 | `6742d32e` 机器可读格式固定 `Locale.ROOT`；用户可见显示格式保持本地化 |
+| 8 | P2 | `PopUpCheckableList.setListData` 把 `MutableList<ItemData<T>>` 强转成 `ArrayList<ItemData<T?>>` | 依赖具体实现类的 unchecked cast，类型参数不一致 | `a6d4f574` 直接构造本类型列表，行为不变 |
+| 9 | P2 | `SubjectRepository.getSubjectColors` 与 `getSubjectById` 实现相同；`EventItemDao.getEventsDurin` 是 `getEventsDuringSync` 的拼写副本 | 零调用方的重复声明，误导后续维护 | `772d53fc` 删除 |
+| 10 | P2 | `TimetableRepository.getTimetableByEasCode`、`getRecentTimetable`、`TimetableDao.getTimetableByEASCode`、`getTimetableClosestToTimestamp` 均无调用方；`getCurrentWeekOfTimetable(null)` 还先观察一张必然为空的课表再返回常量 1 | 死代码 + 一次无意义 Room 观察 | 本轮提交：删除死方法，`termItem == null` 直接返回 `MutableLiveData(1)` |
+
+## 二、不修
+
+| # | 发现 | 理由 |
+|---|---|---|
+| 1 | `LocalUserRepository.getLoggedInUser()` 返回非空 `UserLocal`，未登录时字段全为 null | 契约由 `isValid()` 承担，全部调用方在读取前已判空；改为可空会波及 hitauser 全部调用方，属接口契约变更，超出「只修缺陷」边界 |
+| 2 | `TimetableAgentEngine` / `SubjectReadmeAgentEngine` 与聊天 `ReActTool` 两套工具接口并存 | 二者是可复用领域引擎与聊天会话层的分层，不是重复实现；合并会改变架构 |
+| 3 | `EventEditHistoryStore` 等 `RoomDatabase.withTransaction` 内部分支的编译器告警（条件恒真/恒假） | 告警来自 Room 生成代码与 Kotlin 空类型推断的交互，当前分支防护无害；修改需重构事务边界，风险高于收益 |
+| 4 | `gradle/libs.versions.toml` 依赖版本 | 无已确认 CVE 证据，按边界清单不动 |
+| 5 | 已发布 Room schema JSON（`app/schemas/`） | 只能新增，历史 schema 是升级测试的输入 |
+| 6 | `README.md` 与其它文档中的版本徽标、「最新版本」文字 | 本轮为本地测试包，正式版本仍是 3.3.1，文档保持 3.3.1 |
+
+## 三、待验证
+
+| # | 项 | 缺口 |
+|---|---|---|
+| 1 | 单行 LiveData 可空化（#1） | 需真机删除课程、删除课表后确认详情页不再崩溃；本轮只做编译与 JVM 测试 |
+| 2 | 提醒链异常防护（#2） | 需真机注入异常或断网观察下一轮是否重排；无可用自动化注入点 |
+| 3 | 性别「其他」往返（#4） | `UserPreferenceSourceInstrumentedTest` 需真机/模拟器执行 |
+| 4 | 机器可读格式固定 `Locale.ROOT`（#7） | 需把设备语言切到泰语/阿拉伯语确认课表时间不错乱 |
+
+## 四、验证口径
+
+- 静态审查为主，逐条读实现、调用方与生成代码；关键结论用 `javap` 反编译字节码、读取 Room 生成的 DAO 实现确认。
+- 门禁命令见仓库 `CLAUDE.md`：`./gradlew assembleDebug`、`./gradlew testDebugUnitTest`、`:timetable-core:test`、`:timetable-core:jar`、`python3 scripts/check_repository.py`、`./code_consistency_check.sh`、`./project_health_check.sh`。
+- 本轮版本号：代码内 `appVersionNameValue = 3.3.2`（本地测试包用），文档保持正式版 3.3.1。
