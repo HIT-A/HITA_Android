@@ -386,19 +386,12 @@ class TimetableRepository @Inject internal constructor(
         return emptyList()
     }
 
-    fun getTimetableByEasCode(code: String): LiveData<Timetable?> {
-        return timetableDao.getTimetableByEASCode(code)
-    }
-
     /**
      * 获得某学期（本地可能没有）的当前周数
      */
     fun getCurrentWeekOfTimetable(termItem: TermItem?): LiveData<Int> {
-        if (termItem == null) {
-            return MTransformations.map(timetableDao.getTimetableByEASCode("")) {
-                1
-            }
-        }
+        // 没有学期时周数恒为 1，无需再观察一张必然为空的课表。
+        if (termItem == null) return MutableLiveData(1)
         val token = easPreferenceSource.getEasToken()
         val preferredCode = EASTimetableCode.of(token.campus, termItem, token.stutype)
         val legacyCode = termItem.getCode()
@@ -429,10 +422,6 @@ class TimetableRepository @Inject internal constructor(
             preferredCode,
             legacyCode,
         )?.getWeekNumber(System.currentTimeMillis()) ?: 1
-    }
-
-    fun getRecentTimetable(): LiveData<Timetable?> {
-        return timetableDao.getTimetableClosestToTimestamp(System.currentTimeMillis())
     }
 
     fun getTimetableCount(): LiveData<Int> {

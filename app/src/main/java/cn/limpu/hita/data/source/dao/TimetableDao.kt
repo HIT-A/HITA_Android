@@ -14,9 +14,6 @@ interface TimetableDao {
     @Query("SELECT * FROM timetable WHERE code is :easCode")
     fun getTimetableByEASCodeSync(easCode: String): Timetable?
 
-    @Query("SELECT * FROM timetable WHERE code is :easCode")
-    fun getTimetableByEASCode(easCode: String): LiveData<Timetable?>
-
     @Query(
         """
         SELECT * FROM timetable
@@ -106,9 +103,6 @@ interface TimetableDao {
      * 这个查询用于“没有显式选择课表”时的兜底，例如考试导入选择目标课表。
      * SQL 保持旧实现不动；如需增强排序规则，应在 Repository 包装新方法。
      */
-    @Query("SELECT * from timetable where (:ts-startTime in (select min(:ts-startTime) from timetable where :ts>startTime)) limit 1")
-    fun getTimetableClosestToTimestamp(ts: Long): LiveData<Timetable?>
-
     @Query("SELECT * from timetable where (:ts-startTime in (select min(:ts-startTime) from timetable where :ts>startTime)) limit 1")
     fun getTimetableClosestToTimestampSync(ts: Long): Timetable?
 
