@@ -18,6 +18,7 @@ import java.net.SocketTimeoutException
 import org.json.JSONObject
 import java.time.LocalDate
 import java.time.ZoneId
+import java.util.Locale
 import java.util.concurrent.TimeUnit
 
 /**
@@ -242,7 +243,7 @@ internal class SilentPodClient(
                 '\n' -> append("\\n")
                 '\r' -> append("\\r")
                 '\t' -> append("\\t")
-                else -> if (ch.code < 0x20) append(String.format("\\u%04x", ch.code)) else append(ch)
+                else -> if (ch.code < 0x20) append(String.format(Locale.ROOT, "\\u%04x", ch.code)) else append(ch)
             }
         }
     }

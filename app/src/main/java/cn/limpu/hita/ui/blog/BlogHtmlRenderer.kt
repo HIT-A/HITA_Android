@@ -2,6 +2,7 @@ package cn.limpu.hita.ui.blog
 
 import android.graphics.Color
 import cn.limpu.hita.data.model.blog.BlogArticle
+import java.util.Locale
 
 object BlogHtmlRenderer {
     fun wrap(
@@ -122,10 +123,11 @@ object BlogHtmlRenderer {
         val g = Color.green(color)
         val b = Color.blue(color)
         val a = Color.alpha(color)
+        // CSS 只认 ASCII 数字：跟随系统区域（ar/th）会写出阿拉伯-印度数字或逗号小数点。
         return if (a >= 255) {
-            String.format("#%02X%02X%02X", r, g, b)
+            String.format(Locale.ROOT, "#%02X%02X%02X", r, g, b)
         } else {
-            String.format("rgba(%d,%d,%d,%.3f)", r, g, b, a / 255f)
+            String.format(Locale.ROOT, "rgba(%d,%d,%d,%.3f)", r, g, b, a / 255f)
         }
     }
 

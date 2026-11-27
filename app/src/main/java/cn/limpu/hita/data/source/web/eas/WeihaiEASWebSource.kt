@@ -717,7 +717,7 @@ class WeihaiEASWebSource internal constructor(
                 val year = dateMatch.groupValues[1].toInt()
                 val month = dateMatch.groupValues[2].toInt()
                 val day = dateMatch.groupValues[3].toInt()
-                exam.examDate = String.format("%04d-%02d-%02d", year, month, day)
+                exam.examDate = String.format(Locale.ROOT, "%04d-%02d-%02d", year, month, day)
             }
 
             if (timeMatch != null) {

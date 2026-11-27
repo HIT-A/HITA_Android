@@ -18,8 +18,10 @@ object ExamEventMapper {
             if (times.size != 2) return null
 
             val zone = java.util.TimeZone.getTimeZone(zoneId)
-            val dateFormat = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault())
-            val timeFormat = SimpleDateFormat("HH:mm", Locale.getDefault())
+            // 机器可读格式不能跟随系统区域：th_TH 等布里历区域会把 2026 解析成 1483 年，
+            // 考试倒计时与考前提醒随之静默丢失。
+            val dateFormat = SimpleDateFormat("yyyy-MM-dd", Locale.ROOT)
+            val timeFormat = SimpleDateFormat("HH:mm", Locale.ROOT)
             dateFormat.timeZone = zone
             timeFormat.timeZone = zone
             val parsedDate = parseStrict(dateFormat, date) ?: return null

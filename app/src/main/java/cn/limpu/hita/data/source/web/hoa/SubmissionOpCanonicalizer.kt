@@ -1,5 +1,7 @@
 package cn.limpu.hita.data.source.web.hoa
 
+import java.util.Locale
+
 /**
  * 把一条投稿操作序列化成稳定文本，用于派生幂等键。
  *
@@ -65,7 +67,7 @@ object SubmissionOpCanonicalizer {
                 '\n' -> append("\\n")
                 '\r' -> append("\\r")
                 '\t' -> append("\\t")
-                else -> if (ch < ' ') append(String.format("\\u%04x", ch.code)) else append(ch)
+                else -> if (ch < ' ') append(String.format(Locale.ROOT, "\\u%04x", ch.code)) else append(ch)
             }
         }
     }

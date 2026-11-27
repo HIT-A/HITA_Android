@@ -666,7 +666,7 @@ class BenbuEASWebSource internal constructor(
         if (parts.size < 2) return null
         val hour = parts[0].toIntOrNull() ?: return null
         val minute = parts[1].toIntOrNull() ?: return null
-        return String.format("%02d:%02d", hour, minute)
+        return String.format(Locale.ROOT, "%02d:%02d", hour, minute)
     }
 
     /** 从 startTime 推算 endTime，默认加 durationMinutes 分钟 */
@@ -677,7 +677,7 @@ class BenbuEASWebSource internal constructor(
         val hour = parts[0].toIntOrNull() ?: return null
         val minute = parts[1].toIntOrNull() ?: return null
         val total = hour * 60 + minute + durationMinutes
-        return String.format("%02d:%02d", total / 60, total % 60)
+        return String.format(Locale.ROOT, "%02d:%02d", total / 60, total % 60)
     }
 
     internal fun mergeAdjacentCourses(
