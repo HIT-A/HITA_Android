@@ -18,6 +18,11 @@
 | 8 | P2 | `PopUpCheckableList.setListData` 把 `MutableList<ItemData<T>>` 强转成 `ArrayList<ItemData<T?>>` | 依赖具体实现类的 unchecked cast，类型参数不一致 | `a6d4f574` 直接构造本类型列表，行为不变 |
 | 9 | P2 | `SubjectRepository.getSubjectColors` 与 `getSubjectById` 实现相同；`EventItemDao.getEventsDurin` 是 `getEventsDuringSync` 的拼写副本 | 零调用方的重复声明，误导后续维护 | `772d53fc` 删除 |
 | 10 | P2 | `TimetableRepository.getTimetableByEasCode`、`getRecentTimetable`、`TimetableDao.getTimetableByEASCode`、`getTimetableClosestToTimestamp` 均无调用方；`getCurrentWeekOfTimetable(null)` 还先观察一张必然为空的课表再返回常量 1 | 死代码 + 一次无意义 Room 观察 | `f014b863` 删除死方法，`termItem == null` 直接返回 `MutableLiveData(1)` |
+| 11 | P2 | `FileProviderUtils` 保留整套「Uri → 文件路径」解析代码（184 行），全仓库零调用方 | 无触发路径的死代码，却暴露任意 URI 路径拼接的维护风险 | `93671402` 删除 |
+| 12 | P2 | `BaseActivity` / `HiltBaseActivity.setToolbarActionBack` 零调用方 | 死代码 | `ad95d4df` 删除 |
+| 13 | P2 | `ShenzhenTimetableWebSource` 保留未被调用的学期起始日期探测 | 死代码，且易被误认为深圳校区的有效数据源 | `c600362e` 删除 |
+| 14 | P2 | 根目录残留已执行完毕的 `migrate_remaining_logs.sh` | 一次性迁移脚本混在仓库根，误导后续维护者 | `a2f33922` 删除 |
+| 15 | P2 | `docs/audit/2026-11-14-ios-android-feature-diff.md` 中今日页代码引用已失效 | 审计文档指向不存在的位置，复核时误导 | `ce11fbae` 修正为现存符号 |
 
 ## 二、不修
 
