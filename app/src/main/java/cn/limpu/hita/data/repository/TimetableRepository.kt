@@ -208,12 +208,7 @@ class TimetableRepository @Inject internal constructor(
      */
     @WorkerThread
     fun getTodayEventsSync(): List<EventItem> {
-        val now = Calendar.getInstance()
-        now.set(Calendar.HOUR_OF_DAY,0)
-        now.set(Calendar.MINUTE,0)
-        val from = now.timeInMillis
-        now.add(Calendar.DATE,1)
-        val to = now.timeInMillis
+        val (from, to) = todayWindow()
         return dedupeDisplayEvents(eventItemDao.getEventsDuringSync(from, to))
             .sortedBy { it.from.time }
     }
@@ -222,14 +217,27 @@ class TimetableRepository @Inject internal constructor(
     @WorkerThread
     fun getTodayEventsSync(timetableIds: List<String>): List<EventItem> {
         if (timetableIds.isEmpty()) return emptyList()
-        val now = Calendar.getInstance()
-        now.set(Calendar.HOUR_OF_DAY,0)
-        now.set(Calendar.MINUTE,0)
-        val from = now.timeInMillis
-        now.add(Calendar.DATE,1)
-        val to = now.timeInMillis
+        val (from, to) = todayWindow()
         return dedupeDisplayEvents(eventItemDao.getEventsDuringForTimetablesSync(from, to, timetableIds))
             .sortedBy { it.from.time }
+    }
+
+    /**
+     * 今天 00:00:00.000 到明天 00:00:00.000（设备本地时区）。
+     *
+     * 必须清掉秒/毫秒：只归零时分会让区间起点落在 00:00:00.345 之类的时刻，
+     * 从而把恰好 00:00 开始的事件（跨天事件、全天事件、手填 0 点）排除在「今天」之外。
+     */
+    private fun todayWindow(): Pair<Long, Long> {
+        val start = Calendar.getInstance().apply {
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+        val from = start.timeInMillis
+        start.add(Calendar.DATE, 1)
+        return from to start.timeInMillis
     }
 
     @WorkerThread
