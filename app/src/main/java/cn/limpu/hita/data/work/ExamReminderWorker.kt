@@ -36,6 +36,17 @@ class ExamReminderWorker(appContext: Context, params: WorkerParameters) : Worker
         if (!store.isEnabled()) return Result.success()
 
         val app = applicationContext as? Application ?: return Result.success()
+        // 自调度链：任何一轮抛异常都会让 WorkManager 判失败且不再重跑，考试提醒随即永久中断。
+        try {
+            runRound(app)
+        } catch (error: Exception) {
+            if (error is kotlinx.coroutines.CancellationException) throw error
+            ExamReminderScheduler.scheduleNextCheck(applicationContext, DEFAULT_RECHECK_DELAY_MS)
+        }
+        return Result.success()
+    }
+
+    private fun runRound(app: Application) {
         val now = System.currentTimeMillis()
         val scopeIds = DisplayScopeResolver(app).currentSync()?.timetableIds.orEmpty()
         val exams = runBlocking {
@@ -57,7 +68,6 @@ class ExamReminderWorker(appContext: Context, params: WorkerParameters) : Worker
             applicationContext,
             next?.delayMs(now) ?: DEFAULT_RECHECK_DELAY_MS,
         )
-        return Result.success()
     }
 
     private fun sendNotification(exam: ReminderEvent) {
@@ -111,10 +121,11 @@ class ExamReminderWorker(appContext: Context, params: WorkerParameters) : Worker
 
     private fun saveSentReminders(ids: Set<String>) {
         val prefs = applicationContext.getSharedPreferences(SP_NAME, Context.MODE_PRIVATE)
+        // Worker 线程上的去重标记无需同步落盘：apply 已保证本进程内后续读取可见。
         prefs.edit()
             .putStringSet(KEY_SENT_IDS, HashSet(ids))
             .putString(KEY_DATE, TimeTools.getDateString(Calendar.getInstance()))
-            .commit()
+            .apply()
     }
 
     private fun EventItem.toReminderEvent() = ReminderEvent(
