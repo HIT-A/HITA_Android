@@ -61,18 +61,21 @@ class UserPreferenceSourceInstrumentedTest {
     }
 
     @Test
-    fun legacyGenderMappingAndAbsentDefaultRemainDistinct() {
+    fun genderValuesRoundTripAndLegacyFallbacksRemainDistinct() {
         IsolatedPreferencesContext().use { context ->
             val source = UserPreferenceSource(context)
             assertEquals(UserLocal.GENDER.MALE, source.localUser.gender)
-            for (stored in listOf("FEMALE", "OTHER", "unknown")) {
+            // 「其他」是设置页可选项，必须原样读回；未知值与 null 仍按历史行为落回 FEMALE/MALE。
+            for (stored in listOf("MALE", "FEMALE", "OTHER")) {
                 source.saveGender(stored)
-                assertEquals(UserLocal.GENDER.FEMALE, UserPreferenceSource(context).localUser.gender)
+                assertEquals(UserLocal.GENDER.valueOf(stored), UserPreferenceSource(context).localUser.gender)
             }
+            source.saveGender("unknown")
+            assertEquals(UserLocal.GENDER.FEMALE, source.localUser.gender)
             source.saveGender(null)
             assertEquals(UserLocal.GENDER.MALE, source.localUser.gender)
             source.saveLocalUser(sampleUser().apply { gender = null })
-            // saveLocalUser persists the string "null"; the old reader maps it to FEMALE.
+            // saveLocalUser persists the string "null"; the reader maps it to FEMALE.
             assertEquals(UserLocal.GENDER.FEMALE, source.localUser.gender)
         }
     }
