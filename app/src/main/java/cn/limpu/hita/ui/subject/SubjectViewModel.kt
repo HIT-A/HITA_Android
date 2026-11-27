@@ -96,8 +96,12 @@ class SubjectViewModel internal constructor(
     }
     private val timetableObserver = Observer<Timetable?> { timetable ->
         val subject = subjectLiveData.value
-        if (subject?.id == subjectController.value && timetable?.id == subject?.timetableId) {
-            mutableScreen.value = screen.value.copy(timetable = timetable)
+        when {
+            subject?.id == subjectController.value && timetable?.id == subject?.timetableId ->
+                mutableScreen.value = screen.value.copy(timetable = timetable)
+            // 课表行被删除时 Room 投递 null；不清空会让页面继续持有已不存在的课表。
+            timetable == null && screen.value.timetable != null ->
+                mutableScreen.value = screen.value.copy(timetable = null)
         }
     }
     private val teachersObserver = Observer<List<String>> {
