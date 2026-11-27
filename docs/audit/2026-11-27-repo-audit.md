@@ -34,6 +34,7 @@
 | 4 | `gradle/libs.versions.toml` 依赖版本 | 无已确认 CVE 证据，按边界清单不动 |
 | 5 | 已发布 Room schema JSON（`app/schemas/`） | 只能新增，历史 schema 是升级测试的输入 |
 | 6 | `README.md` 与其它文档中的版本徽标、「最新版本」文字 | 本轮为本地测试包，正式版本仍是 3.3.1，文档保持 3.3.1 |
+| 7 | 门禁脚本硬编码 `python3`（`code_consistency_check.sh`、`project_health_check.sh`、`README_DEV.md` 复现命令同） | Windows 的 Git Bash 不带 `python3`（实测 `no python3 on PATH`），脚本在任何 PATH 配置下都返回 127/9009；属跨平台脚本可用性问题，改脚本或文档会触碰本轮「不动 CI/脚本约定」边界，故记录不修并给出本机绕行方式（见第四节）。功能修复不受影响 |
 
 ## 三、待验证
 
@@ -53,6 +54,8 @@
 - 实测结果（本机 Windows，JDK 21）：
   - `:app:assembleDebug :app:testDebugUnitTest :hitauser:testDebugUnitTest :component:testDebugUnitTest :style:testDebugUnitTest :timetable-core:test :timetable-core:jar` → BUILD SUCCESSFUL，用时 9m51s。
   - 单测汇总：app 1533 / hitauser 4 / component 7 / timetable-core 57，共 1601 项，0 失败 0 错误 1 跳过。`style` 无 JVM 测试源（NO-SOURCE），不计为测试证据。
-  - `python3 scripts/check_repository.py` 退出码 0。
-  - 根目录 `app-debug.apk` 已替换为本轮产物：`cn.limpu.hita.diag`、versionCode 2026112712、versionName 3.3.2，sha256 `f053353c…458b6f`。
+  - 门禁脚本实跑（Git Bash 5.3.15）：`code_consistency_check.sh`、`project_health_check.sh` 均输出 `Repository checks passed…` 且退出码 0。
+    - 前提：仓库脚本调用 `python3`，而本机 Git Bash 无此命令（实测 `no python3 on PATH`）。本轮用一次性 PATH shim（`python3` → `/c/Python314/python.exe`）满足脚本约定，未修改仓库文件；shim 已在收尾时删除。
+  - 根目录 `app-debug.apk` 已替换为本轮产物：`cn.limpu.hita.diag`、versionCode 2026112712、versionName 3.3.2，sha256 `f053353c…458b6f`，与 `app/build/outputs/apk/debug/app-debug.apk` 哈希一致；构建时间 18:13 晚于全部源码改动（最晚 17:57）。
+  - 交叉核对：`aapt2 dump badging` 报 `versionName='3.3.2'`；dex 内可见 `C/api/notices?app_id=hita-android&app_version=3.3.2&build=2026112712`。
   - 未执行 `connectedAndroidTest`：本轮无连接设备；上表「待验证」项均属该类。
