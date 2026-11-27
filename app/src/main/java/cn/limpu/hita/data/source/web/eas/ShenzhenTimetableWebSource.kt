@@ -713,34 +713,6 @@ internal class ShenzhenTimetableWebSource(
         return null
     }
 
-    @SuppressLint("SimpleDateFormat")
-    private fun getTermStartDateSyncByKbcx(token: EASToken, term: TermItem): Calendar {
-        val calendar = Calendar.getInstance()
-        calendar.firstDayOfWeek = Calendar.MONDAY
-        try {
-            val weekBody = """{"xn":"${term.yearCode}","xq":"${term.termCode}","zc":"1","type":"json"}"""
-            val weekResp = jsonPost(token, "/app/Kbcx/query", weekBody, "06")
-            val weekJo = JsonUtils.getJsonObject(weekResp.body())
-            val contentArr = weekJo?.optJSONArray("content")
-            val df = SimpleDateFormat("yyyy-MM-dd")
-            if (contentArr != null) {
-                for (i in 0 until contentArr.length()) {
-                    val obj = contentArr.optJSONObject(i) ?: continue
-                    val rqList = obj.optJSONArray("rqList") ?: continue
-                    val firstDay = rqList.optJSONObject(0) ?: continue
-                    val rq = firstDay.optString("RQ")
-                    if (rq.isNotEmpty()) {
-                        val parsed = df.parse(rq)
-                        if (parsed != null) calendar.timeInMillis = parsed.time
-                    }
-                    break
-                }
-            }
-        } catch (_: Exception) {
-        }
-        return calendar
-    }
-
     private fun dayOfWeekFromDate(date: String): Int {
         return try {
             val df = SimpleDateFormat("yyyy-MM-dd", Locale.ROOT)
