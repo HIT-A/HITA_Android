@@ -9,7 +9,7 @@
 | # | 级别 | 发现 | 影响 | 修复 |
 |---|---|---|---|---|
 | 1 | P1 | `SubjectDao.getSubjectById` / `TimetableDao.getTimetableById` 声明为**非空** `LiveData`，但 Room 单行查询无行时投递 `null`（生成的 `SubjectDao_Impl` 存在 `_result = null` 分支） | 非空类型让 Kotlin 把调用方判空视为恒真并从字节码移除：删除课程后 `SubjectViewModel.subjectObserver` 的 `subject != null` 消失，观察器直接解引用即 NPE；同页课表观察器同样失效 | `a76681f8` 按 Room 契约把两条单行观察链改为可空，并对齐 `SubjectPageInputs`、`SubjectViewModel`、`EventItemViewModel`、`TimetableDetailViewModel` |
-| 2 | P1 | `CourseReminderWorker` / `ExamReminderWorker` 是自调度的一次性链，`doWork` 内任一异常会让 WorkManager 判失败且不重跑 | 一轮数据库或通知异常即永久断链，用户此后收不到课程/考试提醒，且无任何恢复入口 | `fix/reminder-chain` 提交：`doWork` 包住整轮计算，异常时按默认间隔重排下一次；重抛 `CancellationException` |
+| 2 | P1 | `CourseReminderWorker` / `ExamReminderWorker` 是自调度的一次性链，`doWork` 内任一异常会让 WorkManager 判失败且不重跑 | 一轮数据库或通知异常即永久断链，用户此后收不到课程/考试提醒，且无任何恢复入口 | `91850267` `doWork` 包住整轮计算，异常时按默认间隔重排下一次；重抛 `CancellationException` |
 | 3 | P1 | `CourseReminderWorker.getTodayEventsSync` 只把时、分归零，秒/毫秒沿用当前时刻，今日窗口起点落在 `00:00:00.345` | 恰好在 `00:00` 开始的事件（跨天事件、手填 0 点）被排除在「今天」之外；桌面小组件与今日页共用该窗口 | `c46d31e5` 抽出 `todayWindow()` 一并清零秒/毫秒 |
 | 4 | P1 | `UserLocal.setGender` 写成 `if (gender == "MALE") MALE else FEMALE` | 设置页提供「其他」，保存 `OTHER` 后每次读取都被改写成 `FEMALE`，用户选择被永久覆盖且无法察觉 | `7c0401f0` 显式映射 MALE/FEMALE/OTHER，未知值仍回退 FEMALE；同步修正把该缺陷当契约的既有测试 |
 | 5 | P2 | `CourseReminderStore.getReminderMinutes()` 直接 `leads.first()` | 提前量档位缺失时抛 `NoSuchElementException` 进入设置页 | `69649b4d` 改为 `firstOrNull() ?: DEFAULT_LEAD_MINUTES` |
@@ -17,7 +17,7 @@
 | 7 | P2 | 时间/日期格式化使用设备默认 `Locale`（`SimpleDateFormat`、`String.format`） | 泰语（佛历）等区域会输出 `2569` 这类年份、阿拉伯语区域输出阿拉伯-印度数字，污染机器可读的课表时间与日期 | `6742d32e` 机器可读格式固定 `Locale.ROOT`；用户可见显示格式保持本地化 |
 | 8 | P2 | `PopUpCheckableList.setListData` 把 `MutableList<ItemData<T>>` 强转成 `ArrayList<ItemData<T?>>` | 依赖具体实现类的 unchecked cast，类型参数不一致 | `a6d4f574` 直接构造本类型列表，行为不变 |
 | 9 | P2 | `SubjectRepository.getSubjectColors` 与 `getSubjectById` 实现相同；`EventItemDao.getEventsDurin` 是 `getEventsDuringSync` 的拼写副本 | 零调用方的重复声明，误导后续维护 | `772d53fc` 删除 |
-| 10 | P2 | `TimetableRepository.getTimetableByEasCode`、`getRecentTimetable`、`TimetableDao.getTimetableByEASCode`、`getTimetableClosestToTimestamp` 均无调用方；`getCurrentWeekOfTimetable(null)` 还先观察一张必然为空的课表再返回常量 1 | 死代码 + 一次无意义 Room 观察 | 本轮提交：删除死方法，`termItem == null` 直接返回 `MutableLiveData(1)` |
+| 10 | P2 | `TimetableRepository.getTimetableByEasCode`、`getRecentTimetable`、`TimetableDao.getTimetableByEASCode`、`getTimetableClosestToTimestamp` 均无调用方；`getCurrentWeekOfTimetable(null)` 还先观察一张必然为空的课表再返回常量 1 | 死代码 + 一次无意义 Room 观察 | `f014b863` 删除死方法，`termItem == null` 直接返回 `MutableLiveData(1)` |
 
 ## 二、不修
 
