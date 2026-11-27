@@ -342,7 +342,7 @@ class TimetableRepository @Inject internal constructor(
         return timetableDao.getTimetables()
     }
 
-    fun getTimetablesById(id: String): LiveData<Timetable> {
+    fun getTimetablesById(id: String): LiveData<Timetable?> {
         return timetableDao.getTimetableById(id)
     }
 

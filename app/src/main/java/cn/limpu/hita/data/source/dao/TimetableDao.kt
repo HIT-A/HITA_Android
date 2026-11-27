@@ -86,7 +86,7 @@ interface TimetableDao {
     fun getDefaultNamedCustomTimetablesSync(defaultName: String): List<Timetable>
 
     @Query("SELECT * FROM timetable WHERE id is :id")
-    fun getTimetableById(id: String): LiveData<Timetable>
+    fun getTimetableById(id: String): LiveData<Timetable?>
 
     @Query("SELECT * FROM timetable WHERE id is :id")
     fun getTimetableByIdSync(id: String): Timetable?

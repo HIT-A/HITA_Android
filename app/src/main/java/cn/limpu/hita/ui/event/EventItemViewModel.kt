@@ -29,7 +29,7 @@ class EventItemViewModel @Inject constructor(
         return@switchMap subjectRepository.getProgressOfSubject(it.subjectId, it.from.time)
     }
 
-    val subjectLiveData: LiveData<TermSubject> = eventItemLiveData.switchMap {
+    val subjectLiveData: LiveData<TermSubject?> = eventItemLiveData.switchMap {
         subjectRepository.getSubjectById(it.subjectId)
     }
 

@@ -11,8 +11,8 @@ internal data class SubjectCampusSnapshot(val campus: EASToken.Campus, val hoaCa
 
 /** The production and component tests use the same ViewModel, observation and write entry points. */
 internal class SubjectPageInputs(
-    val subject: (String) -> LiveData<TermSubject>,
-    val timetable: (String) -> LiveData<Timetable>,
+    val subject: (String) -> LiveData<TermSubject?>,
+    val timetable: (String) -> LiveData<Timetable?>,
     val classes: (String) -> LiveData<List<EventItem>>,
     val teachers: (TermSubject) -> LiveData<List<String>>,
     val tokenChanges: LiveData<EASToken>,

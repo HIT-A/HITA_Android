@@ -53,8 +53,8 @@ class SubjectViewModel internal constructor(
     )
 
     private val subjectController = MutableLiveData<String>()
-    val subjectLiveData: LiveData<TermSubject> = subjectController.switchMap(inputs.subject)
-    val timetableLiveData: LiveData<Timetable> = subjectLiveData.switchMap {
+    val subjectLiveData: LiveData<TermSubject?> = subjectController.switchMap(inputs.subject)
+    val timetableLiveData: LiveData<Timetable?> = subjectLiveData.switchMap {
         if (it == null || it.id != subjectController.value) MutableLiveData() else inputs.timetable(it.timetableId)
     }
     private val sourceReadOnlyLiveData = subjectController.switchMap(inputs.teachingSource)
@@ -71,7 +71,7 @@ class SubjectViewModel internal constructor(
     private val writeNotices = Channel<OwnedNotice>(Channel.BUFFERED)
     val notices = writeNotices.receiveAsFlow().filter { it.version == ownerVersion }.map { it.notice }
 
-    private val subjectObserver = Observer<TermSubject> { subject ->
+    private val subjectObserver = Observer<TermSubject?> { subject ->
         if (subject != null && subject.id == subjectController.value) {
             mutableScreen.value = screen.value.copy(subject = subject.details())
             loadResources(subject)
@@ -94,7 +94,7 @@ class SubjectViewModel internal constructor(
         )
         refreshVisibleClasses()
     }
-    private val timetableObserver = Observer<Timetable> { timetable ->
+    private val timetableObserver = Observer<Timetable?> { timetable ->
         val subject = subjectLiveData.value
         if (subject?.id == subjectController.value && timetable?.id == subject?.timetableId) {
             mutableScreen.value = screen.value.copy(timetable = timetable)

@@ -41,7 +41,7 @@ class SubjectRepository internal constructor(
         return subjectDao.getAllSubjects()
     }
 
-    fun getSubjectById(subjectId: String): LiveData<TermSubject> {
+    fun getSubjectById(subjectId: String): LiveData<TermSubject?> {
         return subjectDao.getSubjectById(subjectId)
     }
 
