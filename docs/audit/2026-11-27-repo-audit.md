@@ -44,3 +44,10 @@
 - 静态审查为主，逐条读实现、调用方与生成代码；关键结论用 `javap` 反编译字节码、读取 Room 生成的 DAO 实现确认。
 - 门禁命令见仓库 `CLAUDE.md`：`./gradlew assembleDebug`、`./gradlew testDebugUnitTest`、`:timetable-core:test`、`:timetable-core:jar`、`python3 scripts/check_repository.py`、`./code_consistency_check.sh`、`./project_health_check.sh`。
 - 本轮版本号：代码内 `appVersionNameValue = 3.3.2`（本地测试包用），文档保持正式版 3.3.1。
+- 基线：本分支自本地 `main`（`89f97e2f`）拉出；本地 `main` 当时已领先 `origin/main`（`34f71ac1`）一个本地提交，属既有状态，本轮未改动 `main`、未合并、未推送。
+- 实测结果（本机 Windows，JDK 21）：
+  - `:app:assembleDebug :app:testDebugUnitTest :hitauser:testDebugUnitTest :component:testDebugUnitTest :style:testDebugUnitTest :timetable-core:test :timetable-core:jar` → BUILD SUCCESSFUL，用时 9m51s。
+  - 单测汇总：app 1533 / hitauser 4 / component 7 / timetable-core 57，共 1601 项，0 失败 0 错误 1 跳过。`style` 无 JVM 测试源（NO-SOURCE），不计为测试证据。
+  - `python3 scripts/check_repository.py` 退出码 0。
+  - 根目录 `app-debug.apk` 已替换为本轮产物：`cn.limpu.hita.diag`、versionCode 2026112712、versionName 3.3.2，sha256 `f053353c…458b6f`。
+  - 未执行 `connectedAndroidTest`：本轮无连接设备；上表「待验证」项均属该类。
