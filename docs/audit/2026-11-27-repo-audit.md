@@ -54,6 +54,7 @@
 - 实测结果（本机 Windows，JDK 21）：
   - `:app:assembleDebug :app:testDebugUnitTest :hitauser:testDebugUnitTest :component:testDebugUnitTest :style:testDebugUnitTest :timetable-core:test :timetable-core:jar` → BUILD SUCCESSFUL，用时 9m51s。
   - 单测汇总：app 1533 / hitauser 4 / component 7 / timetable-core 57，共 1601 项，0 失败 0 错误 1 跳过。`style` 无 JVM 测试源（NO-SOURCE），不计为测试证据。
+  - `:component:testDebugUnitTest :timetable-core:test :timetable-core:jar` 以 `--rerun-tasks` 强制重跑 → BUILD SUCCESSFUL（45s），18:33 重新生成 7 / 57 项报告且全部通过，`timetable-core.jar` 同时产出。
   - 门禁脚本实跑（Git Bash 5.3.15）：`code_consistency_check.sh`、`project_health_check.sh` 均输出 `Repository checks passed…` 且退出码 0。
     - 前提：仓库脚本调用 `python3`，而本机 Git Bash 无此命令（实测 `no python3 on PATH`）。本轮用一次性 PATH shim（`python3` → `/c/Python314/python.exe`）满足脚本约定，未修改仓库文件；shim 已在收尾时删除。
   - 根目录 `app-debug.apk` 已替换为本轮产物：`cn.limpu.hita.diag`、versionCode 2026112712、versionName 3.3.2，sha256 `f053353c…458b6f`，与 `app/build/outputs/apk/debug/app-debug.apk` 哈希一致；构建时间 18:13 晚于全部源码改动（最晚 17:57）。
