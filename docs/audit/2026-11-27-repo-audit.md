@@ -8,7 +8,7 @@
 
 | # | 级别 | 发现 | 影响 | 修复 |
 |---|---|---|---|---|
-| 1 | P1 | `SubjectDao.getSubjectById` / `TimetableDao.getTimetableById` 声明为**非空** `LiveData`，但 Room 单行查询无行时投递 `null`（生成的 `SubjectDao_Impl` 存在 `_result = null` 分支） | 非空类型让 Kotlin 把调用方判空视为恒真并从字节码移除：删除课程后 `SubjectViewModel.subjectObserver` 的 `subject != null` 消失，观察器直接解引用即 NPE；同页课表观察器同样失效 | `a76681f8` 按 Room 契约把两条单行观察链改为可空，并对齐 `SubjectPageInputs`、`SubjectViewModel`、`EventItemViewModel`、`TimetableDetailViewModel` |
+| 1 | P1 | `SubjectDao.getSubjectById` / `TimetableDao.getTimetableById` 声明为**非空** `LiveData`，但 Room 单行查询无行时投递 `null`（生成的 `SubjectDao_Impl` 存在 `_result = null` 分支） | 非空类型让 Kotlin 把调用方判空视为恒真并从字节码移除：删除课程后 `SubjectViewModel.subjectObserver` 的 `subject != null` 消失，观察器直接解引用即 NPE；同页课表观察器同样失效 | `a76681f8` 按 Room 契约把两条单行观察链改为可空，并对齐 `SubjectPageInputs`、`SubjectViewModel`、`EventItemViewModel`、`TimetableDetailViewModel`；设备测试又暴露同源的第二处：课表行被删后页面仍持有已删除的 `Timetable`，已在 `timetableObserver` 收到 `null` 时清空 |
 | 2 | P1 | `CourseReminderWorker` / `ExamReminderWorker` 是自调度的一次性链，`doWork` 内任一异常会让 WorkManager 判失败且不重跑 | 一轮数据库或通知异常即永久断链，用户此后收不到课程/考试提醒，且无任何恢复入口 | `91850267` `doWork` 包住整轮计算，异常时按默认间隔重排下一次；重抛 `CancellationException` |
 | 3 | P1 | `CourseReminderWorker.getTodayEventsSync` 只把时、分归零，秒/毫秒沿用当前时刻，今日窗口起点落在 `00:00:00.345` | 恰好在 `00:00` 开始的事件（跨天事件、手填 0 点）被排除在「今天」之外；桌面小组件与今日页共用该窗口 | `c46d31e5` 抽出 `todayWindow()` 一并清零秒/毫秒 |
 | 4 | P1 | `UserLocal.setGender` 写成 `if (gender == "MALE") MALE else FEMALE` | 设置页提供「其他」，保存 `OTHER` 后每次读取都被改写成 `FEMALE`，用户选择被永久覆盖且无法察觉 | `7c0401f0` 显式映射 MALE/FEMALE/OTHER，未知值仍回退 FEMALE；同步修正把该缺陷当契约的既有测试 |
@@ -40,7 +40,7 @@
 
 | # | 项 | 缺口 |
 |---|---|---|
-| 1 | 单行 LiveData 可空化（#1） | 需真机删除课程、删除课表后确认详情页不再崩溃；本轮只做编译与 JVM 测试 |
+| 1 | 单行 LiveData 可空化（#1） | 已补两条仪器用例 `deletedSubjectRowResetsScreenInsteadOfCrashing`、`deletedTimetableRowDropsScreenTimetableInsteadOfCrashing`，在 API 35 模拟器上直接投递 `null` 覆盖崩溃路径；真实设备删除手势仍需人工点一次 |
 | 2 | 提醒链异常防护（#2） | 需真机注入异常或断网观察下一轮是否重排；无可用自动化注入点 |
 | 3 | 性别「其他」往返（#4） | `UserPreferenceSourceInstrumentedTest` 需真机/模拟器执行 |
 | 4 | 机器可读格式固定 `Locale.ROOT`（#7） | 需把设备语言切到泰语/阿拉伯语确认课表时间不错乱 |
@@ -59,4 +59,11 @@
     - 前提：仓库脚本调用 `python3`，而本机 Git Bash 无此命令（实测 `no python3 on PATH`）。本轮用一次性 PATH shim（`python3` → `/c/Python314/python.exe`）满足脚本约定，未修改仓库文件；shim 已在收尾时删除。
   - 根目录 `app-debug.apk` 已替换为本轮产物：`cn.limpu.hita.diag`、versionCode 2026112712、versionName 3.3.2，sha256 `f053353c…458b6f`，与 `app/build/outputs/apk/debug/app-debug.apk` 哈希一致；构建时间 18:13 晚于全部源码改动（最晚 17:57）。
   - 交叉核对：`aapt2 dump badging` 报 `versionName='3.3.2'`；dex 内可见 `C/api/notices?app_id=hita-android&app_version=3.3.2&build=2026112712`。
-  - 未执行 `connectedAndroidTest`：本轮无连接设备；上表「待验证」项均属该类。
+  - 仪器测试（API 35 / google_apis / x86_64 模拟器，`hita_test` AVD；关闭动画，与 CI 一致）：
+    - `:component:connectedDebugAndroidTest` 7 项、`:hitauser:connectedDebugAndroidTest` 11 项、`:style:connectedDebugAndroidTest` 8 项，全部 0 失败。
+    - `:app:connectedDebugAndroidTest` 全量 **1003 项，0 失败 0 错误**（重启后的干净模拟器，关闭动画）。
+    - 过程记录：首轮全量跑出 988 项、2 项失败（`MainSwipeInstrumentedTest.committedSwipeLeavesExactlyOnePageVisible`、`DeletionHistoryDialogInstrumentedTest.restoredRowDisablesFurtherRestoration`，失败信息为「页面未在超时内切到目标页」的时序断言，与本轮改动无代码引用关系）。重启模拟器、关闭动画后单独重跑这两个类 9 项全部通过，随后全量重跑 1003 项全绿，判定为低内存设备上的时序抖动，非回归。
+    - 新增两条回归用例 `deletedSubjectRowResetsScreenInsteadOfCrashing`、`deletedTimetableRowDropsScreenTimetableInsteadOfCrashing` 已在上述全量运行中通过。
+  - `:style:verifyReleaseResources :style:assembleRelease --rerun-tasks --no-build-cache`（CI `build` job 的最后一步）→ BUILD SUCCESSFUL（1m20s）。
+  - 本机无法执行 `scripts/ci/enable-kvm.sh`（脚本自身限定 Linux），该项属 CI runner 专属，未在本机测试。
+  - 本机内存约束：整机 16GB、测试期间可用常低于 300MB，Gradle 与 Kotlin 守护进程各自 4GB 堆会把宿主压到 OOM（实测产生 `hs_err_pid*.log`）。本轮改用 JDK 21 + `--no-daemon --max-workers=1` + 收敛堆上限后稳定跑完；CI runner 内存充足，不受此限。
