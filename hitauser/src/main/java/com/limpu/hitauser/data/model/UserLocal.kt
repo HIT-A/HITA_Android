@@ -34,8 +34,19 @@ class UserLocal : Serializable {
     var school: String? = null
 
 
+    /**
+     * 解析服务端/本地保存的性别字符串。
+     *
+     * 旧实现写成 `if (gender == "MALE") MALE else FEMALE`：用户选「其他」后写入的是
+     * `OTHER`，下次读取就被改写成 `FEMALE`，设置页显示与实际保存永久不一致。
+     * 解析失败（null / 空串 / 未知值）保留历史行为，落回 FEMALE。
+     */
     fun setGender(gender: String?) {
-        this.gender = if (gender == "MALE") GENDER.MALE else GENDER.FEMALE
+        this.gender = when (gender?.trim()?.uppercase(java.util.Locale.ROOT)) {
+            "MALE" -> GENDER.MALE
+            "OTHER" -> GENDER.OTHER
+            else -> GENDER.FEMALE
+        }
     }
 
     override fun toString(): String {

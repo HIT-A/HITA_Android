@@ -11,7 +11,6 @@ import android.view.WindowManager
 import androidx.annotation.ColorInt
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.app.AppCompatDelegate
-import androidx.appcompat.widget.Toolbar
 import androidx.core.graphics.ColorUtils
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.ViewModel
@@ -125,18 +124,6 @@ abstract class BaseActivity<T : ViewModel, V : ViewBinding> : AppCompatActivity(
             } // Night mode is active, we're using dark theme
         }
 
-    }
-
-    /**
-     * 设置一个带返回按钮的Toolbar
-     * @param toolbar 已经初始化的一个Toolbar
-     */
-    protected fun setToolbarActionBack(toolbar: Toolbar) {
-        //设置为系统支持的ActionBar
-        setSupportActionBar(toolbar)
-        supportActionBar!!.setDisplayHomeAsUpEnabled(true) //左侧添加一个默认的返回图标
-        supportActionBar!!.setHomeButtonEnabled(true) //设置返回键可用
-        toolbar.setNavigationOnClickListener { onBackPressed() }
     }
 
     private fun isLightColor(@ColorInt color: Int): Boolean {

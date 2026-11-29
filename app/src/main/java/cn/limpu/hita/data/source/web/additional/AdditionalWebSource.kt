@@ -34,25 +34,18 @@ class AdditionalWebSource : AdditionalService {
                     val lecture: MutableMap<String, String> = HashMap()
                     val title = x.select("a").text()
                     val link = x.select("a").attr("href")
-                    val host: String = if (x.select("div[class^=lecture_bottom]")
-                            .select("div:contains(人)").size > 0
-                    ) x.select("div[class^=lecture_bottom]")
-                        .select("div:contains(人)")[1].text() else ""
-                    val place: String = if (x.select("div[class^=lecture_bottom]")
-                            .select("div:contains(讲座地点)").size > 0
-                    ) x.select("div[class^=lecture_bottom]")
-                        .select("div:contains(讲座地点)")[1].text() else ""
-                    val time: String = if (x.select("div[class^=lecture_bottom]")
-                            .select("div:contains(讲座时间)").size > 0
-                    ) x.select("div[class^=lecture_bottom]")
-                        .select("div:contains(讲座时间)")[1].text() else ""
+                    // 父容器也命中 :contains，取第 2 个匹配；字段缺失时留空而不是整页失败。
+                    val bottom = x.select("div[class^=lecture_bottom]")
+                    val host = bottom.select("div:contains(人)").getOrNull(1)?.text().orEmpty()
+                    val place = bottom.select("div:contains(讲座地点)").getOrNull(1)?.text().orEmpty()
+                    val time = bottom.select("div:contains(讲座时间)").getOrNull(1)?.text().orEmpty()
 
                     val releaseTime = x.select("[class=date_t]").text()
                     val view = x.select("[class=view]").text()
                     val image = x.select("img").attr("src")
                     val date = x.select("[class=date]").text().replace(" ", "")
                     val cal = try {
-                        val tm = SimpleDateFormat("yyyy-MM-dd").parse(releaseTime)!!
+                        val tm = SimpleDateFormat("yyyy-MM-dd", Locale.ROOT).parse(releaseTime)!!
                         val c = Calendar.getInstance()
                         c.time = tm
                         val month = date.split("月")[0].trim().replace("月", "").toInt()
@@ -86,11 +79,12 @@ class AdditionalWebSource : AdditionalService {
         val ret = MutableLiveData<DataState<Map<String, String>>>()
         Thread {
             val m: MutableMap<String, String> = HashMap()
-            val d = Jsoup.connect("http://www.hitsz.edu.cn$link").get()
             try {
+                val d = Jsoup.connect("http://www.hitsz.edu.cn$link").get()
                 val text = d.select("[class=detail]").select("[class=edittext]").toString()
                 m["text"] = text
-                val time = d.select("[class=tip]")[0].text() + "浏览量"
+                // 页面缺少 tip 节点时不能整条失败：浏览量取不到就留空。
+                val time = d.select("[class=tip]").firstOrNull()?.text().orEmpty() + "浏览量"
                 m["time"] = time
                 ret.postValue(DataState(m))
             } catch (e: Exception) {

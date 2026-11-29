@@ -45,9 +45,10 @@ class PopUpCheckableList<T> : TransparentBottomSheetDialog<DialogBottomCheckable
     }
 
     fun setListData(titles: List<String?>, keys: List<T>): PopUpCheckableList<T> {
-        listRes = ArrayList()
-        for (i in 0 until titles.size.coerceAtMost(keys.size)) {
-            (listRes as ArrayList<ItemData<T?>>).add(ItemData(titles[i], keys[i]))
+        // 直接构造本类型的列表：旧代码把 `MutableList<ItemData<T>>` 强转成
+        // `ArrayList<ItemData<T?>>` 再写入，类型参数不一致，且强转依赖 ArrayList 实现。
+        listRes = ArrayList<ItemData<T>>(minOf(titles.size, keys.size)).apply {
+            for (i in 0 until minOf(titles.size, keys.size)) add(ItemData(titles[i], keys[i]))
         }
         return this
     }

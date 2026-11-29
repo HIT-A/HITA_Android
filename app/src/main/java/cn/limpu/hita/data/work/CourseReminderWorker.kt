@@ -34,6 +34,18 @@ class CourseReminderWorker(appContext: Context, params: WorkerParameters) : Work
         if (!store.isEnabled()) return Result.success()
 
         val app = applicationContext as? Application ?: return Result.success()
+        // 这是一条自调度的一次性链：doWork 抛异常会被 WorkManager 标记为失败且不再重跑，
+        // 之后整条链就断了，用户会永久收不到课程提醒。任何一轮的意外失败都必须继续排下一次。
+        try {
+            runRound(app, store)
+        } catch (error: Exception) {
+            if (error is kotlinx.coroutines.CancellationException) throw error
+            CourseReminderScheduler.scheduleNextCheck(applicationContext, DEFAULT_RECHECK_DELAY_MS)
+        }
+        return Result.success()
+    }
+
+    private fun runRound(app: Application, store: CourseReminderStore) {
         val rules = store.rules()
         val now = System.currentTimeMillis()
         val scopeIds = DisplayScopeResolver(app).currentSync()?.timetableIds.orEmpty()
@@ -62,7 +74,6 @@ class CourseReminderWorker(appContext: Context, params: WorkerParameters) : Work
             applicationContext,
             next?.delayMs(now) ?: DEFAULT_RECHECK_DELAY_MS,
         )
-        return Result.success()
     }
 
     private fun sendNotification(event: ReminderEvent, reminder: ReminderDue) {
@@ -139,7 +150,7 @@ class CourseReminderWorker(appContext: Context, params: WorkerParameters) : Work
         prefs.edit()
             .putStringSet(KEY_SENT_IDS, HashSet(ids))
             .putString(KEY_DATE, TimeTools.getDateString(Calendar.getInstance()))
-            .commit()
+            .apply()
     }
 
     private fun EventItem.toReminderEvent() = ReminderEvent(

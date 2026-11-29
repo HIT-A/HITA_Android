@@ -80,7 +80,7 @@ internal class ShenzhenTimetableWebSource(
             val weekResp = checkedJsonPost(token, "/app/Kbcx/query", weekBody, "06")
             val weekJo = JsonUtils.getJsonObject(weekResp.body())
             val contentArr = weekJo?.optJSONArray("content")
-            val df = SimpleDateFormat("yyyy-MM-dd")
+            val df = SimpleDateFormat("yyyy-MM-dd", Locale.ROOT)
             if (contentArr != null) {
                 for (i in 0 until contentArr.length()) {
                     val obj = contentArr.optJSONObject(i) ?: continue
@@ -713,37 +713,9 @@ internal class ShenzhenTimetableWebSource(
         return null
     }
 
-    @SuppressLint("SimpleDateFormat")
-    private fun getTermStartDateSyncByKbcx(token: EASToken, term: TermItem): Calendar {
-        val calendar = Calendar.getInstance()
-        calendar.firstDayOfWeek = Calendar.MONDAY
-        try {
-            val weekBody = """{"xn":"${term.yearCode}","xq":"${term.termCode}","zc":"1","type":"json"}"""
-            val weekResp = jsonPost(token, "/app/Kbcx/query", weekBody, "06")
-            val weekJo = JsonUtils.getJsonObject(weekResp.body())
-            val contentArr = weekJo?.optJSONArray("content")
-            val df = SimpleDateFormat("yyyy-MM-dd")
-            if (contentArr != null) {
-                for (i in 0 until contentArr.length()) {
-                    val obj = contentArr.optJSONObject(i) ?: continue
-                    val rqList = obj.optJSONArray("rqList") ?: continue
-                    val firstDay = rqList.optJSONObject(0) ?: continue
-                    val rq = firstDay.optString("RQ")
-                    if (rq.isNotEmpty()) {
-                        val parsed = df.parse(rq)
-                        if (parsed != null) calendar.timeInMillis = parsed.time
-                    }
-                    break
-                }
-            }
-        } catch (_: Exception) {
-        }
-        return calendar
-    }
-
     private fun dayOfWeekFromDate(date: String): Int {
         return try {
-            val df = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault())
+            val df = SimpleDateFormat("yyyy-MM-dd", Locale.ROOT)
             val c = Calendar.getInstance()
             c.time = df.parse(date) ?: return -1
             val dow = c.get(Calendar.DAY_OF_WEEK)
@@ -755,7 +727,7 @@ internal class ShenzhenTimetableWebSource(
 
     private fun weekIndexFromDate(termStart: Calendar, date: String): Int {
         return try {
-            val df = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault())
+            val df = SimpleDateFormat("yyyy-MM-dd", Locale.ROOT)
             val target = Calendar.getInstance().apply {
                 time = df.parse(date) ?: return -1
             }
@@ -1331,7 +1303,7 @@ internal class ShenzhenTimetableWebSource(
             val kbResp = checkedJsonPost(token, "/app/Kbcx/query", kbBody, "06")
             val kbJo = JsonUtils.getJsonObject(kbResp.body())
             val contentArr = kbJo?.optJSONArray("content")
-            val df = SimpleDateFormat("HH:mm", Locale.getDefault())
+            val df = SimpleDateFormat("HH:mm", Locale.ROOT)
             val slots: MutableList<TimePeriodInDay?> = mutableListOf()
             if (contentArr != null) {
                 for (i in 0 until contentArr.length()) {
@@ -1447,7 +1419,7 @@ internal class ShenzhenTimetableWebSource(
             "18:45" to "19:35", "19:40" to "20:30",
             "20:45" to "21:35", "21:40" to "22:30"
         )
-        val df = SimpleDateFormat("HH:mm")
+        val df = SimpleDateFormat("HH:mm", Locale.ROOT)
         return slots.map { (s, e) ->
             val from = Calendar.getInstance().also { c -> c.timeInMillis = df.parse(s)!!.time }
             val to = Calendar.getInstance().also { c -> c.timeInMillis = df.parse(e)!!.time }

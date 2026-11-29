@@ -22,8 +22,13 @@ class CourseReminderStore(private val context: Context) {
         preference.edit().putBoolean(KEY_ENABLED, enabled).apply()
     }
 
-    /** 返回当前规则的最早一档，供旧调用方继续读取单一提前量。 */
-    fun getReminderMinutes(): Int = rules().leads.first()
+    /**
+     * 返回当前规则的最早一档，供旧调用方继续读取单一提前量。
+     *
+     * `leads` 在 `ReminderRules.normalize` 中保证非空，这里仍给默认值兜底：
+     * 该方法被旧调用方直接读成 Int，缺档时抛 `NoSuchElementException` 会让设置页崩溃。
+     */
+    fun getReminderMinutes(): Int = rules().leads.firstOrNull() ?: ReminderRuleSet.DEFAULT_LEAD_MINUTES
 
     /** 把多档规则收敛为这一档，同时回写旧 minutes。 */
     fun setReminderMinutes(minutes: Int) {

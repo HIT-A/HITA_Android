@@ -12,7 +12,7 @@ interface SubjectDao {
     fun observeTeachingSource(id: String): LiveData<Boolean>
 
     @Query("SELECT * FROM subject WHERE id is :id")
-    fun getSubjectById(id: String): LiveData<TermSubject>
+    fun getSubjectById(id: String): LiveData<TermSubject?>
 
     @Query("SELECT * FROM subject WHERE id in (:ids)")
     fun getSubjectsInIdsSync(ids: List<String>): List<TermSubject>

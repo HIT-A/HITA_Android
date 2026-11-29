@@ -44,7 +44,7 @@ class TimetableDetailViewModel @Inject constructor(
         timetableController.switchMap{
             return@switchMap subjectsRepository.getTeachersInfo(it.data)
         }
-    val timetableLiveData: LiveData<Timetable> = timetableController.switchMap{
+    val timetableLiveData: LiveData<Timetable?> = timetableController.switchMap{
         return@switchMap timetableRepository.getTimetablesById(it.data)
     }
 

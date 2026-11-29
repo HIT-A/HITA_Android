@@ -25,9 +25,9 @@ import org.junit.runner.RunWith
 class SubjectViewModelInstrumentedTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val store = ViewModelStore()
-    private val subjects = mutableMapOf<String, MutableLiveData<TermSubject>>()
+    private val subjects = mutableMapOf<String, MutableLiveData<TermSubject?>>()
     private val classes = mutableMapOf<String, MutableLiveData<List<EventItem>>>()
-    private val tables = mutableMapOf<String, MutableLiveData<Timetable>>()
+    private val tables = mutableMapOf<String, MutableLiveData<Timetable?>>()
     private val teachers = mutableMapOf<String, MutableLiveData<List<String>>>()
     private val tokens = MutableLiveData<EASToken>()
     private var campus = EASToken.Campus.SHENZHEN
@@ -139,6 +139,23 @@ class SubjectViewModelInstrumentedTest {
         assertEquals(1, writes.size)
         assertTrue(notices.isEmpty())
         assertEquals("B", model.screen.value.subject?.id)
+    }
+
+    @Test fun deletedSubjectRowResetsScreenInsteadOfCrashing() = main {
+        // Room 的单行查询在课程行被删除后投递 null；非空 LiveData 曾让这个分支被编译器优化掉并崩溃。
+        show("A")
+        assertNotNull(model.screen.value.subject)
+        subjects.getValue("A").value = null
+        assertNull(model.screen.value.subject)
+        assertNull(model.resources.state.value.key)
+    }
+
+    @Test fun deletedTimetableRowDropsScreenTimetableInsteadOfCrashing() = main {
+        show("A")
+        tables.getValue("table").value = Timetable().apply { this.id = "table"; name = "课表" }
+        assertEquals("table", model.screen.value.timetable?.id)
+        tables.getValue("table").value = null
+        assertNull(model.screen.value.timetable)
     }
 
     @Test fun clearingViewModelStoreDetachesRoomAndCampusObserversAndRejectsLateDelivery() = main {
