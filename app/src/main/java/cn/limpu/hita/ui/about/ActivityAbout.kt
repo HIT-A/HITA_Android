@@ -175,6 +175,7 @@ private fun AboutScreen(
     var aboutHtml by remember { mutableStateOf("") }
     var buttonState by remember { mutableStateOf(UpdateButtonState.Idle) }
     var showRewardCode by remember { mutableStateOf(false) }
+    var handledCheckId by rememberSaveable { mutableStateOf(0L) }
 
     LaunchedEffect(aboutState) {
         aboutState?.data?.let { aboutHtml = it }
@@ -182,11 +183,13 @@ private fun AboutScreen(
 
     LaunchedEffect(checkState) {
         val current = checkState ?: return@LaunchedEffect
-        if (current.state == DataState.STATE.NOTHING) return@LaunchedEffect
-        if (current.state == DataState.STATE.LOADING) {
+        if (current.state.state == DataState.STATE.NOTHING) return@LaunchedEffect
+        if (current.state.state == DataState.STATE.LOADING) {
             buttonState = UpdateButtonState.Loading
             return@LaunchedEffect
         }
+        if (!current.shouldHandle(handledCheckId)) return@LaunchedEffect
+        handledCheckId = current.requestId
         view.performHapticFeedback(
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 HapticFeedbackConstants.CONFIRM
@@ -194,13 +197,13 @@ private fun AboutScreen(
                 HapticFeedbackConstants.CONTEXT_CLICK
             }
         )
-        buttonState = if (current.state == DataState.STATE.SUCCESS) {
+        buttonState = if (current.state.state == DataState.STATE.SUCCESS) {
             UpdateButtonState.Success
         } else {
             UpdateButtonState.Failed
         }
-        if (current.state == DataState.STATE.SUCCESS) {
-            current.data?.let { result ->
+        if (current.state.state == DataState.STATE.SUCCESS) {
+            current.state.data?.let { result ->
                 if (result.shouldUpdate) {
                     onShowUpdate(result)
                 } else {

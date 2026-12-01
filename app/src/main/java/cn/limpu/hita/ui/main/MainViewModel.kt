@@ -97,11 +97,12 @@ internal class MainViewModel @Inject constructor(
     fun attachHost(): Long {
         val host = ++hostSequence
         activeHost = host
-        if (pendingNotice != MainNoticeSelection.None && claimNotice(pendingNotice)) {
+        // Pending prompts already claimed their version key; host recreation must replay, not reclaim.
+        if (pendingNotice != MainNoticeSelection.None) {
             emit(host, MainEffect.Notice(pendingNotice))
         }
         pendingUpdate?.let { result ->
-            if (claimUpdate(result)) emit(host, MainEffect.Update(result))
+            emit(host, MainEffect.Update(result))
         }
         pendingSilentRenewal?.takeIf { it.request.session == MainSession.from(eas.getEasToken()) }?.let {
             startup.silentRenewalConsumed()
@@ -241,7 +242,11 @@ internal class MainViewModel @Inject constructor(
                 }
                 pendingNotice = MainNoticeSelection.Critical(queued)
             }
-            if (claimNotice(pendingNotice)) emit(host, MainEffect.Notice(pendingNotice))
+            if (claimNotice(pendingNotice)) {
+                emit(host, MainEffect.Notice(pendingNotice))
+            } else {
+                pendingNotice = MainNoticeSelection.None
+            }
         }
     }
 

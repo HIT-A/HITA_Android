@@ -12,6 +12,7 @@ import cn.limpu.hita.data.source.web.campus.SilentPodClient
 import cn.limpu.hita.data.source.web.campus.SilentPodException
 import cn.limpu.hita.data.source.web.campus.SilentPodFailureKind
 import cn.limpu.hita.data.source.web.campus.SilentPodSessionPolicy
+import cn.limpu.hita.data.source.web.campus.isExplicitWriteRejection
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -144,39 +145,43 @@ internal class SilentPodViewModel(application: Application) : AndroidViewModel(a
         _writeState.value = writes.state
         actionJob?.cancel()
         actionJob = viewModelScope.launch {
-            val content = runCatching {
-                client.fetchContent(cookieHeader = current.cookieHeader, baseUrl = current.baseUrl)
-            }.getOrNull()
-            when {
-                content == null -> _actionMessage.value =
-                    getApplication<Application>().getString(R.string.silent_pod_error_network)
-                found(content) -> {
-                    writes.confirm(write)
-                    _actionMessage.value = getApplication<Application>().getString(R.string.silent_pod_write_confirmed)
-                    fetch()
+            try {
+                val content = try {
+                    client.fetchContent(cookieHeader = current.cookieHeader, baseUrl = current.baseUrl)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    null
                 }
-                else -> {
-                    writes.reject()
-                    _actionMessage.value = getApplication<Application>().getString(R.string.silent_pod_write_absent)
+                when {
+                    content == null -> _actionMessage.value =
+                        getApplication<Application>().getString(R.string.silent_pod_error_network)
+                    found(content) -> {
+                        writes.confirm(write)
+                        _actionMessage.value = getApplication<Application>().getString(R.string.silent_pod_write_confirmed)
+                        fetch()
+                    }
+                    else -> {
+                        writes.reject()
+                        _actionMessage.value = getApplication<Application>().getString(R.string.silent_pod_write_absent)
+                    }
                 }
+            } finally {
+                writes.endCheck()
+                _writeState.value = writes.state
             }
-            _writeState.value = writes.state
         }
     }
 
     private fun handleWriteFailure(write: SilentPodWrite, failure: SilentPodException) {
         if (failure.kind == SilentPodFailureKind.AUTHENTICATION) session = null
-        when (failure.kind) {
-            // 只有服务端明确拒绝（业务错误/鉴权）才算未写入；其余一律待核对。
-            SilentPodFailureKind.API, SilentPodFailureKind.AUTHENTICATION -> {
-                writes.reject()
-                _actionMessage.value = describe(failure)
-                if (failure.code in STALE_SLOT_CODES) fetch()
-            }
-            else -> {
-                writes.unknown(write)
-                _actionMessage.value = getApplication<Application>().getString(R.string.silent_pod_write_unconfirmed)
-            }
+        if (failure.kind.isExplicitWriteRejection()) {
+            writes.reject()
+            _actionMessage.value = describe(failure)
+            if (failure.code in STALE_SLOT_CODES) fetch()
+        } else {
+            writes.unknown(write)
+            _actionMessage.value = getApplication<Application>().getString(R.string.silent_pod_write_unconfirmed)
         }
         _writeState.value = writes.state
     }
@@ -345,6 +350,7 @@ internal class SilentPodViewModel(application: Application) : AndroidViewModel(a
             SilentPodFailureKind.GATEWAY -> context.getString(R.string.silent_pod_error_gateway)
             SilentPodFailureKind.TIMEOUT -> context.getString(R.string.silent_pod_error_timeout)
             SilentPodFailureKind.NETWORK -> context.getString(R.string.silent_pod_error_network)
+            SilentPodFailureKind.SERVER -> context.getString(R.string.silent_pod_error_server)
             SilentPodFailureKind.API -> apiMessage(failure)
                 ?: context.getString(R.string.silent_pod_error_api, failure.detail.orEmpty())
             SilentPodFailureKind.PARSE -> context.getString(R.string.silent_pod_error_parse)
@@ -409,6 +415,10 @@ internal class SilentPodViewModel(application: Application) : AndroidViewModel(a
 
             SilentPodFailureKind.NETWORK -> CampusServiceUiState.Failed(
                 context.getString(R.string.silent_pod_error_network),
+            )
+
+            SilentPodFailureKind.SERVER -> CampusServiceUiState.Failed(
+                context.getString(R.string.silent_pod_error_server),
             )
 
             SilentPodFailureKind.API -> CampusServiceUiState.Failed(

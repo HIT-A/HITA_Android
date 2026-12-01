@@ -1,12 +1,12 @@
 # HITA Android 体验与动效实施计划
 
-**状态：已有分支实现，未通过全部验收。**以 [报告](report.md) 和 [规格](spec.md) 为依据，在 `feat/ux-motion-audit` 上工作。先保证状态和操作正确，再调整动效，不以动画、Toast 或自动重试掩盖不明确的结果。
+**状态：已合并至 `main`，并纳入 3.3.2 发布范围；未覆盖项仍以待验证清单为准。**以 [报告](report.md) 和 [规格](spec.md) 为依据，在 `feat/ux-motion-audit` 上完成实现。先保证状态和操作正确，再调整动效，不以动画、Toast 或自动重试掩盖不明确的结果。
 
 ## 顺序与共用验证
 
 1. **先做安全修复 T-01、T-03 的确认归属部分。**它们各有明确的退出条件，不依赖新动效或其它 UI 重构。T-02 接在 T-01 后，共用课表动作规则；T-03 剩余部分保留会话归属接口。T-04、T-05 可按独立业务域拆交付，涉及同一页面时先完成 T-04 的读取状态，再接 T-05 的写入。T-06 不改主壳动画，T-07 在状态契约稳定后接入。T-08 贯穿采集基线，最后统一验收。
 2. **验证现有行为，再补确有缺口的用例。**保留现有测试的约束，不改测试以迁就不正确的结果。常用命令：`gradlew.bat :app:testDebugUnitTest --tests "*ClassName"`、`gradlew.bat :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=<全限定类名>`；在 POSIX 环境使用 `./gradlew`。下文测试类是现有入口，不表示已覆盖新增契约；先实现再验证，涉及无账号边界用受控数据，不往真实服务写测试记录。
-3. **提交、设备包和发布是不同的动作。**通过本轮全部放行检查后才提交工作区改动并替换根目录 `app-debug.apk`。达到复验上限仍失败时保留改动和可复现证据，不提交未验收改动或替换诊断包。约束、持久化结构、外部接口或安全策略需要调整时，先报告冲突，不绕过原验收。本轮不合并、不推送、不发布。
+3. **提交、设备包和发布是不同的动作。**通过本轮全部放行检查后才提交工作区改动并替换根目录 `app-debug.apk`。达到复验上限仍失败时保留改动和可复现证据，不提交未验收改动或替换诊断包。约束、持久化结构、外部接口或安全策略需要调整时，先报告冲突，不绕过原验收。本轮已合并并纳入 3.3.2 发布范围。
 
 ## 工作项
 
@@ -66,7 +66,7 @@ gradlew.bat :macrobenchmark:connectedBenchmarkAndroidTest \
 
 单个旅程可加 `#classicTabs` 等后缀。准备阶段处理启动公告，采样配置显式设置 `androidx.benchmark.suppressErrors=EMULATOR`。经典和玻璃主题的页签与抽屉取得帧样本；切周、滚动待办和滚动会话未通过准备阶段，详见 [UX-23-B](report.md#ux-23-b)。`:style`、`:component`、`:hitauser` 声明同名构建类型供该变体解析；目标包与测试 APK 使用 debug 签名，目标包保留种子入口类名。
 - 依次运行基线和候选、每设备每旅程至少 10 次；使用基线和候选一致的编译、数据量、刷新率和主题，在报告保存环境、samples/JSON/Perfetto 路径、P95/P99/超时帧和失败的 UI 序列。按 [S-13](spec.md#s-13) 逐行判定，不用跨设备平均遮掩失败。图层、布局、主线程/RenderThread 或系统其他负载要分别归因；没有 trace 不下归因结论。必要时把装饰降为静态，不改变已通过的基本交互。
-- 本轮放行：按 [Android CI](../../.github/workflows/android-ci.yml) 执行 Debug、JVM、核心 JAR、style Release 资源与打包、API 35 四模块仪器测试和仓库检查。真机性能、三校区登录及真实服务写入未覆盖，不作为本轮本地验收的前置条件；模拟器帧数据不能代替真机数据。本轮不合并、不推送、不发布。
+- 本轮放行：按 [Android CI](../../.github/workflows/android-ci.yml) 执行 Debug、JVM、核心 JAR、style Release 资源与打包、API 35 四模块仪器测试和仓库检查。真机性能、三校区登录及真实服务写入未覆盖，不作为本轮本地验收的前置条件；模拟器帧数据不能代替真机数据。本轮已合并并纳入 3.3.2 发布范围。
 
 ## 本轮实施与验收结果
 
@@ -81,7 +81,7 @@ gradlew.bat :macrobenchmark:connectedBenchmarkAndroidTest \
 - 仪器测试：最新工作区在 API 35 串行执行 App 999、component 7、hitauser 11、style 8，均通过且无跳过。小组件固定范围、过时提醒不补发、WebView 历史与重试均包含在最新 App 结果中。见 [报告 §7](report.md#7-本轮修复后的复测)。
 - Macrobenchmark：额外复验达到上限，四个旅程有样本及 40 条 Perfetto 轨迹；长会话启动失败，切周、长待办没有完成结果。见 [UX-23-B](report.md#ux-23-b)。
 - 未验证：真机性能门槛、三校区真实登录、真实服务写入、TalkBack/键盘/分屏全矩阵，以及 Macrobenchmark 实机采样。
-- 交付状态：本次补充验收没有新增提交；未验收改动和文档保留在工作区。根目录 `app-debug.apk` 仍为之前的 `cn.limpu.hita.diag`，SHA-256 `929b78c5c6d124e647d1b2d954b5ad6cb4c83ce2cffb5b2959ca25319a0b74ad`，与最新 Debug 构建不同，未替换。
+- 交付状态：本轮改动已合并至 `main` 并纳入 3.3.2；文中记录的根目录 `app-debug.apk` 为当时诊断包，正式发版按仓库规则移除。
 
 ## 本轮文档检查
 

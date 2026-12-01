@@ -1,6 +1,6 @@
 # 测试删除与替代依据（完整台账）
 
-本表按任务书第 6 条要求，对**每个删除/替换项**记录五要素。本轮仅一项真实删除。
+本表按任务书第 6 条要求，对**每个删除/替换项**记录五要素。
 
 ## CL-1：移除 `room-testing` 依赖
 
@@ -55,3 +55,15 @@
 验证：`emulator-5570`（API 35，`-read-only`）上 `:app:connectedDebugAndroidTest` 979/979 通过，`:component` 7/7、`:hitauser` 11/11、`:style` 8/8 通过；`assembleDebug`、四模块 `testDebugUnitTest`、`:timetable-core:test`、`python scripts/check_repository.py` 均通过。
 
 ## 未删除但记录为噪声的项
+
+## CL-3：2026-11 威海本科登录测试替换
+
+基线 `v3.3.1..3caae535`。`WebLoginSuccessPolicyTest` 删除了 8 个直接断言 `isWeihaiAuthenticatedPage` 的 URL/Cookie 启发式用例；生产实现已改为入口选择、门户跳转与服务端会话验证，不再用旧 URL 规则代表登录成功。
+
+| 要素 | 内容 |
+|---|---|
+| **原测试目的** | 防止威海 `loginCAS`、功能页、根路径在缺少票据或 Cookie 时被误判为登录成功，并覆盖 Cookie 名大小写 |
+| **删除理由** | 旧判定只检查 WebVPN URL 与 Cookie 形态，无法覆盖直连入口、门户到教务的跳转、网关票据交换和服务端会话验证；保留会固定已退出生产路径的旧契约 |
+| **是否重复验证同一行为** | 部分重叠——仍验证“未认证页面不能完成登录”，但改为验证实际入口策略与服务端响应，不重复旧 URL 启发式 |
+| **替代测试位置** | `WebLoginSuccessPolicyTest`（门户推进与教务落点）、`WeihaiUndergraduateLoginTest`（网关票据、CAS/MFA、Cookie 交换、HTTP 200/302 验证）、`WeihaiEasEntryPolicyTest`（直连/VPN 选择与入口 URL） |
+| **替代测试结果** | 定向运行三个类共 32 项：16 + 6 + 10，0 失败、0 错误、0 跳过 |

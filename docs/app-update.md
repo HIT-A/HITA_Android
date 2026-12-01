@@ -9,16 +9,18 @@ flowchart TD
     A["检查更新<br/>UpdateRepository（GitHub Releases）"] --> B{"有新版本？"}
     B -->|否| Z["结束"]
     B -->|是| C["PopUpUpdate 更新弹窗"]
-    C -->|点击下载| D{"已允许安装未知应用？"}
-    D -->|否| E["提示 + 跳系统设置<br/>UpdateFlowCoordinator 记住本次更新"]
-    E -->|授权后返回应用| D
-    D -->|是| F["DownloadManager 入队<br/>文件名带时间戳"]
-    F --> G["进度对话框（轮询状态）"]
-    G -->|下载成功| H["ACTION_DOWNLOAD_COMPLETE<br/>ApkInstallReceiver"]
-    H --> I{"App 在前台？"}
-    I -->|是| J["直接拉起系统安装器"]
-    I -->|否| K["通知「新版本已下载，点击安装」"]
-    G -->|下载失败| L["读取 COLUMN_REASON<br/>重试 / 浏览器下载"]
+    C -->|点击下载| D{"APK 直链？"}
+    D -->|否| M["交给浏览器下载"]
+    D -->|是| E{"已允许安装未知应用？"}
+    E -->|否| F["提示 + 跳系统设置<br/>InstallPermissionGate 记住本次更新"]
+    F -->|授权后返回| E
+    E -->|是| G["DownloadManager 入队<br/>文件名带时间戳"]
+    G --> H["进度对话框（轮询状态）"]
+    H -->|下载成功| I["ACTION_DOWNLOAD_COMPLETE<br/>ApkInstallReceiver"]
+    I --> J{"App 在前台？"}
+    J -->|是| K["直接拉起系统安装器"]
+    J -->|否| L["通知「新版本已下载，点击安装」"]
+    H -->|下载失败| N["读取 COLUMN_REASON<br/>重试 / 浏览器下载"]
 ```
 
 ## 代码入口
@@ -29,7 +31,7 @@ flowchart TD
 | `utils/ActivityUtils.kt` | `downloadAndInstall()`：下载前授权预检、入队下载、进度轮询、失败原因与重试 |
 | `update/ApkInstallReceiver.kt` | 静态注册，接收下载完成广播；核对持久化的 downloadId；转发给安装启动器 |
 | `update/ApkInstallLauncher.kt` | 构造安装 Intent（content uri 优先）、前台判断、直接启动或发通知 |
-| `update/UpdateFlowCoordinator.kt` | 记住"等待授权"的更新，全局 `ActivityLifecycleCallbacks` 在返回应用时自动继续下载 |
+| `update/InstallPermissionGate.kt` | 用 Activity Result 承接安装授权返回；只续接触发这次授权的更新，不全局重放 |
 
 ## 维护时容易踩的坑
 
@@ -39,7 +41,7 @@ flowchart TD
 4. **`clearPendingDownload()` 会同步更新 SharedPreferences 的内存副本**，所以文件名、版本号必须在清理之前读取。
 5. **安装用 `DownloadManager.getUriForDownloadedFile()` 的 content uri + `FLAG_GRANT_READ_URI_PERMISSION`**，不要依赖 `/sdcard/Download/...` 路径本身（Android 11+ 分区存储下不一定可读）。FileProvider 只作兜底。
 6. **通知渠道**：`app_update`（`ApkInstallLauncher` 内创建）；Android 13+ 需要 `POST_NOTIFICATIONS`。
-7. **等待授权的 pending 有 5 分钟 TTL**，避免用户很久以后回到应用突然开始下载。
+7. **安装授权续接只存在于发起它的 Activity 实例**。Activity 重建后不会自动重放旧下载；用户重新发起更新即可。授权返回时以 `canRequestPackageInstalls()` 的实际能力判断，不假定用户一定授予。
 
 ## 绕不过去的系统限制
 
@@ -53,7 +55,7 @@ flowchart TD
 
 ## 手工验证方法
 
-1. **造出"有新版本"**：临时把 `app/build.gradle` 的 `appVersionNameValue` 调低（例如 `3.0.0`）后构建，安装后即可把线上 3.1.0 识别为新版本；验证完记得还原。
+1. **造出"有新版本"**：临时把 `app/build.gradle` 的 `appVersionNameValue` 调低（例如 `3.0.0`）后构建，安装后即可把线上更高版本识别为新版本；验证完记得还原。
 2. **撤销安装授权**（debug 包名为 `cn.limpu.hita.diag`）：
    ```bash
    adb shell appops set cn.limpu.hita.diag REQUEST_INSTALL_PACKAGES deny
@@ -62,4 +64,4 @@ flowchart TD
    ```bash
    adb shell appops set cn.limpu.hita.diag REQUEST_INSTALL_PACKAGES allow
    ```
-4. **观察日志**：过滤 `UpdateFlowCoordinator:`、`resumeUpdateDownload:`、`ApkInstallLauncher:`、`ApkInstallReceiver:` 前缀即可看到整条链路。
+4. **观察日志**：过滤 `InstallPermissionGate:`、`resumeUpdateDownload:`、`ApkInstallLauncher:`、`ApkInstallReceiver:` 前缀即可看到整条链路。

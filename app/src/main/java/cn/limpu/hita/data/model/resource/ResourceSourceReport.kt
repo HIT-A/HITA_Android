@@ -1,14 +1,18 @@
 package cn.limpu.hita.data.model.resource
 
+import androidx.annotation.StringRes
+import cn.limpu.hita.R
+
 enum class SearchSource {
     HOA, HITCS, FIREWORKS;
 
     /** 与结果卡片上的来源标签一致，便于用户把失败提示对回具体来源。 */
-    val displayTag: String
+    @get:StringRes
+    val displayTagRes: Int
         get() = when (this) {
-            HOA -> "HOA"
-            HITCS -> "HITCS"
-            FIREWORKS -> "薪火"
+            HOA -> R.string.external_resource_source_hoa
+            HITCS -> R.string.external_resource_source_hitcs
+            FIREWORKS -> R.string.external_resource_source_fireworks
         }
 }
 

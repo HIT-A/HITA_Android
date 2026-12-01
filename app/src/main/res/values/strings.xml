@@ -229,6 +229,7 @@
     <string name="external_resource_hint">输入课程名搜索</string>
     <string name="external_resource_empty">没有找到相关本部资料</string>
     <string name="external_resource_failed">本部资料加载失败</string>
+    <string name="external_resource_source_hoa">HOA</string>
     <string name="external_resource_source_hitcs">HITCS</string>
     <string name="external_resource_source_fireworks">薪火笔记社</string>
     <string name="external_resource_browse">浏览本部资料</string>
@@ -1967,6 +1968,7 @@
     <string name="silent_pod_error_gateway">大学城图书馆网关暂时无法连接（502），请稍后重试。</string>
     <string name="silent_pod_error_timeout">请求超时，请检查网络后重试。</string>
     <string name="silent_pod_error_network">网络连接失败，请检查网络后重试。</string>
+    <string name="silent_pod_error_server">服务暂时无法完成请求，请稍后核对结果。</string>
     <string name="silent_pod_error_api">接口返回错误：%1$s</string>
     <string name="silent_pod_error_parse">接口响应格式无法识别，请稍后重试。</string>
     <string name="silent_pod_reserve_action">预约</string>

@@ -151,3 +151,12 @@ adb exec-out run-as <pkg> cat app_webview/Default/Cookies > ck.db
   cookie 改走直连 `https://jw.hitsz.edu.cn` 重试一次；直连成功就把 `webBaseUrl` 写成直连地址并
   落盘。注意不能写 `null`：`mergeWithStoredEasToken` 会用存储里的旧代理值回填。
 - 直连只在校内网可达。纯蜂窝网络下直连超时，页面按会话失效提示登录，不会伪装成数据解析错误。
+
+## Grader 独立会话与校外入口
+
+Grader 与教务 WebView 使用独立会话，不复用教务 cookie：
+
+- 默认直连 `https://grader.hitsz.edu.cn`；直连探测失败后使用 aTrust 网关 `https://grader-hitsz-edu-cn-s.hitsz.edu.cn`，并保留网关返回的完整 cookie 头。入口选择会持久化，后续请求始终使用建立会话时的入口。
+- 直连写请求需要 Grader 的 `sessionid`、`csrftoken` 与 `X-CSRFTOKEN`；网关写请求同时保留 aTrust 会话 cookie。登出或更换会话后，尚未进入最后一步的提交不再继续。
+- 服务端签发的上传地址按预签名目标直送，不携带会话 cookie；只有目标恰好等于当前入口时才按普通请求携带凭据。校外蜂窝网络下对象存储可能仍不可达，此时提示改用校园网或 aTrust 客户端。
+- 最终请求没有明确回执时按“结果未知”处理，提示先到 Grader 核对，不自动重发。远端已确认的作业显示「重新提交」，本地勾选不会撤销远端记录。

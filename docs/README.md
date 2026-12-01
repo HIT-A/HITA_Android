@@ -33,6 +33,15 @@
 | [live-course/](live-course/) | 实时课程的厂商兼容性实测记录 |
 | [superpowers/](superpowers/) | 功能设计稿（specs）与实施计划（plans） |
 
+## 体验与审计
+
+| 文档 | 内容 |
+|---|---|
+| [ux-motion-audit/report.md](ux-motion-audit/report.md) | 体验与动效审查、实施后复测及未验证范围 |
+| [ux-motion-audit/spec.md](ux-motion-audit/spec.md) | 状态、交互与性能验收规格 |
+| [ux-motion-audit/plan.md](ux-motion-audit/plan.md) | 实施顺序、共用验证与交付状态 |
+| [archive/audits/2026-11-27-repo-audit.md](archive/audits/2026-11-27-repo-audit.md) | 2026-11-27 全仓审计与修复记录 |
+
 ## 归档
 
 [archive/](archive/) — 阶段审计、重构台账、专项审计与测试体系建设期的执行记录。

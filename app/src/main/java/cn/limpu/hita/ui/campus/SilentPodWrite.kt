@@ -66,4 +66,10 @@ internal class SilentPodWriteGate {
         state = current.copy(checking = true)
         return current.write
     }
+
+    /** 核对失败、取消或异常后释放检查锁，保留待核对写入。 */
+    fun endCheck() {
+        val current = state as? State.Unconfirmed ?: return
+        state = current.copy(checking = false)
+    }
 }

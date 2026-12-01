@@ -245,7 +245,4 @@ internal fun MainFragmentPager(
             update = { host.render(selectedTab, visibleTabs) },
         )
     }
-    LaunchedEffect(host, frame) {
-        snapshotFlow { frame.value }.collect { host.showFrame(it) }
-    }
 }

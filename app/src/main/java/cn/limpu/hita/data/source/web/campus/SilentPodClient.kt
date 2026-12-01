@@ -271,7 +271,7 @@ internal class SilentPodClient(
         ),
     )
 
-    /** 发一次 POST；网关 502 与超时的处理与 GET 一致。 */
+    /** 发一次 POST；写请求不自动重试，避免服务端已落库时产生重复预约。 */
     private fun post(url: String, cookie: String, body: String): String {
         val request = Request.Builder()
             .url(url)
@@ -281,24 +281,17 @@ internal class SilentPodClient(
             .header("X-Requested-With", "XMLHttpRequest")
             .post(body.toRequestBody("application/json".toMediaTypeOrNull()))
             .build()
-        var lastFailure: SilentPodException? = null
-        for (attempt in 0..1) {
-            if (attempt > 0) Thread.sleep(RETRY_DELAY_MS)
-            try {
-                client.newCall(request).execute().use { response ->
-                    return readBody(url, response, allowEmpty = true)
-                }
-            } catch (failure: SilentPodException) {
-                lastFailure = failure
-                // 写操作只对网关错误重试：已经落库的请求重试可能产生重复预约。
-                if (failure.kind != SilentPodFailureKind.GATEWAY) throw failure
-            } catch (timeout: SocketTimeoutException) {
-                throw SilentPodException(SilentPodFailureKind.TIMEOUT, cause = timeout)
-            } catch (error: IOException) {
-                throw SilentPodException(SilentPodFailureKind.NETWORK, cause = error)
+        try {
+            client.newCall(request).execute().use { response ->
+                return readBody(url, response, allowEmpty = true)
             }
+        } catch (failure: SilentPodException) {
+            throw failure
+        } catch (timeout: SocketTimeoutException) {
+            throw SilentPodException(SilentPodFailureKind.TIMEOUT, cause = timeout)
+        } catch (error: IOException) {
+            throw SilentPodException(SilentPodFailureKind.NETWORK, cause = error)
         }
-        throw lastFailure ?: SilentPodException(SilentPodFailureKind.NETWORK)
     }
 
     /**
@@ -346,6 +339,9 @@ internal class SilentPodClient(
         if (code in 300..399) {
             // 会话过期时服务端会 302 到登录页；followRedirects 已关闭，这里按未登录处理。
             throw SilentPodException(SilentPodFailureKind.AUTHENTICATION)
+        }
+        if (code in 500..599) {
+            throw SilentPodException(SilentPodFailureKind.SERVER, detail = "HTTP $code")
         }
         if (!response.isSuccessful) {
             throw SilentPodException(

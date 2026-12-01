@@ -2,6 +2,7 @@ package cn.limpu.hita.ui.about
 
 import androidx.lifecycle.MutableLiveData
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.map
 import androidx.lifecycle.switchMap
 import com.limpu.component.data.DataState
 import com.limpu.component.data.Trigger
@@ -38,19 +39,19 @@ class AboutViewModel @Inject constructor(
         )
     }
 
-    private val checkUpdateTrigger = MutableLiveData<Long>()
-    val checkUpdateResult = checkUpdateTrigger.switchMap { currentCode ->
+    private data class UpdateCheckRequest(val id: Long, val versionCode: Long)
+    private var nextCheckId = System.currentTimeMillis()
+    private val checkUpdateTrigger = MutableLiveData<UpdateCheckRequest>()
+    val checkUpdateResult = checkUpdateTrigger.switchMap { request ->
         updateRepository.checkUpdateWithFallback(
             currentVersionName = BuildConfig.VERSION_NAME,
-            currentVersionCode = currentCode,
+            currentVersionCode = request.versionCode,
             builtInVersionName = BuildConfig.UPDATE_VERSION_NAME,
             builtInVersionCode = BuildConfig.UPDATE_VERSION_CODE,
             updateUrl = BuildConfig.UPDATE_URL,
             updateLog = BuildConfig.UPDATE_LOG,
             allowPrerelease = BuildConfig.UPDATE_ALLOW_PRERELEASE
-        ).let { github ->
-            return@switchMap github
-        }
+        ).map { state -> AboutUpdateCheckResult(request.id, state) }
     }
 
 
@@ -59,6 +60,13 @@ class AboutViewModel @Inject constructor(
     }
 
     fun checkForUpdate(versionCode: Long) {
-        checkUpdateTrigger.value = versionCode
+        checkUpdateTrigger.value = UpdateCheckRequest(++nextCheckId, versionCode)
     }
 }
+
+data class AboutUpdateCheckResult(val requestId: Long, val state: DataState<CheckUpdateResult>)
+
+internal fun AboutUpdateCheckResult.shouldHandle(handledRequestId: Long): Boolean =
+    requestId != handledRequestId &&
+        state.state != DataState.STATE.NOTHING &&
+        state.state != DataState.STATE.LOADING

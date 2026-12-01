@@ -24,7 +24,7 @@ HITA Agent is an Android app for Harbin Institute of Technology (HIT) students a
 ### Multi-Module Structure
 
 ```
-HITA_Agent/
+HITA_Android/
 ├── app/          # Main application — UI, business logic, agent system, data layer
 ├── component/    # Shared base classes: DataState, Result, BaseWebSource, ApiResponse
 ├── hitauser/     # User module — auth, profile, login, isolated Room DB (UserDatabase)
@@ -164,13 +164,14 @@ git log HEAD..origin/main --oneline
 feat/xxx        # 新功能
 fix/xxx         # bug 修复
 refactor/xxx    # 重构（不改行为）
+chore/xxx       # 构建、发布、文档等维护
 ```
 一个分支只做一个功能。合完就删。不要直接在 main 上改。
 
 ### 提交与推送纪律
 
 - **每完成一个功能，Review 与本地验证通过后按功能分类 commit**，无需再次确认；提交前展示改动摘要，并明确尚未完成的真机或真实服务验证。若用户当次明确要求不提交，则遵从当次要求。
-- **Push 前必须先问用户确认**（包括 origin 和 fork），不得自动 push
+- **Push 前必须先问用户确认**；获授权后只推送到 `origin`，不维护或推送 `fork`。
 - Commit 授权不包含 Push；不得因已提交而自动推送。
 
 ### 提交前检查
@@ -187,15 +188,13 @@ refactor/xxx    # 重构（不改行为）
 **流程**：
 1. 更新 `app/build.gradle` 中的 `appVersionCodeValue` 和 `appVersionNameValue`，并同步 `README.md` 的版本徽标与「最新版本」文字
    - 若本版升了 `AppDatabase.VERSION`，把新版本号加入 `AppDatabaseUpgradePathTest.SHIPPED_VERSIONS`（升级测试覆盖所有已发布旧版本）
-2. `git commit` + `git push origin` + `git push fork`（`fork` 远端为 `Chami537/HITA_Agent`，本地未配置时先 `git remote add fork git@github.com:Chami537/HITA_Agent.git`）
-3. 两侧创建 release，**创建时一次性附上全部资产**（注意加版本化文件名）：
+2. `git commit` + `git push origin`（仅推送到 `HIT-A/HITA_Android`，不维护 `fork` 远端）
+3. 在 `HIT-A/HITA_Android` 创建 release，**创建时一次性附上全部资产**（注意加版本化文件名）：
 ```bash
 # 先把 APK 复制成版本化文件名，并生成校验和
 cp app/build/outputs/apk/release/app-release.apk HITA_v<version>.apk
 sha256sum HITA_v<version>.apk > SHA256SUMS.txt
 
-gh release create v<version> --repo Chami537/HITA_Agent --target <branch> \
-  --title "HITA v<version>" --notes-file <正文文件> HITA_v<version>.apk SHA256SUMS.txt
 gh release create v<version> --repo HIT-A/HITA_Android --target <branch> \
   --title "HITA v<version>" --notes-file <正文文件> HITA_v<version>.apk SHA256SUMS.txt
 ```

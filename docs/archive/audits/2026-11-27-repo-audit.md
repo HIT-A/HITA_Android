@@ -1,6 +1,6 @@
 # 仓库审计与修复记录（2026-11-27）
 
-分支 `refactor/repo-audit`（自 `main`），未合并、未推送。范围为整个仓库：`app`、`hitauser`、`component`、`style`、`timetable-core`、`scripts`、`docs` 与构建配置。
+分支 `refactor/repo-audit`（自 `main`）已于 2026-11-27 通过 `91f19838` 合并并推送至 `main`。范围为整个仓库：`app`、`hitauser`、`component`、`style`、`timetable-core`、`scripts`、`docs` 与构建配置。以下正文保留审计时的事实；其中“正式版本仍是 3.3.1”已被 3.3.2 发版更新取代。
 
 本报告的每条发现只有三种状态：**已修复**（附 commit）、**不修**（附理由与影响）、**待验证**（附具体缺口）。P0/P1 条目全部为「已修复」或「不修（不可修证据）」。
 

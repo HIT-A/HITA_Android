@@ -24,7 +24,7 @@
 | 提醒/通知 Worker | `CourseReminderWorker`、`ScoreReminderWorker` | app | `ScoreReminderSessionTest`（仅会话） | **极低** |
 | Widget | `WidgetRefreshWorker`、`TodayUtils`、`WidgetUtils` | app | 无 | **无** |
 | 直播课程 | `LiveCourseScheduler` | app | 无 | **无** |
-| 应用更新 | `UpdateFlowCoordinator` | app | `MainUpdatePresenterInstrumentedTest`（仅 Presenter） | 低 |
+| 应用更新 | `InstallPermissionGate`、`ApkInstallLauncher` | app | `MainUpdatePresenterInstrumentedTest`（仅 Presenter） | 低 |
 | 评分/作业（Grader） | `GraderRepository`、`GraderStore` | app | `GraderStoreTest`、`GraderRepositoryCancellationTest`、`GraderLoginActivity` | 中 |
 | 学术日历 | `PublicAcademicCalendarParser`、`AcademicCalendarRefreshPolicy` | app | `PublicAcademicCalendarParserTest`、`AcademicCalendarRefreshPolicyTest` | 高 |
 | 用户资料 | `UserPreferenceSource`、`ProfileWebSource` | hitauser | `UserPreferenceSourceInstrumentedTest`、`TypeConverters*Test` | 中 |
@@ -47,7 +47,7 @@
 2. `WidgetRefreshWorker` / `WidgetRefreshScheduler` / `WidgetUtils` / `TodayUtils`
 3. `LiveCourseScheduler`
 4. `AppConstants.Notification`（通知常量；实际通知构建由 Worker 内部完成，已由新增 Worker 测试覆盖）
-5. `UpdateFlowCoordinator`（全链路）
+5. `InstallPermissionGate` / `ApkInstallLauncher`（授权续接与安装全链路）
 6. `PopUpLoginEAS` / `WebViewLoginActivity`（登录 WebView 链）
 7. `CourseSelectionAlarmScheduler`
 8. 全部 UI 渲染与交互（Espresso/Compose/UI Automator 断言为 0）

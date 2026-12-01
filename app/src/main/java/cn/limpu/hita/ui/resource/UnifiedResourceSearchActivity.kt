@@ -471,7 +471,7 @@ private fun UnifiedResourceSearchScreen(
                             Text(
                                 text = stringResource(
                                     R.string.resource_source_failed,
-                                    failed.joinToString(" / ") { it.displayTag },
+                                    failed.joinToString(" / ") { context.getString(it.displayTagRes) },
                                 ),
                                 color = MaterialTheme.colorScheme.error,
                                 fontSize = 12.sp,
