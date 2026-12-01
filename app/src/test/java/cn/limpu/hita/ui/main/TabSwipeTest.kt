@@ -73,6 +73,14 @@ class TabSwipeTest {
         assertEquals(width, TabSwipe.selectedOffset(-1, 1f) * width, 0.001f)
     }
 
+    @Test fun `settling takes less time when the page is already near its target`() {
+        assertEquals(150, TabSwipe.settleDurationMs(0f, 1f))
+        assertEquals(75, TabSwipe.settleDurationMs(0.5f, 1f))
+        assertEquals(60, TabSwipe.settleDurationMs(0.9f, 1f))
+        assertEquals(60, TabSwipe.settleDurationMs(-0.08f, 0f))
+        assertEquals(135, TabSwipe.settleDurationMs(0.9f, 0f))
+    }
+
     @Test fun `an edge drag is damped instead of moving a page`() {
         assertEquals(0.08f, TabSwipe.selectedOffset(0, 0.08f), 0.001f)
         assertEquals(-0.08f, TabSwipe.selectedOffset(0, -0.08f), 0.001f)

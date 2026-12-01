@@ -73,6 +73,44 @@ class MainActivityInstrumentedTest {
         }
     }
 
+    @Test fun committedSwipeActivatesItsTargetBeforeTheOldPageLeaves() = launch { scenario ->
+        lateinit var host: MainTabHost
+        val activated = mutableListOf<Fragment>()
+        scenario.onActivity { activity -> host = replaceHost(activity, activated::add) }
+        instrumentation.waitForIdleSync()
+        scenario.onActivity {
+            val tabs = MainTab.visibleFor(null)
+            val timeline = requireNotNull(host.find(MainTab.TIMELINE))
+            host.showFrame(PagingFrame(tabs.indexOf(MainTab.TIMELINE), 1, 0.45f))
+            val timetable = requireNotNull(host.find(MainTab.TIMETABLE))
+            assertEquals(Lifecycle.State.RESUMED, timeline.lifecycle.currentState)
+            assertEquals(Lifecycle.State.STARTED, timetable.lifecycle.currentState)
+
+            host.render(MainTab.TIMETABLE, tabs)
+            assertEquals(Lifecycle.State.STARTED, timeline.lifecycle.currentState)
+            assertEquals(Lifecycle.State.RESUMED, timetable.lifecycle.currentState)
+            assertFalse(timeline.isHidden)
+            assertFalse(timetable.isHidden)
+            assertEquals(listOf(timeline, timetable), activated)
+
+            val root = host.createView(it)
+            val timelineContainer = requireNotNull(root.findViewById<android.view.View>(timeline.id))
+            val timetableContainer = requireNotNull(root.findViewById<android.view.View>(timetable.id))
+            val width = root.width.toFloat()
+            assertTrue(width > 0f)
+            host.showFrame(PagingFrame(tabs.indexOf(MainTab.TIMELINE), 1, 0.75f))
+            assertEquals(-0.75f * width, timelineContainer.translationX, 0.01f)
+            assertEquals(0.25f * width, timetableContainer.translationX, 0.01f)
+            assertEquals(listOf(timeline, timetable), activated)
+
+            host.showFrame(null)
+            assertTrue(timeline.isHidden)
+            assertFalse(timetable.isHidden)
+            assertEquals(0f, timetableContainer.translationX, 0f)
+            assertEquals(0f, timelineContainer.translationX, 0f)
+        }
+    }
+
     @Test fun selectionWhileStateSavedWaitsForResumeWithoutStateLoss() = launch { scenario ->
         lateinit var host: MainTabHost
         scenario.onActivity { host = replaceHost(it) }
