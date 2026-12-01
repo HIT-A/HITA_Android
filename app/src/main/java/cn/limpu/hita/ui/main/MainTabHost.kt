@@ -44,8 +44,11 @@ internal class MainTabHost(
     /** 当前已 show 的页面集合：静止时只有选中页，翻页时多一页相邻页。 */
     private var shown: Set<MainTab> = emptySet()
 
-    /** 结构（可见集合 + 选中页）最近一次应用的值；翻页提交后选中页变化必须重设交互。 */
-    private var structure: Pair<Set<MainTab>, MainTab>? = null
+    private var appliedSelection: MainTab? = null
+
+    // 只清除上一帧参与平移、这一帧已退出的容器。
+    private var translatedAnchor: MainTab? = null
+    private var translatedNeighbor: MainTab? = null
 
     /** 当前画面；null 表示静止在 [selected] 上。 */
     private var frame: PagingFrame? = null
@@ -68,13 +71,13 @@ internal class MainTabHost(
 
     fun render(selectedTab: MainTab, visibleTabs: List<MainTab>) {
         if (closed) return
-        visible = visibleTabs.toList()
+        if (visible != visibleTabs) visible = visibleTabs.toList()
         selected = selectedTab.takeIf { it in visible } ?: visible.firstOrNull { it == MainTab.TIMELINE } ?: visible.first()
         if (frame?.let { validPair(it) } != true) frame = null
         sync()
         // 首帧时 View 往往还没 attach，sync 会提前返回；等这一帧布局完成再补一次，
         // 否则冷启动会停在“容器存在但全部 INVISIBLE”的空白状态，直到用户切换 Tab 才恢复。
-        root?.post { sync() }
+        root?.takeUnless { it.isAttachedToWindow }?.post { sync() }
     }
     /**
      * 应用一次翻页画面：两页同屏、按进度各自平移；[frame] 为 null 时回到静止状态。
@@ -83,16 +86,25 @@ internal class MainTabHost(
      */
     fun showFrame(frame: PagingFrame?) {
         if (closed) return
-        this.frame = frame?.takeIf { validPair(it) }
-        sync()
+        val previous = this.frame
+        val next = frame?.takeIf(::validPair)
+        this.frame = next
+        if (previous != null && next != null &&
+            previous.anchorIndex == next.anchorIndex && previous.direction == next.direction &&
+            appliedSelection == selected
+        ) {
+            if (canRender()) applyTranslations()
+        } else {
+            sync()
+        }
     }
 
     /** State-saved changes are applied after FragmentActivity clears its saved-state barrier. */
     fun resume() {
         // 系统重建或返回前台后，容器的可见性/`show`-`hide` 可能已被打乱，
-        // 而 `shown`/`structure` 还是旧值会让 sync 直接返回，页面就一直是空白。
+        // 而已应用的状态还是旧值会让 sync 跳过更新，页面就一直是空白。
         shown = emptySet()
-        structure = null
+        appliedSelection = null
         sync()
     }
 
@@ -108,7 +120,7 @@ internal class MainTabHost(
         val anchor = visible.getOrNull(current.anchorIndex) ?: return false
         if (anchor == selected) return true
         // 松手提交后 selected 已经是相邻页；此时锚点页仍要留在画面上收尾。
-        return neighborOf(current) == selected || anchor == selected
+        return neighborOf(current) == selected
     }
 
     private fun neighborOf(current: PagingFrame): MainTab? {
@@ -116,24 +128,32 @@ internal class MainTabHost(
         return visible.getOrNull(current.anchorIndex + current.direction)
     }
 
+    private fun canRender(): Boolean =
+        !closed && root?.isAttachedToWindow == true && !manager.isDestroyed && !manager.isStateSaved
+
     private fun sync() {
-        if (closed || root?.isAttachedToWindow != true || manager.isDestroyed || manager.isStateSaved) return
+        if (!canRender()) return
         val targetTabs = targets()
-        if (targetTabs != shown) showFragments(targetTabs)
-        val next = targetTabs to selected
-        if (next != structure) {
+        val previousSelection = appliedSelection
+        if (targetTabs != shown || selected != previousSelection) {
+            showFragments(targetTabs, previousSelection)
             applyStructure(targetTabs)
-            structure = next
+            shown = targetTabs
+            appliedSelection = selected
+            if (lastActivated != selected) {
+                lastActivated = selected
+                find(selected)?.let(activate)
+            }
         }
         applyTranslations()
     }
 
-    private fun showFragments(targetTabs: Set<MainTab>) {
+    private fun showFragments(targetTabs: Set<MainTab>, previousSelection: MainTab?) {
         val transaction = manager.beginTransaction().setReorderingAllowed(true)
-        var active: Fragment? = null
         MainTab.entries.forEach { tab ->
             val wanted = tab in targetTabs
-            val fragment = manager.findFragmentByTag(tag(tab)) ?: if (wanted) factory(tab).also {
+            val existing = find(tab)
+            val fragment = existing ?: if (wanted) factory(tab).also {
                 transaction.add(ids.getValue(tab), it, tag(tab))
             } else {
                 null
@@ -141,16 +161,14 @@ internal class MainTabHost(
             if (fragment.isHidden == wanted) {
                 if (wanted) transaction.show(fragment) else transaction.hide(fragment)
             }
-            // 选中页 RESUMED 并接收交互；翻页中的另一页保持 STARTED，可见但不可交互。
-            transaction.setMaxLifecycle(fragment, if (tab == selected) Lifecycle.State.RESUMED else Lifecycle.State.STARTED)
-            if (tab == selected) active = fragment
+            // 画面仍包含两页时，松手也要让新选中页即时进入 RESUMED。
+            val selectionChanged = previousSelection != selected && (tab == selected || tab == previousSelection)
+            if (existing == null || previousSelection == null || selectionChanged) {
+                val maxState = if (tab == selected) Lifecycle.State.RESUMED else Lifecycle.State.STARTED
+                transaction.setMaxLifecycle(fragment, maxState)
+            }
         }
-        transaction.commitNow()
-        shown = targetTabs
-        if (lastActivated != selected) {
-            lastActivated = selected
-            active?.let(activate)
-        }
+        if (!transaction.isEmpty) transaction.commitNow()
     }
 
     /** 可见性、交互、焦点与读屏：只在参与页集合或选中页变化时设置，避免逐帧触发无障碍事件。 */
@@ -171,7 +189,9 @@ internal class MainTabHost(
                 View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
             }
             if (isSelected) {
-                container.bringToFront()
+                if (root?.let { it.getChildAt(it.childCount - 1) } !== container) {
+                    container.bringToFront()
+                }
             } else {
                 container.findFocus()?.clearFocus()
             }
@@ -181,18 +201,21 @@ internal class MainTabHost(
     /** 两页互推只改 translationX；每帧执行，不触发事务或无障碍事件。 */
     private fun applyTranslations() {
         val width = root?.width?.toFloat() ?: 0f
-        val current = frame
+        val current = frame?.takeIf { width > 0f }
         val anchor = current?.let { visible.getOrNull(it.anchorIndex) }
         val neighbor = current?.let(::neighborOf)
-        MainTab.entries.forEach { tab ->
-            val container = containers[tab] ?: return@forEach
-            container.translationX = when {
-                current == null || width <= 0f -> 0f
-                tab == anchor -> TabSwipe.selectedOffset(current.direction, current.progress) * width
-                tab == neighbor -> TabSwipe.neighborOffset(current.direction, current.progress) * width
-                else -> 0f
-            }
+        translatedAnchor?.takeIf { it != anchor && it != neighbor }?.let {
+            containers[it]?.translationX = 0f
         }
+        translatedNeighbor?.takeIf { it != anchor && it != neighbor }?.let {
+            containers[it]?.translationX = 0f
+        }
+        if (current != null) {
+            containers[anchor]?.translationX = TabSwipe.selectedOffset(current.direction, current.progress) * width
+            containers[neighbor]?.translationX = TabSwipe.neighborOffset(current.direction, current.progress) * width
+        }
+        translatedAnchor = anchor
+        translatedNeighbor = neighbor
     }
 
     fun save(outState: Bundle) {

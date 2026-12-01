@@ -28,6 +28,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 /**
  * 横向手势的纯数学部分。
@@ -53,8 +54,12 @@ internal object TabSwipe {
      */
     const val COMMIT_PROGRESS = 0.25f
 
-    /** 双页互推的收尾时长（S-12：释放收尾 ≤220 ms）。 */
-    const val PUSH_SETTLE_MS = 200
+    private const val MIN_SETTLE_MS = 60
+    const val MAX_SETTLE_MS = 150
+
+    /** 手指已经推过的距离不再计入松手后的动画时长。 */
+    fun settleDurationMs(progress: Float, target: Float): Int =
+        (abs(target - progress) * MAX_SETTLE_MS).roundToInt().coerceIn(MIN_SETTLE_MS, MAX_SETTLE_MS)
 
     /** 无目标页时的回弹阻尼系数，位移按该比例缩量。 */
     const val RUBBER_DAMPING = 0.30f
@@ -182,7 +187,10 @@ private class TabPagingMotion(private val scope: CoroutineScope) {
             animate(
                 progress,
                 target,
-                animationSpec = tween(TabSwipe.PUSH_SETTLE_MS, easing = LinearOutSlowInEasing),
+                animationSpec = tween(
+                    TabSwipe.settleDurationMs(progress, target),
+                    easing = LinearOutSlowInEasing,
+                ),
             ) { value, _ -> state.value = PagingFrame(anchor, direction, value) }
             state.value = null
         }
@@ -238,7 +246,7 @@ private class TabPagingMotion(private val scope: CoroutineScope) {
  * 会直接取消，切页不会与内容滚动抢事件。
  *
  * 当前页与目标页真实同屏互推：位移直接跟随指针，松手按位移比例或甩动速度决定提交，
- * 收尾不超过 [TabSwipe.PUSH_SETTLE_MS]，期间再次拖动从当前画面接管。
+ * 收尾不超过 [TabSwipe.MAX_SETTLE_MS]，期间再次拖动从当前画面接管。
  * 边界：
  * - 当前页是时间表时不启用：它自身的左右拖动用于切换周次。
  * - 相邻页取自 `visibleTabs`，被关掉的 Tab 不在列表里，无法滑到。
