@@ -118,13 +118,6 @@ class ScoreInquiryActivity :
     private fun bindLiveData() {
         viewModel.termsLiveData.observe(this) { data ->
             when (data.state) {
-                DataState.STATE.SUCCESS -> {
-                    val terms = data.data.orEmpty()
-                    if (terms.isNotEmpty()) {
-                        viewModel.reconcileTerms(terms)
-                    }
-                }
-
                 DataState.STATE.NOT_LOGGED_IN -> {
                     if (!handleSessionExpired {
                             scoreQueryInFlight = true
@@ -136,7 +129,7 @@ class ScoreInquiryActivity :
                     }
                 }
 
-                DataState.STATE.NOTHING -> Unit
+                DataState.STATE.SUCCESS, DataState.STATE.NOTHING, DataState.STATE.LOADING -> Unit
 
                 else -> {
                     isRefreshing = false
@@ -144,12 +137,16 @@ class ScoreInquiryActivity :
                 }
             }
         }
-        viewModel.selectedTermLiveData.observe(this) { term ->
-            if (term != null) {
+        viewModel.selectedTermsLiveData.observe(this) { terms ->
+            if (terms.isNotEmpty()) {
                 isRefreshing = true
             }
         }
         viewModel.scoresLiveData.observe(this) {
+            if (it.state == DataState.STATE.LOADING) {
+                isRefreshing = true
+                return@observe
+            }
             isRefreshing = false
             val latestItems = it.data ?: emptyList()
             when (it.state) {
@@ -201,7 +198,8 @@ class ScoreInquiryActivity :
                         viewModel.retryCurrentQuery()
                     },
                     onRelogin = if (session.campus == EASToken.Campus.BENBU) ::launchCurrentWebLogin else null,
-                    onPickTerm = { pickTerm() },
+                    onPickStartTerm = { pickTerm(isStart = true) },
+                    onPickEndTerm = { pickTerm(isStart = false) },
                     onPickTestType = { pickTestType() },
                     onReminderChange = { updateScoreReminderEnabled(it) },
                     onOpenScore = { score ->
@@ -213,20 +211,18 @@ class ScoreInquiryActivity :
         }
     }
 
-    private fun pickTerm() {
-        viewModel.termsLiveData.value?.data?.let { terms ->
-            val names = terms.map { getDisplayTermName(it) }
-            if (names.isEmpty()) return
-            PopUpCheckableList<TermItem>()
-                .setListData(names, terms)
-                .setTitle(getString(R.string.pick_quety_term))
-                .setOnConfirmListener(object : PopUpCheckableList.OnConfirmListener<TermItem> {
-                    override fun OnConfirm(title: String?, key: TermItem) {
-                        scoreQueryInFlight = true
-                        viewModel.selectTerm(key)
-                    }
-                }).show(supportFragmentManager, "terms")
-        }
+    private fun pickTerm(isStart: Boolean) {
+        val terms = viewModel.scoreTermOptions
+        if (terms.isEmpty()) return
+        val title = if (isStart) R.string.score_pick_start_term else R.string.score_pick_end_term
+        PopUpCheckableList<TermItem>()
+            .setListData(terms.map(::getDisplayTermName), terms)
+            .setTitle(getString(title))
+            .setOnConfirmListener(object : PopUpCheckableList.OnConfirmListener<TermItem> {
+                override fun OnConfirm(title: String?, key: TermItem) {
+                    viewModel.selectRangeEndpoint(key, isStart)
+                }
+            }).show(supportFragmentManager, "score_term")
     }
 
     private fun pickTestType() {
@@ -307,14 +303,17 @@ private fun ScoreInquiryScreen(
     onBack: () -> Unit,
     onRefresh: () -> Unit,
     onRelogin: (() -> Unit)?,
-    onPickTerm: () -> Unit,
+    onPickStartTerm: () -> Unit,
+    onPickEndTerm: () -> Unit,
     onPickTestType: () -> Unit,
     onReminderChange: (Boolean) -> Unit,
     onOpenScore: (CourseScoreItem) -> Unit
 ) {
     val tokens = HitaTheme.tokens
     val selectedTermDisplay by viewModel.selectedTermDisplay.observeAsState()
-    val selectedTerm = selectedTermDisplay?.toTermItem()
+    val startTermDisplay by viewModel.selectedStartTermDisplay.observeAsState()
+    val selectedStartTerm = startTermDisplay?.toTermItem()
+    val selectedEndTerm = selectedTermDisplay?.toTermItem()
     val selectedTestType by viewModel.selectedTestTypeLiveData.observeAsState()
     val scoresState by viewModel.scoresLiveData.observeAsState()
     val termsState by viewModel.termsLiveData.observeAsState()
@@ -375,9 +374,11 @@ private fun ScoreInquiryScreen(
             )
         )
         ScoreFilterBar(
-            termText = selectedTerm?.let(getDisplayTermName).orEmpty(),
+            startTermText = selectedStartTerm?.let(getDisplayTermName) ?: "-",
+            endTermText = selectedEndTerm?.let(getDisplayTermName) ?: "-",
             testTypeText = testTypeText(selectedTestType),
-            onPickTerm = onPickTerm,
+            onPickStartTerm = onPickStartTerm,
+            onPickEndTerm = onPickEndTerm,
             onPickTestType = onPickTestType
         )
         if (!isRefreshing && queryFailed && onRelogin != null) {
@@ -449,9 +450,11 @@ private fun ScoreInquiryScreen(
 
 @Composable
 private fun ScoreFilterBar(
-    termText: String,
+    startTermText: String,
+    endTermText: String,
     testTypeText: String,
-    onPickTerm: () -> Unit,
+    onPickStartTerm: () -> Unit,
+    onPickEndTerm: () -> Unit,
     onPickTestType: () -> Unit
 ) {
     val tokens = HitaTheme.tokens
@@ -463,19 +466,27 @@ private fun ScoreFilterBar(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = tokens.spacing.sm),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            SmallFilterText(
-                text = termText.ifBlank { "-" },
-                modifier = Modifier.weight(1f),
-                onClick = onPickTerm
-            )
+        Column(Modifier.padding(horizontal = tokens.spacing.sm)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                SmallFilterText(
+                    text = startTermText,
+                    modifier = Modifier.weight(1f),
+                    label = stringResource(R.string.score_start_term),
+                    onClick = onPickStartTerm,
+                )
+                Text("–", color = MaterialTheme.colorScheme.outline)
+                SmallFilterText(
+                    text = endTermText,
+                    modifier = Modifier.weight(1f),
+                    label = stringResource(R.string.score_end_term),
+                    onClick = onPickEndTerm,
+                )
+            }
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             SmallFilterText(
                 text = testTypeText,
-                modifier = Modifier.weight(1f),
-                onClick = onPickTestType
+                modifier = Modifier.fillMaxWidth(),
+                onClick = onPickTestType,
             )
         }
     }
@@ -485,6 +496,7 @@ private fun ScoreFilterBar(
 private fun SmallFilterText(
     text: String,
     modifier: Modifier,
+    label: String? = null,
     onClick: () -> Unit
 ) {
     val tokens = HitaTheme.tokens
@@ -494,13 +506,18 @@ private fun SmallFilterText(
             .padding(tokens.spacing.sm),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(
-            text = text,
-            color = MaterialTheme.colorScheme.onSurface,
-            fontSize = 16.sp,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
+        Column(Modifier.weight(1f, fill = false)) {
+            if (label != null) {
+                Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Text(
+                text = text,
+                color = MaterialTheme.colorScheme.onSurface,
+                fontSize = if (label == null) 16.sp else 14.sp,
+                maxLines = if (label == null) 1 else 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
         Icon(
             painter = painterResource(R.drawable.ic_expand),
             contentDescription = null,

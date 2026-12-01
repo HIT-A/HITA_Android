@@ -621,6 +621,7 @@ class WebViewLoginActivity : AppCompatActivity() {
                 override fun onPageCommitVisible(view: WebView, url: String) {
                     super.onPageCommitVisible(view, url)
                     logWebViewRenderMarker("page-commit-visible", view, url)
+                    fitBenbuSliderPopup(view, url)
                     if (isMfaPage(url)) {
                         applyMfaViewportUnitWorkaround(view)
                     } else if (isTrustPortalPage(url)) {
@@ -676,6 +677,7 @@ class WebViewLoginActivity : AppCompatActivity() {
                         return
                     }
                     detectOutdatedBrowserPage(view, url)
+                    fitBenbuSliderPopup(view, url)
                     if (isMfaPage(url)) {
                         applyMfaViewportUnitWorkaround(view)
                         scheduleMfaDetection(view, url)
@@ -852,6 +854,14 @@ class WebViewLoginActivity : AppCompatActivity() {
                 }
             }
         }
+    }
+
+    private fun fitBenbuSliderPopup(view: WebView, url: String) {
+        if (silentMode || config.campus != EASToken.Campus.BENBU ||
+            view.url?.substringBefore('#') != url.substringBefore('#') ||
+            !EasWebCredentialPolicy.matchesLoginPage(config.campus, url, isMainFrame = true)
+        ) return
+        view.evaluateJavascript(BenbuSliderPopupLayout.script, null)
     }
 
     private fun applyMfaViewportUnitWorkaround(view: WebView) {
