@@ -1471,6 +1471,10 @@
     <string name="title_timetable_manager">课表管理</string>
     <string name="timetable_count_format">共%d个课表</string>
     <string name="pick_quety_term">选择查询学期</string>
+    <string name="score_start_term">起始学期</string>
+    <string name="score_end_term">终止学期</string>
+    <string name="score_pick_start_term">选择起始学期</string>
+    <string name="score_pick_end_term">选择终止学期</string>
     <string name="pick_test_type">成绩类型</string>
     <string name="test_type_all">全部成绩</string>
     <string name="test_type_normal">正考</string>
