@@ -38,6 +38,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.lifecycleScope
 import cn.limpu.hita.R
 import cn.limpu.hita.data.model.campus.SilentPodCategory
 import cn.limpu.hita.data.model.campus.SilentPodContact
@@ -45,6 +46,7 @@ import cn.limpu.hita.data.model.campus.SilentPodContent
 import cn.limpu.hita.data.model.campus.SilentPodReservation
 import cn.limpu.hita.data.model.campus.SilentPodSlotPlanner
 import cn.limpu.hita.data.model.campus.SilentPodSpace
+import cn.limpu.hita.data.source.web.atrust.ShenzhenATrustGate
 import cn.limpu.hita.ui.design.HitaComposeTheme
 import cn.limpu.hita.ui.design.HitaTheme
 
@@ -164,8 +166,17 @@ class SilentPodActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         // 从别处登录回来（或首次进入）时按当前 Cookie 决定状态，不保留上次的假数据。
-        if (viewModel.state.value == CampusServiceUiState.Loading) {
-            viewModel.load(if (CampusServiceAccount.POD.isSignedOut(this)) null else readSilentPodSession())
+        if (viewModel.state.value != CampusServiceUiState.Loading) return
+        // 首次取数前先确认内置 aTrust 通道；失败时保持原有直连 / aTrust 网关回退。
+        lifecycleScope.launch {
+            ShenzhenATrustGate.ensureReady(applicationContext)
+            if (isFinishing) return@launch
+            if (viewModel.state.value == CampusServiceUiState.Loading) {
+                viewModel.load(
+                    if (CampusServiceAccount.POD.isSignedOut(this@SilentPodActivity)) null
+                    else readSilentPodSession(),
+                )
+            }
         }
     }
 }

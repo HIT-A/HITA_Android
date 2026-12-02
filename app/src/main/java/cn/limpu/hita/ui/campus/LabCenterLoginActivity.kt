@@ -16,6 +16,7 @@ import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
 import cn.limpu.hita.R
+import cn.limpu.hita.data.source.web.atrust.ShenzhenATrustGate
 import cn.limpu.hita.data.source.web.campus.LabCenterClient
 import cn.limpu.hita.data.source.web.campus.LabCenterSessionPolicy
 import kotlinx.coroutines.CancellationException
@@ -47,7 +48,12 @@ class LabCenterLoginActivity : AppCompatActivity() {
         CookieManager.getInstance().setAcceptCookie(true)
         // 实验中心是单站登录，没有第三方票据；关掉可以避免把会话泄露给嵌入内容。
         CookieManager.getInstance().setAcceptThirdPartyCookies(webView, false)
-        webView.loadUrl(LabCenterSessionPolicy.ENTRY_URL)
+        // 打开登录页前先确认内置 aTrust 通道；失败时保持原有直连 / 网关回退。
+        lifecycleScope.launch {
+            ShenzhenATrustGate.ensureReady(applicationContext)
+            if (closing || isFinishing) return@launch
+            webView.loadUrl(LabCenterSessionPolicy.ENTRY_URL)
+        }
     }
 
     private fun buildLayout(): ViewGroup {

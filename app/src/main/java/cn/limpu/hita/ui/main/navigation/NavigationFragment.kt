@@ -58,6 +58,7 @@ import androidx.fragment.app.viewModels
 import androidx.fragment.app.activityViewModels
 import androidx.compose.runtime.collectAsState
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import cn.limpu.hita.BuildConfig
 import cn.limpu.hita.R
 import cn.limpu.hita.data.analytics.UsageAnalyticsClient
 import cn.limpu.hita.data.analytics.UsageAnalyticsEvent
@@ -71,6 +72,7 @@ import cn.limpu.hita.data.work.CourseReminderScheduler
 import cn.limpu.hita.feature.livecourse.guard.LiveCourseGuardService
 import cn.limpu.hita.feature.livecourse.scheduler.LiveCourseScheduler
 import cn.limpu.hita.feature.livecourse.settings.LiveCourseSettings
+import cn.limpu.hita.ui.atrust.ShenzhenATrustSettingsActivity
 import cn.limpu.hita.ui.credit.CreditStatsActivity
 import cn.limpu.hita.ui.design.HitaComposeTheme
 import cn.limpu.hita.ui.design.HitaTheme
@@ -704,6 +706,21 @@ private fun NavigationScreen(
                     )
                 }
             )
+            // 深圳校区内置 aTrust 通道：只有构建里带了 SDK（ATRUST_SDK_ENABLED）且当前是
+            // 深圳账号时才出现；无 AAR 构建里常量是 false，整行直接消失。
+            if (BuildConfig.ATRUST_SDK_ENABLED && easToken.campus == EASToken.Campus.SHENZHEN) {
+                val atrustContext = LocalContext.current
+                NavigationRow(
+                    icon = R.drawable.ic_baseline_link_24,
+                    title = stringResource(R.string.atrust_entry_title),
+                    subtitle = stringResource(R.string.atrust_entry_subtitle),
+                    onClick = {
+                        atrustContext.startActivity(
+                            Intent(atrustContext, ShenzhenATrustSettingsActivity::class.java)
+                        )
+                    },
+                )
+            }
             NavigationRow(
                 icon = R.drawable.ic_menu_settings,
                 title = "更多功能",

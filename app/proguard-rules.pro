@@ -169,6 +169,10 @@
 -keep class org.bouncycastle.** { *; }
 -dontwarn org.bouncycastle.**
 
+# ====== Sangfor aTrust SDK（反射 / JNI 回调）======
+-keep class com.sangfor.** { *; }
+-dontwarn com.sangfor.**
+
 # ====== Serializable ======
 -keepclassmembers class * implements java.io.Serializable {
     static final long serialVersionUID;

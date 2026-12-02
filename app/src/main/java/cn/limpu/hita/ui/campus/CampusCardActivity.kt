@@ -63,6 +63,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.viewModelScope
 import cn.limpu.hita.R
 import cn.limpu.hita.data.model.campus.CampusCardPage
@@ -72,14 +73,15 @@ import cn.limpu.hita.data.model.campus.CampusCardTransactions
 import cn.limpu.hita.data.model.campus.campusCardYuan
 import cn.limpu.hita.data.repository.CampusCardLedgerStore
 import cn.limpu.hita.data.repository.CampusCardLedger
+import cn.limpu.hita.data.source.web.atrust.ShenzhenATrustGate
+import cn.limpu.hita.data.source.web.campus.CampusCardHistoryRange
+import cn.limpu.hita.data.source.web.campus.CampusCardSessionPolicy
 import java.io.File
 import java.time.Instant
 import java.time.YearMonth
 import java.time.ZoneId
 import java.text.DateFormat
 import java.util.Date
-import cn.limpu.hita.data.source.web.campus.CampusCardHistoryRange
-import cn.limpu.hita.data.source.web.campus.CampusCardSessionPolicy
 import cn.limpu.hita.ui.design.HitaComposeTheme
 import cn.limpu.hita.ui.design.HitaTheme
 import kotlinx.coroutines.Job
@@ -103,8 +105,6 @@ class CampusCardActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        // 有历史会话（统一认证票据或门户 Cookie）才发请求；否则直接进未登录态。
-        viewModel.load(if (CampusServiceAccount.CARD.isSignedOut(this)) null else readCampusCardCookies())
         setContent {
             HitaComposeTheme {
                 var showLogin by remember { mutableStateOf(false) }
@@ -159,6 +159,18 @@ class CampusCardActivity : AppCompatActivity() {
                     )
                 }
             }
+        }
+
+        // 首次取数前先确认内置 aTrust 通道：连上后这些直连域直接可用；
+        // 失败时保持原有未登录 / WebView 回退，不弹窗、不改变页面结构。
+        lifecycleScope.launch {
+            ShenzhenATrustGate.ensureReady(applicationContext)
+            if (isFinishing) return@launch
+            // 有历史会话（统一认证票据或门户 Cookie）才发请求；否则直接进未登录态。
+            viewModel.load(
+                if (CampusServiceAccount.CARD.isSignedOut(this@CampusCardActivity)) null
+                else readCampusCardCookies(),
+            )
         }
     }
 }

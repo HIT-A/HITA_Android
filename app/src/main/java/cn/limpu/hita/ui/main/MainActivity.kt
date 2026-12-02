@@ -23,6 +23,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.Observer
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
+import cn.limpu.hita.BuildConfig
 import cn.limpu.hita.R
 import cn.limpu.hita.data.AppDatabase
 import cn.limpu.hita.data.model.eas.EASToken
@@ -30,6 +31,7 @@ import cn.limpu.hita.data.repository.BlogRepository
 import cn.limpu.hita.data.repository.DisplayScopeResolver
 import cn.limpu.hita.data.repository.EASRepository
 import cn.limpu.hita.data.repository.TimetableStyleRepository
+import cn.limpu.hita.data.source.web.atrust.ShenzhenATrustAccess
 import cn.limpu.hita.ui.about.ActivityAbout
 import cn.limpu.hita.ui.about.UserAgreementDialog
 import cn.limpu.hita.ui.base.HiltBaseActivity
@@ -289,6 +291,9 @@ class MainActivity : HiltBaseActivity<MainViewBinding>(),
     override fun onResume() {
         super.onResume()
         viewModel.refreshVisibleTabs()
+        if (BuildConfig.ATRUST_SDK_ENABLED) {
+            runCatching { ShenzhenATrustAccess.manager(applicationContext).onForeground() }
+        }
     }
 
     override fun onPostResume() {

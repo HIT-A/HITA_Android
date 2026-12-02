@@ -44,9 +44,11 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.LiveData
 import androidx.lifecycle.MutableLiveData
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.viewModelScope
 import cn.limpu.hita.R
 import cn.limpu.hita.data.model.campus.LibrarySmartWallSnapshot
+import cn.limpu.hita.data.source.web.atrust.ShenzhenATrustGate
 import cn.limpu.hita.data.source.web.campus.LibrarySmartWallClient
 import cn.limpu.hita.data.source.web.campus.LibrarySmartWallException
 import cn.limpu.hita.data.source.web.campus.LibrarySmartWallSignInRequiredException
@@ -88,6 +90,13 @@ class UniversityTownLibraryActivity : AppCompatActivity() {
                 )
             }
         }
+
+        // 首次刷新前先确认内置 aTrust 通道；失败时保持原有直连 / 登录页回退。
+        lifecycleScope.launch {
+            ShenzhenATrustGate.ensureReady(applicationContext)
+            if (isFinishing) return@launch
+            viewModel.start()
+        }
     }
 
     private fun openPortalLogin() {
@@ -112,8 +121,12 @@ class LibrarySmartWallViewModel : ViewModel() {
     private val requests = CampusRefreshGate<String>()
     private var job: Job? = null
     private var displayedKey: String? = null
+    private var started = false
 
-    init {
+    /** 页面在 aTrust 通道确认后触发首次刷新；ViewModel 留存时配置变更不重复请求。 */
+    fun start() {
+        if (started) return
+        started = true
         refresh()
     }
 

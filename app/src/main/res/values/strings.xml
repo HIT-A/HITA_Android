@@ -2203,4 +2203,46 @@
     <string name="today_tomorrow_section">明天 · %1$s %2$s</string>
     <string name="today_month_day">%1$d月%2$d日</string>
     <string name="today_tomorrow_empty">明天没有课，享受当下！</string>
+
+    <!-- 深圳校区内置 aTrust 通道（ui/atrust）：入口、设置页与认证登录页 -->
+    <string name="atrust_entry_title">深圳校园网通道</string>
+    <string name="atrust_entry_subtitle">校外访问教务与校园服务</string>
+    <string name="atrust_settings_title">深圳校园网通道</string>
+    <string name="atrust_back">返回</string>
+    <string name="atrust_state_disabled">未启用</string>
+    <string name="atrust_state_unsupported">当前设备不支持</string>
+    <string name="atrust_state_disconnected">未连接</string>
+    <string name="atrust_state_connecting">连接中</string>
+    <string name="atrust_state_connected">已连接</string>
+    <string name="atrust_state_failed">失败</string>
+    <string name="atrust_state_description_disabled">内置通道未启用。打开下方开关后即可在校外使用。</string>
+    <string name="atrust_state_description_unsupported">当前设备或安装包不包含内置通道，将自动使用原有的访问方式。</string>
+    <string name="atrust_state_description_disconnected">尚未连接。连接后在校外访问深圳校区服务会更稳定。</string>
+    <string name="atrust_state_description_connecting">正在与学校统一身份认证完成握手，请稍候。</string>
+    <string name="atrust_state_description_connected">通道已连接，校外访问将走内置通道。</string>
+    <string name="atrust_state_description_failed">最近一次连接失败，可重新认证或检查网络后重试。</string>
+    <string name="atrust_sdk_version_label">SDK 版本</string>
+    <string name="atrust_sdk_version_unknown">不可用</string>
+    <string name="atrust_last_connected_label">最近连接</string>
+    <string name="atrust_last_connected_never">无记录</string>
+    <string name="atrust_action_connect">连接</string>
+    <string name="atrust_action_disconnect">断开</string>
+    <string name="atrust_action_reauth">重新认证</string>
+    <string name="atrust_action_connecting">正在连接…</string>
+    <string name="atrust_settings_connect_hint">连接会先复用已有登录票据；没有可用票据时需要完成一次统一身份认证。断开或关闭开关后会自动回退到原有访问方式。</string>
+    <string name="atrust_switch_title">校外使用内置通道</string>
+    <string name="atrust_switch_subtitle">开启后，校外访问深圳校区服务优先走内置 aTrust 通道；关闭立即断开并回退。</string>
+    <string name="atrust_conflict_title">检测到系统 VPN 或代理</string>
+    <string name="atrust_conflict_message">系统已有 VPN 或 HTTP 代理在运行，可能与内置通道冲突。如连接失败，请先关闭其他 VPN/代理后再试。</string>
+    <string name="atrust_login_title">深圳校园网认证</string>
+    <string name="atrust_login_close">关闭</string>
+    <string name="atrust_login_retry">刷新</string>
+    <string name="atrust_login_connecting">正在连接…</string>
+    <string name="atrust_login_cancel">取消连接</string>
+    <string name="atrust_login_error_load">认证页面加载失败，请检查网络后刷新。</string>
+    <string name="atrust_login_error_ssl">认证页面证书校验失败，已中止加载。</string>
+    <string name="atrust_login_error_no_cookies">没有获取到登录凭据，请在页面重新登录。</string>
+    <string name="atrust_login_error_timeout">认证超时，请重试。</string>
+    <string name="atrust_login_error_failed">通道认证失败，请重试或检查网络。</string>
+    <string name="atrust_login_error_retry">重试</string>
 </resources>

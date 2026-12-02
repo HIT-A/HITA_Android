@@ -17,6 +17,7 @@ import com.limpu.hitauser.data.repository.LocalUserRepository
 import javax.inject.Inject
 import cn.limpu.hita.agent.remote.AgentBackendClient
 import cn.limpu.hita.data.analytics.UsageAnalyticsClient
+import cn.limpu.hita.data.source.web.atrust.ShenzhenATrustTunnelManager
 import cn.limpu.hita.data.work.CourseReminderScheduler
 import cn.limpu.hita.data.work.ExamReminderScheduler
 import cn.limpu.hita.data.work.WidgetRefreshScheduler
@@ -38,6 +39,9 @@ class HApplication : Application() {
 
     @Inject
     lateinit var localUserRepository: LocalUserRepository
+
+    @Inject
+    lateinit var shenzhenATrustTunnelManager: ShenzhenATrustTunnelManager
 
     // 应用级别的协程作用域，生命周期与应用一致
     private val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -119,6 +123,23 @@ class HApplication : Application() {
             UsageAnalyticsClient.initialize(this)
         } catch (e: Exception) {
             LogUtils.e("UsageAnalytics init failed", e)
+        }
+
+        // 深圳校区内置 aTrust 通道：只在用户已开启时初始化并尝试静默票据恢复。
+        // 隐私合规：不在 attachBaseContext 中无条件初始化；任何异常都只记录，不影响启动。
+        try {
+            if (shenzhenATrustTunnelManager.isEnabled) {
+                shenzhenATrustTunnelManager.initializeIfNeeded()
+                applicationScope.launch {
+                    try {
+                        shenzhenATrustTunnelManager.ensureConnected()
+                    } catch (e: Exception) {
+                        LogUtils.e("Shenzhen aTrust auto-ticket restore failed", e)
+                    }
+                }
+            }
+        } catch (e: Exception) {
+            LogUtils.e("Shenzhen aTrust startup initialization failed", e)
         }
     }
 

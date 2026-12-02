@@ -102,6 +102,17 @@ jobs:
         with:
           cache-read-only: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork }}
 
+      # 深信服 aTrust Android SDK 是私有二进制，不入库；配置了仓库 secret 时注入后再构建，
+      # 未配置（例如 fork PR）则跳过，构建走 ATRUST_SDK_ENABLED=false 的 no-op 路径。
+      - name: Provide aTrust SDK (optional)
+        env:
+          ATRUST_SDK_AAR_BASE64: ${{ secrets.ATRUST_SDK_AAR_BASE64 }}
+        run: |
+          if [ -n "$ATRUST_SDK_AAR_BASE64" ]; then
+            mkdir -p app/libs
+            printf '%s' "$ATRUST_SDK_AAR_BASE64" | base64 -d > app/libs/SangforSDK.aar
+          fi
+
       - name: Assemble debug
         run: bash scripts/ci/gradle.sh :app:assembleDebug
 
