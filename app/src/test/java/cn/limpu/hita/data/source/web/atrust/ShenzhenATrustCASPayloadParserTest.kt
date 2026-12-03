@@ -110,8 +110,8 @@ class ShenzhenATrustCASPayloadParserTest {
         val lines = cookies.split('\n').toSet()
         assertEquals(
             setOf(
-                "trust.hitsz.edu.cn\tFALSE\t/\tTRUE\t0\tsid\tabc123",
-                "trust.hitsz.edu.cn\tFALSE\t/\tTRUE\t0\tlang\tzh-CN",
+                ".trust.hitsz.edu.cn\tTRUE\t/\tTRUE\t4102444800\tsid\tabc123",
+                ".trust.hitsz.edu.cn\tTRUE\t/\tTRUE\t4102444800\tlang\tzh-CN",
             ),
             lines,
         )
@@ -122,7 +122,7 @@ class ShenzhenATrustCASPayloadParserTest {
         val cookies = ShenzhenATrustCASPayloadParser.buildNetscapeCookies(
             mapOf("https://trust.hitsz.edu.cn/" to "token=abc==")
         )
-        assertEquals("trust.hitsz.edu.cn\tFALSE\t/\tTRUE\t0\ttoken\tabc==", cookies)
+        assertEquals(".trust.hitsz.edu.cn\tTRUE\t/\tTRUE\t4102444800\ttoken\tabc==", cookies)
     }
 
     @Test
@@ -162,8 +162,8 @@ class ShenzhenATrustCASPayloadParserTest {
         val lines = cookies.split('\n').toSet()
         assertEquals(
             setOf(
-                "trust.hitsz.edu.cn\tFALSE\t/\tFALSE\t0\ta\t1",
-                "#HttpOnly_trust.hitsz.edu.cn\tFALSE\t/\tFALSE\t0\tb\t2",
+                ".trust.hitsz.edu.cn\tTRUE\t/\tFALSE\t4102444800\ta\t1",
+                "#HttpOnly_.trust.hitsz.edu.cn\tTRUE\t/\tFALSE\t4102444800\tb\t2",
             ),
             lines,
         )
@@ -177,7 +177,7 @@ class ShenzhenATrustCASPayloadParserTest {
                 "https://trust.hitsz.edu.cn/portal/two" to "sid=fresh",
             )
         )
-        assertEquals("trust.hitsz.edu.cn\tFALSE\t/\tTRUE\t0\tsid\tfresh", cookies)
+        assertEquals(".trust.hitsz.edu.cn\tTRUE\t/\tTRUE\t4102444800\tsid\tfresh", cookies)
     }
 
     @Test
@@ -187,6 +187,6 @@ class ShenzhenATrustCASPayloadParserTest {
             mapOf("https://trust.hitsz.edu.cn/portal/shortcut.html" to "sid=abc"),
         )
         assertEquals("abc", JSONObject(payload.unityData).getString("ticket"))
-        assertEquals("trust.hitsz.edu.cn\tFALSE\t/\tTRUE\t0\tsid\tabc", payload.netscapeCookies)
+        assertEquals(".trust.hitsz.edu.cn\tTRUE\t/\tTRUE\t4102444800\tsid\tabc", payload.netscapeCookies)
     }
 }

@@ -17,6 +17,7 @@ import com.limpu.hitauser.data.repository.LocalUserRepository
 import javax.inject.Inject
 import cn.limpu.hita.agent.remote.AgentBackendClient
 import cn.limpu.hita.data.analytics.UsageAnalyticsClient
+import cn.limpu.hita.data.source.web.atrust.ShenzhenATrustDebugLog
 import cn.limpu.hita.data.source.web.atrust.ShenzhenATrustTunnelManager
 import cn.limpu.hita.data.work.CourseReminderScheduler
 import cn.limpu.hita.data.work.ExamReminderScheduler
@@ -48,6 +49,7 @@ class HApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        ShenzhenATrustDebugLog.init(this)
         cn.limpu.hita.ui.campus.CampusCardSyncController.install(this)
 
         // 启用 Material You 动态配色（Android 12+ 自动跟随系统壁纸颜色）

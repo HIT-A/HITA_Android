@@ -21,6 +21,9 @@ object ShenzhenATrustCASPayloadParser {
     private const val CAS_SOURCE = "auth_cas"
     private const val EMPTY_JSON = "{}"
 
+    /** 2100-01-01 的秒级时间戳，仅作 SDK cookie 会话的占位过期时间。 */
+    private const val FALLBACK_EXPIRY_SECONDS = 4_102_444_800L
+
     /** `UnityData` 里除 `data` 外还需要保留的 shortcut 查询字段。 */
     private val UNITY_QUERY_KEYS = listOf("source", "dest", "nextService", "subtype", "username")
 
@@ -30,6 +33,8 @@ object ShenzhenATrustCASPayloadParser {
         ".trust.hitsz.edu.cn",
         "hitsz.edu.cn",
         ".hitsz.edu.cn",
+        "ids-hit-edu-cn-s.hitsz.edu.cn",
+        ".ids-hit-edu-cn-s.hitsz.edu.cn",
     )
 
     private val COOKIE_ATTRIBUTE_NAMES = setOf(
@@ -137,12 +142,12 @@ object ShenzhenATrustCASPayloadParser {
                 if (separator <= 0) return@mapNotNull null
                 val name = pair.substring(0, separator).trim()
                 val value = pair.substring(separator + 1).trim()
-                if (name.isEmpty()) return@mapNotNull null
+                if (!isUsableCookie(name, value)) return@mapNotNull null
                 NetscapeCookie(
                     domain = url.host.lowercase(Locale.US),
                     path = "/",
                     secure = url.scheme == "https",
-                    expiresAt = 0L,
+                    expiresAt = fallbackExpirySeconds(),
                     httpOnly = false,
                     name = name,
                     value = value,
@@ -154,13 +159,13 @@ object ShenzhenATrustCASPayloadParser {
         if (firstSeparator <= 0) return emptyList()
         val name = parts.first().substring(0, firstSeparator).trim()
         val value = parts.first().substring(firstSeparator + 1).trim()
-        if (name.isEmpty()) return emptyList()
+        if (!isUsableCookie(name, value)) return emptyList()
 
         var domain = url.host.lowercase(Locale.US)
         var path = "/"
         var secure = url.scheme == "https"
         var httpOnly = false
-        var expiresAt = 0L
+        var expiresAt = fallbackExpirySeconds()
         attributes.forEach { attribute ->
             val separator = attribute.indexOf('=')
             val attributeName =
@@ -205,6 +210,24 @@ object ShenzhenATrustCASPayloadParser {
             null
         }
     }
+
+    /**
+     * Netscape 行以 tab 分列，空值或含控制字符的 cookie 会让 SDK 的 cookie 落盘失败
+     * （真机见过 `key : sid , result : 7`），这里直接丢弃这类条目。
+     */
+    private fun isUsableCookie(name: String, value: String): Boolean {
+        if (name.isEmpty() || value.isEmpty()) return false
+        if (name.any { it == '\t' || it == '\n' || it == '\r' }) return false
+        if (value.any { it == '\t' || it == '\n' || it == '\r' }) return false
+        return true
+    }
+
+    /**
+     * WebView 的 CookieManager 只给 name=value，拿不到真实过期时间。SDK 的 cookie 解析
+     * 会把 expires=0 当过期条目丢弃，导致 reportEnv/authCheck 找不到 aTrust 会话；
+     * 这里给一个固定的未来时间（2100-01-01），仅用于把 cookie 传给 SDK 完成一次认证。
+     */
+    private fun fallbackExpirySeconds(): Long = FALLBACK_EXPIRY_SECONDS
 
     private fun isAllowedCookieDomain(domain: String): Boolean =
         domain.trim().lowercase(Locale.US) in ALLOWED_COOKIE_DOMAINS
@@ -297,8 +320,12 @@ object ShenzhenATrustCASPayloadParser {
         fun cacheKey(): String = "$domain|$path|$name"
 
         fun toNetscapeLine(): String {
-            val includeSubdomains = domain.startsWith(".")
-            val domainField = if (httpOnly) "#HttpOnly_$domain" else domain
+            // aTrust APP 侧的已知坑：Set-Cookie 写成精确 host 域时，APP 的 cookie 容器
+            // 不会把该 Cookie 带到请求上（Sangfor 社区 CAS 排障帖）。这里统一抬成
+            // .trust.hitsz.edu.cn 的域 Cookie，确保 SDK 请求 trust 时能带上 sid。
+            val lineDomain = if (domain == ATRUST_HOST) ".$ATRUST_HOST" else domain
+            val includeSubdomains = lineDomain.startsWith(".")
+            val domainField = if (httpOnly) "#HttpOnly_$lineDomain" else lineDomain
             return listOf(
                 domainField,
                 if (includeSubdomains) "TRUE" else "FALSE",

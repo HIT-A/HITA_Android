@@ -47,6 +47,9 @@ class ShenzhenATrustTunnelManager internal constructor(
                 "Shenzhen aTrust authentication failed: code=$code " +
                     "messageLength=${message?.length ?: 0}"
             )
+            ShenzhenATrustDebugLog.write(
+                "auth failure code=$code messageLength=${message?.length ?: 0}"
+            )
             completeAuthAttempt(false)
             updateState(ShenzhenATrustState.FAILED)
         }
@@ -189,6 +192,10 @@ class ShenzhenATrustTunnelManager internal constructor(
 
         val attempt = beginAuthAttempt()
         updateState(ShenzhenATrustState.CONNECTING)
+        ShenzhenATrustDebugLog.write(
+            "connect start unityDataLength=${payload.unityData.length} " +
+                "cookieLength=${payload.netscapeCookies.length}"
+        )
         LogUtils.d(
             "Shenzhen aTrust CAS authentication started: " +
                 "unityDataLength=${payload.unityData.length} " +
@@ -217,7 +224,10 @@ class ShenzhenATrustTunnelManager internal constructor(
             runCatching { sdk.cancelAuth() }
             completeAuthAttempt(false)
             updateState(ShenzhenATrustState.FAILED)
+            ShenzhenATrustDebugLog.write("connect timeout or rejected")
             LogUtils.w("Shenzhen aTrust CAS authentication did not complete in time")
+        } else {
+            ShenzhenATrustDebugLog.write("connect success")
         }
         return authenticated
     }
@@ -326,6 +336,7 @@ class ShenzhenATrustTunnelManager internal constructor(
         if (previousState == newState) return
         _state.value = newState
         LogUtils.i("Shenzhen aTrust state changed: $previousState -> $newState")
+        ShenzhenATrustDebugLog.write("state $previousState -> $newState")
     }
 
     companion object {
