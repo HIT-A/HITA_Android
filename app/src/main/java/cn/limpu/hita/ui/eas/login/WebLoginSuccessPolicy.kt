@@ -1,5 +1,6 @@
 package cn.limpu.hita.ui.eas.login
 
+import android.webkit.WebViewClient
 import cn.limpu.hita.data.model.eas.EASToken
 import java.net.URI
 
@@ -12,6 +13,17 @@ internal object WebLoginSuccessPolicy {
     private val benbuIdentityHosts = setOf(
         "ids.hit.edu.cn", "ids-hit-edu-cn-s.vpn.hit.edu.cn", "ids-hit-edu-cn-s.ivpn.hit.edu.cn",
     )
+
+    fun canRetryShenzhenEntryViaPortal(
+        mainFrame: Boolean,
+        method: String,
+        url: String,
+        directEntry: String,
+        error: Int?,
+    ): Boolean = mainFrame && method == "GET" && url == directEntry && when (error) {
+        WebViewClient.ERROR_HOST_LOOKUP, WebViewClient.ERROR_CONNECT, WebViewClient.ERROR_TIMEOUT -> true
+        else -> false
+    }
 
     fun isBenbuMfaPage(url: String): Boolean {
         val uri = runCatching { URI(url) }.getOrNull() ?: return false

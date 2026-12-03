@@ -1,5 +1,6 @@
 package cn.limpu.hita.ui.eas.login
 
+import android.webkit.WebViewClient
 import cn.limpu.hita.data.source.web.eas.WeihaiEasEntryPolicy
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -7,6 +8,22 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class WebLoginSuccessPolicyTest {
+    @Test fun `only a transport failure on the initial direct GET retries the official portal`() {
+        val entry = "https://jw.hitsz.edu.cn/authentication/main"
+        fun retry(code: Int, url: String = entry, method: String = "GET", mainFrame: Boolean = true) =
+            WebLoginSuccessPolicy.canRetryShenzhenEntryViaPortal(mainFrame, method, url, entry, code)
+
+        assertTrue(retry(WebViewClient.ERROR_CONNECT))
+        assertTrue(retry(WebViewClient.ERROR_HOST_LOOKUP))
+        assertTrue(retry(WebViewClient.ERROR_TIMEOUT))
+        assertFalse(retry(WebViewClient.ERROR_FAILED_SSL_HANDSHAKE))
+        assertFalse(retry(WebViewClient.ERROR_AUTHENTICATION))
+        assertFalse(retry(WebViewClient.ERROR_CONNECT, method = "POST"))
+        assertFalse(retry(WebViewClient.ERROR_CONNECT, mainFrame = false))
+        assertFalse(retry(WebViewClient.ERROR_CONNECT, url = "$entry?ticket=test"))
+        assertFalse(retry(WebViewClient.ERROR_CONNECT, url = "https://jw-hitsz-edu-cn.hitsz.edu.cn/authentication/main"))
+    }
+
     private val weihaiTeachingBase =
         "https://webvpn.hitwh.edu.cn/http/77726476706e69737468656265737421fae0558f693861446900c7a99c406d3667"
 

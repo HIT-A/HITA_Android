@@ -19,6 +19,7 @@ internal fun ShenzhenATrustState.labelRes(): Int = when (this) {
     ShenzhenATrustState.DISCONNECTED -> R.string.atrust_state_disconnected
     ShenzhenATrustState.CONNECTING -> R.string.atrust_state_connecting
     ShenzhenATrustState.CONNECTED -> R.string.atrust_state_connected
+    ShenzhenATrustState.ONLINE_FAILED -> R.string.atrust_state_online_failed
     ShenzhenATrustState.FAILED -> R.string.atrust_state_failed
 }
 
@@ -30,5 +31,6 @@ internal fun ShenzhenATrustState.descriptionRes(): Int = when (this) {
     ShenzhenATrustState.DISCONNECTED -> R.string.atrust_state_description_disconnected
     ShenzhenATrustState.CONNECTING -> R.string.atrust_state_description_connecting
     ShenzhenATrustState.CONNECTED -> R.string.atrust_state_description_connected
+    ShenzhenATrustState.ONLINE_FAILED -> R.string.atrust_state_description_online_failed
     ShenzhenATrustState.FAILED -> R.string.atrust_state_description_failed
 }
