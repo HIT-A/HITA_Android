@@ -2214,6 +2214,8 @@
     <string name="atrust_state_disconnected">未连接</string>
     <string name="atrust_state_connecting">连接中</string>
     <string name="atrust_state_connected">已连接</string>
+    <string name="atrust_state_online_failed">通道上线失败</string>
+    <string name="atrust_state_description_online_failed">身份认证已通过，但校园网通道未就绪。可重试，或返回教务使用网页登录。</string>
     <string name="atrust_state_failed">失败</string>
     <string name="atrust_state_description_disabled">内置通道未启用。打开下方开关后即可在校外使用。</string>
     <string name="atrust_state_description_unsupported">当前设备或安装包不包含内置通道，将自动使用原有的访问方式。</string>

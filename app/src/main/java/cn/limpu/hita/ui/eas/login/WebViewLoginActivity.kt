@@ -263,6 +263,7 @@ class WebViewLoginActivity : AppCompatActivity() {
      * aTrust 代理域链路；所有深圳分支判定都读这个值，静默续期与交互登录共用同一条路径。
      */
     private var shenzhenDirectMode = false
+    private var shenzhenDirectEntryFailed = false
     private var shenzhenPreferredStudentType = ShenzhenWebAutoLogin.UNDERGRAD
     private val isWeihaiGraduate: Boolean
         get() = config.campus == EASToken.Campus.WEIHAI &&
@@ -677,6 +678,7 @@ class WebViewLoginActivity : AppCompatActivity() {
 
                 override fun onPageFinished(view: WebView, url: String) {
                     super.onPageFinished(view, url)
+                    if (shenzhenDirectEntryFailed && url == CampusUrls.SHENZHEN_DIRECT_JWTS) return
                     progressVisible = false
 
                     if (finished) {
@@ -871,6 +873,20 @@ class WebViewLoginActivity : AppCompatActivity() {
                     super.onReceivedError(view, request, error)
                     if (request?.isForMainFrame == true) {
                         progressVisible = false
+                    }
+                    if (view != null && !finished && shenzhenDirectMode && request != null &&
+                        WebLoginSuccessPolicy.canRetryShenzhenEntryViaPortal(
+                            request.isForMainFrame, request.method, request.url.toString(),
+                            CampusUrls.SHENZHEN_DIRECT_JWTS, error?.errorCode,
+                        )
+                    ) {
+                        // SDK 的认证状态可能先于实际资源可达；仅重开原有网页入口。
+                        shenzhenDirectMode = false
+                        shenzhenDirectEntryFailed = true
+                        stopCookiePolling()
+                        config = configFor(config.campus, weihaiEntry)
+                        view.loadUrl(config.loginUrl)
+                        return
                     }
                     if (isExpectedShenzhenClientProbe(request)) {
                         return

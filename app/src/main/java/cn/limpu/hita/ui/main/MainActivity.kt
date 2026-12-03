@@ -292,7 +292,9 @@ class MainActivity : HiltBaseActivity<MainViewBinding>(),
         super.onResume()
         viewModel.refreshVisibleTabs()
         if (BuildConfig.ATRUST_SDK_ENABLED) {
-            runCatching { ShenzhenATrustAccess.manager(applicationContext).onForeground() }
+            lifecycleScope.launch {
+                runCatching { ShenzhenATrustAccess.manager(applicationContext).onForeground() }
+            }
         }
     }
 

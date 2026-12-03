@@ -43,8 +43,9 @@ class SangforShenzhenATrustSdk : ShenzhenATrustSdk {
     private var secondaryAuthDispatched: Boolean = false
     private var securitySdk: SFSecuritySDK? = null
     private var lineListenerRegistered: Boolean = false
+    @Volatile private var currentCasAttempt: Any? = null
     private var primaryAuthStarted: Boolean = false
-    private var ignoreStaleAuthFailures: Boolean = false
+    @Volatile private var waitingForCasPrimary: Boolean = false
 
     @Volatile
     private var initialized: Boolean = false
@@ -105,12 +106,13 @@ class SangforShenzhenATrustSdk : ShenzhenATrustSdk {
             dispatchAuthFailure(ERROR_SDK_NOT_INITIALIZED, "aTrust SDK is not initialized")
             return
         }
+        currentCasAttempt = Any()
         pendingServerUrl = serverUrl
         pendingCookies = cookies
         pendingUnityData = unityData
         secondaryAuthDispatched = false
         primaryAuthStarted = false
-        ignoreStaleAuthFailures = true
+        waitingForCasPrimary = true
         runCatching {
             // 对齐 iOS：选路前先清掉上一次/自动发起的认证状态，防止 onSelectLineSuccess
             // 自动拉起一个多余的证书主认证，和后面的 CAS 主认证互相打架。
@@ -150,11 +152,16 @@ class SangforShenzhenATrustSdk : ShenzhenATrustSdk {
         override fun onSelectLineSuccess(line: String?) {
             ShenzhenATrustDebugLog.write("sdk line select success line=${line.orEmpty()}")
             // 给选路内部可能自动发起的认证留出收敛时间，再发起 CAS 主认证。
-            mainHandler.postDelayed({ startCasPrimaryAuth() }, 500L)
+            val attempt = currentCasAttempt ?: return
+            mainHandler.postDelayed({
+                if (currentCasAttempt === attempt) startCasPrimaryAuth()
+            }, 500L)
         }
 
         override fun onSelectLineFailed(message: SFBaseMessage?) {
-            ignoreStaleAuthFailures = false
+            if (!waitingForCasPrimary) return
+            currentCasAttempt = null
+            waitingForCasPrimary = false
             val code = message?.mErrCode?.toInt() ?: ERROR_CAS_START_FAILED
             ShenzhenATrustDebugLog.write(
                 "sdk line select failed code=$code message=${message?.mErrStr.orEmpty()}"
@@ -166,7 +173,7 @@ class SangforShenzhenATrustSdk : ShenzhenATrustSdk {
     private fun startCasPrimaryAuth() {
         if (primaryAuthStarted) return
         primaryAuthStarted = true
-        ignoreStaleAuthFailures = false
+        waitingForCasPrimary = false
         val sdk = securitySdk
         val entry = sdk?.authEntry
         if (sdk == null || entry == null) {
@@ -200,6 +207,8 @@ class SangforShenzhenATrustSdk : ShenzhenATrustSdk {
     }
 
     override fun cancelAuth() {
+        currentCasAttempt = null
+        waitingForCasPrimary = false
         secondaryAuthDispatched = false
         pendingCookies = ""
         pendingUnityData = ""
@@ -209,6 +218,8 @@ class SangforShenzhenATrustSdk : ShenzhenATrustSdk {
     }
 
     override fun logout() {
+        currentCasAttempt = null
+        waitingForCasPrimary = false
         secondaryAuthDispatched = false
         pendingCookies = ""
         pendingUnityData = ""
@@ -219,28 +230,28 @@ class SangforShenzhenATrustSdk : ShenzhenATrustSdk {
 
     private val authResultListener = object : SFAuthResultListener {
         override fun onAuthSuccess(message: SFBaseMessage?) {
+            // 选路可触发另一条认证回调，当前 CAS 尚未开始时不能用它确认上线。
+            if (waitingForCasPrimary) return
             secondaryAuthDispatched = false
-            ignoreStaleAuthFailures = false
+            ShenzhenATrustDebugLog.write("sdk auth success sdkError=${message?.mErrCode}")
             dispatchAuthSuccess()
         }
 
         override fun onAuthFailed(message: SFBaseMessage?) {
             secondaryAuthDispatched = false
             val code = message?.mErrCode?.toInt() ?: ERROR_UNKNOWN_AUTH_FAILURE
-            if (ignoreStaleAuthFailures) {
-                ShenzhenATrustDebugLog.write(
-                    "sdk ignore stale auth failure code=$code " +
-                        "message=${message?.mErrStr.orEmpty()}"
-                )
+            if (waitingForCasPrimary) {
+                ShenzhenATrustDebugLog.write("sdk ignore pre-CAS auth failure sdkError=$code")
                 return
             }
             ShenzhenATrustDebugLog.write(
-                "sdk auth failed serverInfo=${message?.mServerInfo?.take(200).orEmpty()}"
+                "sdk auth failed sdkError=$code"
             )
             dispatchAuthFailure(code, message?.mErrStr)
         }
 
         override fun onAuthProgress(nextAuthType: SFAuthType?, message: SFBaseMessage?) {
+            if (waitingForCasPrimary) return
             ShenzhenATrustDebugLog.write(
                 "sdk auth progress type=${nextAuthType?.name} " +
                     "value=${nextAuthType?.intValue()} code=${message?.mErrCode}"
@@ -272,6 +283,7 @@ class SangforShenzhenATrustSdk : ShenzhenATrustSdk {
 
     private val logoutListener = object : SFLogoutListener {
         override fun onLogout(type: SFLogoutType?, message: SFBaseMessage?) {
+            ShenzhenATrustDebugLog.write("sdk logout type=${type?.intValue()} sdkError=${message?.mErrCode}")
             dispatchLogout(type?.intValue() ?: ERROR_UNKNOWN_AUTH_FAILURE, message?.mErrStr)
         }
     }
@@ -331,7 +343,7 @@ class SangforShenzhenATrustSdk : ShenzhenATrustSdk {
 
     private fun dispatchAuthFailure(code: Int, message: String?) {
         ShenzhenATrustDebugLog.write(
-            "sdk auth failure code=$code message=${message?.take(120).orEmpty()}"
+            "sdk auth failure sdkError=$code"
         )
         LogUtils.w(
             "Sangfor aTrust authentication failure: code=$code " +
@@ -341,7 +353,7 @@ class SangforShenzhenATrustSdk : ShenzhenATrustSdk {
     }
 
     private fun dispatchLogout(code: Int, message: String?) {
-        LogUtils.i("Sangfor aTrust logout: code=$code messageLength=${message?.length ?: 0}")
+        LogUtils.i("Sangfor aTrust logout: type=$code messageLength=${message?.length ?: 0}")
         mainHandler.post { logoutCallback?.invoke(code, message) }
     }
 
