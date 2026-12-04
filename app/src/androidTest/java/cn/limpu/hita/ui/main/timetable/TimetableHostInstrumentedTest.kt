@@ -1,6 +1,8 @@
 package cn.limpu.hita.ui.main.timetable
 
 import android.app.Application
+import android.os.ParcelFileDescriptor
+import android.view.accessibility.AccessibilityNodeInfo
 import android.content.Intent
 import android.graphics.Rect
 import android.os.SystemClock
@@ -16,9 +18,12 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import cn.limpu.hita.R
 import cn.limpu.hita.data.AppDatabase
+import cn.limpu.hita.data.model.timetable.DisplayScope
 import cn.limpu.hita.data.model.timetable.EventItem
+import cn.limpu.hita.data.model.timetable.WEEK_MILLS
 import cn.limpu.hita.data.model.timetable.TermSubject
 import cn.limpu.hita.data.model.timetable.Timetable
+import cn.limpu.hita.data.repository.DisplayScopeResolver
 import cn.limpu.hita.data.repository.EasSettingsRepository
 import cn.limpu.hita.ui.main.MainActivity
 import kotlinx.coroutines.flow.first
@@ -112,6 +117,126 @@ class TimetableHostInstrumentedTest {
         }
     }
 
+    @Test fun mainTimetableShowsBothWeeksDuringDragAndSupportsDateJumps() {
+        val db = AppDatabase.getDatabase(app)
+        val monday = mondayOf(System.currentTimeMillis())
+        val table = Timetable().apply {
+            name = "Swipe performance fixture"
+            startTime = Timestamp(monday - 2 * WEEK_MILLS)
+            endTime = Timestamp(monday + 5 * WEEK_MILLS)
+        }
+        val cards = (-2..4).flatMap { week ->
+            (0 until 56).map { index ->
+                val start = monday + week * WEEK_MILLS +
+                    (index / 8) * 86_400_000L + (8 + index % 8) * 3_600_000L
+                EventItem().apply {
+                    type = EventItem.TYPE.OTHER
+                    source = EventItem.SOURCE_MANUAL
+                    timetableId = table.id
+                    name = "W$week C$index"
+                    from = Timestamp(start)
+                    to = Timestamp(start + 45 * 60_000L)
+                }
+            }
+        }
+        val settings = EasSettingsRepository(app)
+        val automatic = settings.isAutoReimportEnabled()
+        settings.setAutoReimport(false)
+        val resolver = DisplayScopeResolver(app)
+        val preferences = app.getSharedPreferences("timetable_display_scope", Application.MODE_PRIVATE)
+        val previousType = preferences.getString("display_scope_type", null)
+        val previousId = preferences.getString("display_scope_id", null)
+        try {
+            db.timetableDao().saveTimetableSync(table)
+            db.eventItemDao().saveEvents(cards)
+            resolver.persistSelection(DisplayScope.Single(table.id))
+            ActivityScenario.launch<MainActivity>(Intent(app, MainActivity::class.java)).use { scenario ->
+                isolateStartupPopups(scenario)
+                tapTab(app.getString(R.string.title_timetable))
+                waitUntil { visibleBounds("W0 C32") != null }
+                val bounds = Rect()
+                lateinit var fragment: TimetableFragment
+                lateinit var model: TimetableViewModel
+                val tag = "main_tab_TIMETABLE"
+                scenario.onActivity { activity ->
+                    fragment = activity.supportFragmentManager.findFragmentByTag(tag) as TimetableFragment
+                    model = ViewModelProvider(fragment)[TimetableViewModel::class.java]
+                    assertTrue(fragment.requireView().getGlobalVisibleRect(bounds))
+                }
+                fun awaitWeek(offset: Int, label: String) = waitUntil {
+                    var current: Long? = null
+                    scenario.onActivity { current = model.currentPageStartDate.value }
+                    current == monday + offset * WEEK_MILLS && visibleBounds(label) != null
+                }
+                swipeWeek(bounds, true)
+                awaitWeek(1, "W1 C0")
+                swipeWeek(bounds, false)
+                awaitWeek(0, "W0 C32")
+
+                val reportFrames = InstrumentationRegistry.getArguments().getString("reportWeekFrames") == "true"
+                if (reportFrames) graphicsReport(reset = true)
+                repeat(4) {
+                    swipeWeek(bounds, true)
+                    awaitWeek(1, "W1 C0")
+                    swipeWeek(bounds, false)
+                    awaitWeek(0, "W0 C32")
+                }
+                if (reportFrames) {
+                    graphicsReport().lineSequence().filter {
+                        it.startsWith("Total frames rendered") || it.startsWith("Janky frames:") ||
+                            it.startsWith("95th percentile:") || it.startsWith("50th percentile:")
+                    }.forEach { println("Main week frames: $it") }
+                }
+
+                var showedBoth = false
+                swipeWeek(bounds, true) {
+                    instrumentation.waitForIdleSync()
+                    showedBoth = visibleBounds("W0 C32") != null && visibleBounds("W1 C0") != null
+                }
+                awaitWeek(1, "W1 C0")
+                swipeWeek(bounds, false) {
+                    scenario.onActivity { fragment.navigateToWeek(monday + 3 * WEEK_MILLS) }
+                    instrumentation.waitForIdleSync()
+                }
+                awaitWeek(3, "W3 C0")
+                swipeWeek(bounds, false)
+                awaitWeek(2, "W2 C0")
+                assertTrue("The next week's courses should be visible before the finger lifts", showedBoth)
+            }
+        } finally {
+            settings.setAutoReimport(automatic)
+            db.eventItemDao().deleteEventsInIdsSync(cards.map { it.id })
+            db.timetableDao().deleteTimetablesInIdsSync(listOf(table.id))
+            preferences.edit().putString("display_scope_type", previousType)
+                .putString("display_scope_id", previousId).apply()
+        }
+    }
+
+    private fun graphicsReport(reset: Boolean = false): String {
+        val command = "dumpsys gfxinfo ${app.packageName}" + if (reset) " reset" else ""
+        return ParcelFileDescriptor.AutoCloseInputStream(instrumentation.uiAutomation.executeShellCommand(command))
+            .bufferedReader().use { it.readText() }
+    }
+
+    private fun swipeWeek(bounds: Rect, left: Boolean, beforeRelease: () -> Unit = {}) {
+        val from = bounds.left + bounds.width() * if (left) .85f else .15f
+        val distance = bounds.width() * if (left) -.55f else .55f
+        val y = bounds.top + bounds.height() * .45f
+        val down = SystemClock.uptimeMillis()
+        fun send(action: Int, x: Float) {
+            val event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, x, y, 0)
+                .apply { source = InputDevice.SOURCE_TOUCHSCREEN }
+            try { assertTrue(instrumentation.uiAutomation.injectInputEvent(event, true)) } finally { event.recycle() }
+        }
+        send(MotionEvent.ACTION_DOWN, from)
+        for (step in 1..12) {
+            SystemClock.sleep(16)
+            send(MotionEvent.ACTION_MOVE, from + distance * step / 12)
+        }
+        beforeRelease()
+        send(MotionEvent.ACTION_UP, from + distance)
+    }
+
     private fun isolateStartupPopups(scenario: ActivityScenario<MainActivity>) {
         scenario.onActivity { activity ->
             // This test checks real tab navigation and Fragment lifecycle. Live notices
@@ -128,21 +253,7 @@ class TimetableHostInstrumentedTest {
 
     private fun tapTab(text: String) {
         var bounds: Rect? = null
-        waitUntil {
-            if (Build.VERSION.SDK_INT >= 33) instrumentation.uiAutomation.clearCache()
-            fun find(node: android.view.accessibility.AccessibilityNodeInfo?): android.view.accessibility.AccessibilityNodeInfo? {
-                if (node == null) return null
-                val nodeBounds = Rect().also(node::getBoundsInScreen)
-                // Dock themes merge the label into contentDescription; pill themes expose text.
-                val matchesLabel = node.text?.toString() == text || node.contentDescription?.toString() == text
-                if (node.isVisibleToUser && matchesLabel && nodeBounds.width() > 0) return node
-                for (index in 0 until node.childCount) find(node.getChild(index))?.let { return it }
-                return null
-            }
-            val node = find(instrumentation.uiAutomation.rootInActiveWindow)
-            if (node != null) bounds = Rect().also(node::getBoundsInScreen)
-            node != null
-        }
+        waitUntil { visibleBounds(text).also { bounds = it } != null }
         val target = requireNotNull(bounds)
         val now = SystemClock.uptimeMillis()
         listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP).forEachIndexed { index, action ->
@@ -150,6 +261,21 @@ class TimetableHostInstrumentedTest {
                 .apply { source = InputDevice.SOURCE_TOUCHSCREEN }
             try { assertTrue(instrumentation.uiAutomation.injectInputEvent(event, true)) } finally { event.recycle() }
         }
+    }
+
+    private fun visibleBounds(label: String): Rect? {
+        if (Build.VERSION.SDK_INT >= 33) instrumentation.uiAutomation.clearCache()
+        fun find(node: AccessibilityNodeInfo?): Rect? {
+            if (node == null) return null
+            val matches = node.text?.toString() == label || node.contentDescription?.toString() == label
+            if (node.isVisibleToUser && matches) {
+                val bounds = Rect().also(node::getBoundsInScreen)
+                if (bounds.width() > 0) return bounds
+            }
+            for (index in 0 until node.childCount) find(node.getChild(index))?.let { return it }
+            return null
+        }
+        return find(instrumentation.uiAutomation.rootInActiveWindow)
     }
 
     private fun waitUntil(condition: () -> Boolean) {

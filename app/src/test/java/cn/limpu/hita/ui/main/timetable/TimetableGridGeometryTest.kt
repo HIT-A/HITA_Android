@@ -98,10 +98,10 @@ class TimetableGridGeometryTest {
         assertEquals(listOf(last, spanning), window.eventsFor(key.copy(start = start - WEEK_MILLS)))
         assertEquals(listOf(spanning), window.eventsFor(key))
         assertEquals(listOf(next), window.eventsFor(key.copy(start = start + WEEK_MILLS)))
-        assertNull(window.eventsFor(key.copy(start = start + 2 * WEEK_MILLS)))
+        assertEquals(emptyList<EventItem>(), window.eventsFor(key.copy(start = start + 2 * WEEK_MILLS)))
+        assertNull(window.eventsFor(key.copy(start = start + 3 * WEEK_MILLS)))
         assertNull(window.eventsFor(key.copy(ids = listOf("other"))))
         assertNull(window.eventsFor(key.copy(scope = DisplayScope.Single("table"))))
-        assertNull(window.eventsFor(null))
     }
 
     @Test fun incomingWeekMovesInFromTheFarSideWithoutHidingMostOfTheGrid() {

@@ -29,6 +29,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.rememberUpdatedState
 import cn.limpu.hita.ui.main.timetable.compare.*
 import androidx.compose.runtime.getValue
@@ -91,11 +92,15 @@ internal fun TimetableEventLayer(
     dpPerMinute: Dp,
     onEventClick: (EventItem) -> Unit,
     onEventLongClick: ((EventItem, IntOffset) -> Unit)?,
+    gridWidth: Dp,
+    interactionsAllowed: () -> Boolean,
     compressed: Boolean = false,
     displayTimeZone: ZoneId? = null,
 ) {
-    val distinctEvents = remember(events) { events.distinctBy { it.id } }
-    val arranged = remember(distinctEvents, displayTimeZone) { TimetableOverlapLayout.arrange(distinctEvents) { TimetableDisplayTime.dayOfWeek(it.from.time, displayTimeZone) } }
+    if (gridWidth <= 0.dp) return
+    val arranged = remember(events, displayTimeZone) {
+        TimetableOverlapLayout.arrange(events) { TimetableDisplayTime.dayOfWeek(it.from.time, displayTimeZone) }
+    }
 
     val renderList = remember(arranged, displayTimeZone) { TimetableOverlapLayout.conflictCards(arranged) { TimetableDisplayTime.dayOfWeek(it.from.time, displayTimeZone) } }
 
@@ -104,8 +109,8 @@ internal fun TimetableEventLayer(
         mutableStateOf<List<EventItem>?>(null)
     }
     val baseMinutes = startHour * 60
-    BoxWithConstraintsCompat {
-        val sectionWidth = maxWidth / 7f
+    Box(Modifier.fillMaxSize()) {
+        val sectionWidth = gridWidth / 7f
         val cardPlacements = remember(renderList, displayTimeZone, sectionWidth, baseMinutes, dpPerMinute) {
             renderList.map { (positioned, clusterEvents) ->
                 val event = positioned.event
@@ -138,7 +143,7 @@ internal fun TimetableEventLayer(
                         baseMinutes = baseMinutes,
                         dpPerMinute = dpPerMinute,
                         displayTimeZone = displayTimeZone,
-                        onShowConflicts = { conflictCluster = clusterEvents },
+                        onShowConflicts = { if (interactionsAllowed()) conflictCluster = clusterEvents },
                         compressed = compressed,
                     )
                 }
@@ -163,6 +168,10 @@ internal fun TimetableEventLayer(
     }
 
     conflictCluster?.let { cluster ->
+        if (!interactionsAllowed()) {
+            SideEffect { conflictCluster = null }
+            return@let
+        }
         val title = stringResource(
             R.string.timetable_conflict_sheet_title,
             TimetableDisplayTime.printTime(cluster.minOf { it.from.time }, displayTimeZone),
@@ -492,11 +501,6 @@ private fun TimetableConflictCard(
     }
 }
 
-
-@Composable
-private fun BoxWithConstraintsCompat(content: @Composable androidx.compose.foundation.layout.BoxWithConstraintsScope.() -> Unit) {
-    androidx.compose.foundation.layout.BoxWithConstraints(modifier = Modifier.fillMaxSize(), content = content)
-}
 
 private data class TimetableCardPlacement(
     val positioned: PositionedEvent,

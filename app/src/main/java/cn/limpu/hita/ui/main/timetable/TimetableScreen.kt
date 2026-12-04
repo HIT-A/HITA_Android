@@ -1,7 +1,6 @@
 package cn.limpu.hita.ui.main.timetable
 
 import cn.limpu.hita.data.model.timetable.TimetableStyleSheet
-import cn.limpu.hita.data.model.timetable.WEEK_MILLS
 import android.content.Context
 import android.graphics.Color as AndroidColor
 import androidx.compose.foundation.layout.Box
@@ -54,7 +53,6 @@ import cn.limpu.hita.ui.design.hitaCoursePalette
 import com.limpu.style.ThemeTools
 import cn.limpu.hita.ui.subject.SubjectBatchDeleteDialog
 import cn.limpu.hita.ui.subject.SubjectBatchEditDialog
-import java.time.ZonedDateTime
 
 internal sealed interface TimetableTitleState {
     data class Single(val title: String) : TimetableTitleState
@@ -97,9 +95,7 @@ internal fun TimetableRoute(
     val zoomCompressed by viewModel.zoomCompressedLiveData.observeAsState(viewModel.isZoomCompressed())
     val dateColorInt by viewModel.wallpaperDateColorLiveData.observeAsState(AndroidColor.WHITE)
     val labelColorInt by viewModel.wallpaperLabelColorLiveData.observeAsState(AndroidColor.WHITE)
-    val query = resolvedScope?.let { TimetableWindowKey(currentPageStart, it.scope, it.timetableIds) }
     val publishedWindow by viewModel.currentWindow.observeAsState()
-    val weekEvents = remember(publishedWindow, query) { publishedWindow?.eventsFor(query) }
 
     LaunchedEffect(currentPageStart, resolvedScope, calendarPeriods) {
         onTitleState(buildTitleState(context, currentPageStart, resolvedScope, calendarPeriods))
@@ -128,7 +124,6 @@ internal fun TimetableRoute(
             usePeriodLabel = periodLabel,
         )
     }
-    val events = weekEvents.orEmpty()
 
     // 课程色分配：按显示目标全量课程稳定占槽,同屏课程两两不同色;P5/Sumi 的全同色是设计意图,跳过。
     val scopeCourseColors by viewModel.scopeCourseColors.observeAsState(emptyMap())
@@ -140,35 +135,6 @@ internal fun TimetableRoute(
     }
     val colorAssignerEnabled = HitaTheme.preferenceStyle != ThemeTools.STYLE.P5 &&
         HitaTheme.preferenceStyle != ThemeTools.STYLE.SUMI
-    val unlinkedCourseColors = remember(events, colorAssignerEnabled) {
-        if (!colorAssignerEnabled) emptyMap()
-        else buildMap {
-            events.forEach { event ->
-                if (event.subjectId.isBlank()) putIfAbsent(event.name, event.color)
-            }
-        }
-    }
-    val colorAssignments: Map<String, Int>? = remember(unlinkedCourseColors, scopeCourseColors, currentPaletteArgb, colorAssignerEnabled) {
-        if (!colorAssignerEnabled) {
-            null
-        } else {
-            val keys = LinkedHashSet<String>()
-            val stored = HashMap<String, Int>()
-            scopeCourseColors.forEach { (id, color) -> keys += id; stored[id] = color }
-            unlinkedCourseColors.forEach { (name, color) ->
-                keys += name
-                stored.putIfAbsent(name, color)
-            }
-            TimetableColorAssigner.assign(keys, stored, currentPaletteArgb)
-        }
-    }
-    val displayStyle = style
-    val currentScheduleStructure = remember(resolvedScope, currentPageStart) {
-        // 作息结构与周数同源:显示目标内当前周命中的课表;未命中用目标内最早课表,无课表用默认结构。
-        val scope = resolvedScope ?: return@remember Timetable().scheduleStructure
-        val hit = TimetableTargetPolicy.scheduleTimetable(scope.timetables, currentPageStart)
-        hit?.scheduleStructure ?: Timetable().scheduleStructure
-    }
     val showTodayFab = todayColumn(currentPageStart, today) == null
 
     val allChangeState by viewModel.changeStateLiveData.observeAsState()
@@ -187,17 +153,52 @@ internal fun TimetableRoute(
     // Capture the rendered form's identity, not the delegated State's value at callback time.
     val batchSession = batchState.session
     TimetableScreen(
-        state = TimetableScreenState(
-            currentPageStart, events, displayStyle, currentScheduleStructure, wallpaperPath,
-            dateColorInt, labelColorInt, eveningHintEnabled, zoomCompressed, colorAssignments,
-            showTodayFab, changeState, batchState,
-            today = today, waitingForEvents = weekEvents == null,
-        ),
-        onWeek = viewModel::navigateToWeek,
-        onEventClick = { if (query == viewModel.activeWindowKey()) onEventClick(it) },
-        onEventLongClick = { event, at -> if (query == viewModel.activeWindowKey()) onEventLongClick(event, at) },
-        onAddClick = { day, period ->
-            if (query == viewModel.activeWindowKey()) onAddClick(day, period)
+        state = TimetableScreenState(showTodayFab, changeState, batchState),
+        onReturnToCurrentWeek = { viewModel.navigateToWeek(mondayOf(System.currentTimeMillis())) },
+        weekContent = {
+            TimetableWeekPager(
+                week = currentPageStart,
+                onWeek = { previous, next ->
+                    (viewModel.currentPageStartDate.value == previous).also { current ->
+                        if (current) viewModel.navigateToWeek(next)
+                    }
+                },
+            ) { date, scroll, selected, canInteract ->
+                val query = remember(date, resolvedScope.scope, resolvedScope.timetableIds) {
+                    TimetableWindowKey(date, resolvedScope.scope, resolvedScope.timetableIds)
+                }
+                val weekEvents = remember(publishedWindow, query) { publishedWindow?.eventsFor(query) }
+                val events = weekEvents.orEmpty()
+                val schedule = remember(resolvedScope.timetables, date) {
+                    TimetableTargetPolicy.scheduleTimetable(resolvedScope.timetables, date)?.scheduleStructure
+                        ?: Timetable().scheduleStructure
+                }
+                val colorAssignments = rememberTimetableCourseColors(events, scopeCourseColors, currentPaletteArgb, colorAssignerEnabled)
+                val canEdit = remember(query, canInteract, viewModel) {
+                    { canInteract() && query == viewModel.activeWindowKey() }
+                }
+                Box(Modifier.fillMaxSize()) {
+                    CompositionLocalProvider(LocalCourseColorAssignments provides colorAssignments) {
+                        TimetableWeekContent(
+                            startDate = date,
+                            today = today,
+                            events = events,
+                            style = style,
+                            scheduleStructure = schedule,
+                            dateColor = if (wallpaperPath.isBlank()) MaterialTheme.colorScheme.onSurface else Color(dateColorInt),
+                            labelColor = if (wallpaperPath.isBlank()) MaterialTheme.colorScheme.onSurfaceVariant else Color(labelColorInt),
+                            onEventClick = { if (canEdit()) onEventClick(it) },
+                            onEventLongClick = { event, at -> if (canEdit()) onEventLongClick(event, at) },
+                            onAddClick = { day, period -> if (canEdit()) onAddClick(day, period) },
+                            eveningHintEnabled = eveningHintEnabled,
+                            compressed = zoomCompressed,
+                            scrollState = scroll,
+                            interactionsAllowed = canEdit,
+                        )
+                    }
+                    if (selected && weekEvents == null) CircularProgressIndicator(Modifier.align(Alignment.Center))
+                }
+            }
         },
         onChangeInfoViewed = onChangeInfoViewed,
         onAdoptCourse = onAdoptCourse,
@@ -213,31 +214,17 @@ internal fun TimetableRoute(
     )
 }
 
-internal data class TimetableScreenState(
-    val currentPageStart: Long,
-    val events: List<EventItem>,
-    val style: TimetableStyleSheet,
-    val schedule: List<TimePeriodInDay>,
-    val wallpaperPath: String,
-    val dateColor: Int,
-    val labelColor: Int,
-    val eveningHintEnabled: Boolean,
-    val compressed: Boolean,
-    val colorAssignments: Map<String, Int>?,
+private data class TimetableScreenState(
     val showToday: Boolean,
     val changes: cn.limpu.hita.data.repository.TimetableChangeState?,
     val batch: TimetableBatchState,
-    val today: ZonedDateTime,
-    val waitingForEvents: Boolean = false,
 )
 
 @Composable
-internal fun TimetableScreen(
+private fun TimetableScreen(
     state: TimetableScreenState,
-    onWeek: (Long) -> Unit,
-    onEventClick: (EventItem) -> Unit,
-    onEventLongClick: (EventItem, IntOffset) -> Unit,
-    onAddClick: (Int, TimePeriodInDay) -> Unit,
+    onReturnToCurrentWeek: () -> Unit,
+    weekContent: @Composable () -> Unit,
     onChangeInfoViewed: () -> Unit,
     onAdoptCourse: (TimetableDecisionItem) -> Unit,
     onDismissCourse: (TimetableDecisionItem) -> Unit,
@@ -250,40 +237,13 @@ internal fun TimetableScreen(
     onApplyBatch: (String?, String?, Triple<Int, Int, Int>?, Map<Triple<Int, Int, Int>, Triple<Int, Int, Int>>) -> Unit,
     onDeleteBatch: () -> Unit,
 ) {
-    val currentPageStart = state.currentPageStart
     val changeState = state.changes
     Box(modifier = Modifier.fillMaxSize()) {
-        Column(Modifier.fillMaxSize()) {
-            Box(Modifier.weight(1f)) {
-                CompositionLocalProvider(LocalCourseColorAssignments provides state.colorAssignments) {
-                TimetableWeekContent(
-                    startDate = currentPageStart,
-                    today = state.today,
-                    events = state.events,
-                    style = state.style,
-                    scheduleStructure = state.schedule,
-                    dateColor = if (state.wallpaperPath.isBlank()) MaterialTheme.colorScheme.onSurface else Color(state.dateColor),
-                    labelColor = if (state.wallpaperPath.isBlank()) MaterialTheme.colorScheme.onSurfaceVariant else Color(state.labelColor),
-                    onPrevWeek = {
-                        onWeek(currentPageStart - WEEK_MILLS)
-                    },
-                    onNextWeek = {
-                        onWeek(currentPageStart + WEEK_MILLS)
-                    },
-                    onEventClick = onEventClick,
-                    onEventLongClick = onEventLongClick,
-                    onAddClick = onAddClick,
-                    eveningHintEnabled = state.eveningHintEnabled,
-                    compressed = state.compressed,
-                )
-                if (state.waitingForEvents) CircularProgressIndicator(Modifier.align(Alignment.Center))
-                }
-            }
-        }
+        weekContent()
 
         if (state.showToday) {
             FloatingActionButton(
-                onClick = { onWeek(mondayOf(System.currentTimeMillis())) },
+                onClick = onReturnToCurrentWeek,
                 containerColor = MaterialTheme.colorScheme.primary,
                 contentColor = Color.White,
                 modifier = Modifier
@@ -363,6 +323,37 @@ internal fun TimetableScreen(
                 )
             }
         } }
+    }
+}
+
+@Composable
+private fun rememberTimetableCourseColors(
+    events: List<EventItem>,
+    scopeCourseColors: Map<String, Int>,
+    currentPaletteArgb: IntArray,
+    colorAssignerEnabled: Boolean,
+): Map<String, Int>? {
+    val unlinkedCourseColors = remember(events, colorAssignerEnabled) {
+        if (!colorAssignerEnabled) emptyMap()
+        else buildMap {
+            events.forEach { event ->
+                if (event.subjectId.isBlank()) putIfAbsent(event.name, event.color)
+            }
+        }
+    }
+    return remember(unlinkedCourseColors, scopeCourseColors, currentPaletteArgb, colorAssignerEnabled) {
+        if (!colorAssignerEnabled) {
+            null
+        } else {
+            val keys = LinkedHashSet<String>()
+            val stored = HashMap<String, Int>()
+            scopeCourseColors.forEach { (id, color) -> keys += id; stored[id] = color }
+            unlinkedCourseColors.forEach { (name, color) ->
+                keys += name
+                stored.putIfAbsent(name, color)
+            }
+            TimetableColorAssigner.assign(keys, stored, currentPaletteArgb)
+        }
     }
 }
 

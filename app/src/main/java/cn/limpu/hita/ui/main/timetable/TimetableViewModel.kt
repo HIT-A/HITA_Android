@@ -157,11 +157,12 @@ class TimetableViewModel @Inject constructor(
 
     fun selectScope(scope: DisplayScope) = scopeSelector.select(scope)
 
-    /** One observable window: Compose has no ring indices or writable intermediate dates. */
-    private val scopeAndStart = MediatorLiveData<TimetableWindowKey?>().apply {
+    /** Recenter the Room read after a week leaves the inner part of the buffer. */
+    private val windowRequest = MediatorLiveData<TimetableWindowKey?>().apply {
         fun refresh() {
             val next = activeWindowKey()
-            if (value != next) {
+            val previous = value
+            if (previous != next && (next == null || previous?.covers(next, BUFFER_WEEKS - 1) != true)) {
                 batches.cancel()
                 value = next
             }
@@ -175,10 +176,13 @@ class TimetableViewModel @Inject constructor(
     }
 
     internal val currentWindow: LiveData<EventStylePair> = MTransformations.switchMap(
-        scopeAndStart.switchMap { query ->
+        windowRequest.switchMap { query ->
             if (query == null) MutableLiveData()
-            else timetableRepository.getEventsDuringWithColor(query.start - WEEK_MILLS, query.start + 2 * WEEK_MILLS, query.ids)
-                .map { query to it }
+            else timetableRepository.getEventsDuringWithColor(
+                query.start - BUFFER_WEEKS * WEEK_MILLS,
+                query.start + (BUFFER_WEEKS + 1) * WEEK_MILLS,
+                query.ids,
+            ).map { query to it }
         },
         timetableStyleLiveData,
     ) { MutableLiveData(EventStylePair(it.first.first, it.first.second, it.second)) }
@@ -243,7 +247,13 @@ class TimetableViewModel @Inject constructor(
 
 }
 
-internal data class TimetableWindowKey(val start: Long, val scope: DisplayScope, val ids: List<String>)
+private const val BUFFER_WEEKS = 2
+
+internal data class TimetableWindowKey(val start: Long, val scope: DisplayScope, val ids: List<String>) {
+    fun covers(page: TimetableWindowKey, radius: Int): Boolean =
+        page.scope == scope && page.ids == ids &&
+            page.start in (start - radius * WEEK_MILLS)..(start + radius * WEEK_MILLS)
+}
 
 /** Identity is assigned where the Room query starts, not when its events reach Compose. */
 internal class EventStylePair(
@@ -251,11 +261,8 @@ internal class EventStylePair(
     val events: List<EventItem>,
     val style: TimetableStyleSheet,
 ) {
-    /** Adjacent pages can render immediately while Room switches to the new three-week window. */
-    fun eventsFor(page: TimetableWindowKey?): List<EventItem>? {
-        if (page == null || page.scope != key.scope || page.ids != key.ids ||
-            page.start !in (key.start - WEEK_MILLS)..(key.start + WEEK_MILLS)
-        ) return null
+    fun eventsFor(page: TimetableWindowKey): List<EventItem>? {
+        if (!key.covers(page, BUFFER_WEEKS)) return null
         return events.filter { it.from.time < page.start + WEEK_MILLS && it.to.time > page.start }
     }
 }
