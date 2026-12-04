@@ -104,6 +104,13 @@ class TimetableGridGeometryTest {
         assertNull(window.eventsFor(null))
     }
 
+    @Test fun incomingWeekMovesInFromTheFarSideWithoutHidingMostOfTheGrid() {
+        assertEquals(33f, TimetableGridGeometry.incomingOffset(-16f, 100f, 1), 0.001f)
+        assertEquals(10f, TimetableGridGeometry.incomingOffset(-90f, 100f, 1), 0.001f)
+        assertEquals(-10f, TimetableGridGeometry.incomingOffset(90f, 100f, -1), 0.001f)
+        assertEquals(0f, TimetableGridGeometry.incomingOffset(-100f, 100f, 1), 0.001f)
+    }
+
     private fun period(a: Int, b: Int, c: Int, d: Int) = TimePeriodInDay(TimeInDay(a, b), TimeInDay(c, d))
     private fun assertPeriod(expected: TimePeriodInDay, actual: TimePeriodInDay?) {
         assertNotNull(actual)

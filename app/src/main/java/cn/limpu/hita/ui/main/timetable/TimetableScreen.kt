@@ -140,16 +140,24 @@ internal fun TimetableRoute(
     }
     val colorAssignerEnabled = HitaTheme.preferenceStyle != ThemeTools.STYLE.P5 &&
         HitaTheme.preferenceStyle != ThemeTools.STYLE.SUMI
-    val colorAssignments: Map<String, Int>? = remember(events, scopeCourseColors, currentPaletteArgb, colorAssignerEnabled) {
+    val unlinkedCourseColors = remember(events, colorAssignerEnabled) {
+        if (!colorAssignerEnabled) emptyMap()
+        else buildMap {
+            events.forEach { event ->
+                if (event.subjectId.isBlank()) putIfAbsent(event.name, event.color)
+            }
+        }
+    }
+    val colorAssignments: Map<String, Int>? = remember(unlinkedCourseColors, scopeCourseColors, currentPaletteArgb, colorAssignerEnabled) {
         if (!colorAssignerEnabled) {
             null
         } else {
             val keys = LinkedHashSet<String>()
             val stored = HashMap<String, Int>()
             scopeCourseColors.forEach { (id, color) -> keys += id; stored[id] = color }
-            events.filter { it.subjectId.isBlank() }.forEach {
-                keys += it.name
-                stored.putIfAbsent(it.name, it.color)
+            unlinkedCourseColors.forEach { (name, color) ->
+                keys += name
+                stored.putIfAbsent(name, color)
             }
             TimetableColorAssigner.assign(keys, stored, currentPaletteArgb)
         }

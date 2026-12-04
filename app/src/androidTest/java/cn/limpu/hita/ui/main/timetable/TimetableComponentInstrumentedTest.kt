@@ -111,6 +111,66 @@ class TimetableComponentInstrumentedTest {
         waitUntil { findText("冲突课程") == null }
     }
 
+    @Test fun denseWeekKeepsFollowingTheFingerAndCancelKeepsThePage() = host { scenario ->
+        val week = mutableLongStateOf(monday)
+        val cards = List(112) { index ->
+            val day = index / 8
+            event("dense-$index", "Course $index", 8 + index % 8).apply {
+                from = Timestamp(from.time + day * 86_400_000L)
+                to = Timestamp(to.time + day * 86_400_000L)
+            }
+        }
+        val bounds = Rect()
+        lateinit var view: ComposeView
+        scenario.onActivity { activity ->
+            view = render(activity) {
+                val start = week.longValue
+                val events = cards.filter { it.from.time >= start && it.from.time < start + 7 * 86_400_000L }
+                ReadOnlyTimetableWeek(start, events, schedule,
+                    onPreviousWeek = { week.longValue -= 7 * 86_400_000L },
+                    onNextWeek = { week.longValue += 7 * 86_400_000L },
+                    displayTimeZone = zone)
+            }
+        }
+        waitUntil { findText("Course 32") != null }
+        scenario.onActivity { view.getGlobalVisibleRect(bounds) }
+        val from = bounds.left + bounds.width() * .85f
+        val y = bounds.top + bounds.height() * .4f
+        fun cardX() = Rect().also(requireNotNull(findText("Course 32"))::getBoundsInScreen).exactCenterX()
+        val down = SystemClock.uptimeMillis()
+        touch(down, down, MotionEvent.ACTION_DOWN, from, y)
+        fun dragTo(progress: Float) {
+            touch(down, SystemClock.uptimeMillis(), MotionEvent.ACTION_MOVE, from - progress * bounds.width(), y)
+            instrumentation.waitForIdleSync()
+        }
+        dragTo(.22f)
+        val early = cardX()
+        dragTo(.42f)
+        val late = cardX()
+        touch(down, SystemClock.uptimeMillis(), MotionEvent.ACTION_CANCEL, from - .42f * bounds.width(), y)
+        waitUntil { findText("Course 32") != null }
+        assertEquals(monday, week.longValue)
+
+        val reportFrames = InstrumentationRegistry.getArguments().getString("reportWeekFrames") == "true"
+        val report = "dumpsys gfxinfo ${app.packageName}"
+        if (reportFrames) instrumentation.uiAutomation.executeShellCommand("$report reset").use { }
+        repeat(6) {
+            swipe(bounds, left = true)
+            swipe(bounds, left = false)
+        }
+        waitUntil { week.longValue == monday && findText("Course 32") != null }
+        if (reportFrames) {
+            android.os.ParcelFileDescriptor.AutoCloseInputStream(
+                instrumentation.uiAutomation.executeShellCommand(report)
+            ).bufferedReader().useLines { lines ->
+                lines.filter { it.contains("Janky frames") || it.startsWith("Total frames rendered") ||
+                    it.contains("percentile") || it.contains("Missed Vsync")
+                }.forEach { println("Week frames: $it") }
+            }
+        }
+        assertTrue("Card stopped following the finger: $early -> $late", early - late > bounds.width() * .12f)
+    }
+
     @Test fun resumedWeekReadsNewDateAndManualBrowsingSurvivesRollover() = host { scenario ->
         val instant = AtomicReference(Instant.parse("2026-11-27T04:00:00Z"))
         val clock = object : Clock() {

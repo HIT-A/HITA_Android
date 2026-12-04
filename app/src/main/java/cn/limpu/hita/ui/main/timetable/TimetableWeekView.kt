@@ -37,6 +37,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
@@ -57,13 +58,12 @@ import cn.limpu.hita.ui.design.LocalHitaReducedMotion
 import cn.limpu.hita.ui.design.HorizontalMotion
 import cn.limpu.hita.data.model.timetable.WEEK_MILLS
 import cn.limpu.hita.ui.design.hitaIsAppleGlassSurface
-import cn.limpu.hita.ui.main.TabSwipe
 import java.time.ZoneId
 import java.time.ZonedDateTime
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.rememberUpdatedState
 
-private data class WeekSwipeEntry(val target: Long, val leaving: HorizontalMotion)
+private data class WeekSwipeEntry(val target: Long, val offsetPx: Float)
 
 @Composable
 internal fun TimetableWeekContent(
@@ -124,8 +124,8 @@ internal fun TimetableWeekContent(
     val motion = key(startDate) {
         val pageScope = rememberCoroutineScope()
         remember {
-            val leaving = entry?.takeIf { it.target == startDate && !reduced }?.leaving
-            HorizontalMotion(pageScope, -(leaving?.offset ?: 0f))
+            val offset = entry?.takeIf { it.target == startDate && !reduced }?.offsetPx ?: 0f
+            HorizontalMotion(pageScope, offset)
         }
     }
     val reducedState by rememberUpdatedState(reduced)
@@ -151,6 +151,7 @@ internal fun TimetableWeekContent(
     Box(
         modifier = Modifier
             .fillMaxSize()
+            .clipToBounds()
             .onSizeChanged { availableHeightPx = it.height }
     ) {
         Column(
@@ -181,7 +182,10 @@ internal fun TimetableWeekContent(
                             if (start == currentStart && width == contentWidthPx) {
                                 val direction = TimetableGridGeometry.swipe(travelled, width)
                                 if (direction != 0) {
-                                    entry = WeekSwipeEntry(start + direction * WEEK_MILLS, motion)
+                                    entry = WeekSwipeEntry(
+                                        start + direction * WEEK_MILLS,
+                                        TimetableGridGeometry.incomingOffset(motion.offset, width, direction),
+                                    )
                                     if (direction > 0) nextWeek() else previousWeek()
                                 }
                             }
@@ -191,15 +195,12 @@ internal fun TimetableWeekContent(
                         onHorizontalDrag = { _, drag ->
                             if (start == currentStart && width == contentWidthPx) {
                                 travelled += drag
-                                motion.follow(TabSwipe.follow(initialOffset + travelled, width))
+                                motion.follow((initialOffset + travelled).coerceIn(-width, width))
                             }
                         }
                     )
                 }
-                .graphicsLayer {
-                    translationX = motion.offset
-                    alpha = TabSwipe.alpha(motion.offset, contentWidthPx)
-                }
+                .graphicsLayer { translationX = motion.offset }
         ) {
             Box(
                 modifier = Modifier.onSizeChanged { headerHeightPx = it.height }
