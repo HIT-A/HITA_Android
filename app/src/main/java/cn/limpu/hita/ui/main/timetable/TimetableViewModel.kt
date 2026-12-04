@@ -63,7 +63,10 @@ class TimetableViewModel @Inject constructor(
         delete = { events, completed -> timetableWrites.delete(events, completed) },
     )
     private var viewOwner: Long? = null
-    internal fun attachView(): Long = batches.attach().also { viewOwner = it }
+    internal fun attachView(): Long = batches.attach().also {
+        viewOwner = it
+        viewportWeek.value = null
+    }
     internal fun detachView(owner: Long) {
         if (viewOwner == owner) viewOwner = null
         batches.detach(owner)
@@ -90,6 +93,13 @@ class TimetableViewModel @Inject constructor(
 
     private var currentMonday = mondayOf(System.currentTimeMillis())
     private val pageStart = MutableLiveData(currentMonday)
+    private val viewportWeek = MutableLiveData<TimetableViewport>()
+
+    internal fun prefetchWeek(selected: Long, visible: Long) {
+        if (pageStart.value != selected) return
+        val viewport = if (selected == visible) null else TimetableViewport(selected, visible)
+        if (viewportWeek.value != viewport) viewportWeek.value = viewport
+    }
 
     internal fun refreshCurrentWeek(monday: Long) {
         val wasOnCurrentWeek = pageStart.value == currentMonday
@@ -113,6 +123,7 @@ class TimetableViewModel @Inject constructor(
         if (pageStart.value == mondayMillis) return
         batches.cancel()
         pageStart.value = mondayMillis
+        viewportWeek.value = null
     }
 
     internal fun currentTimetableAndWeek(): Pair<Timetable?, Int?> {
@@ -160,14 +171,17 @@ class TimetableViewModel @Inject constructor(
     /** Recenter the Room read after a week leaves the inner part of the buffer. */
     private val windowRequest = MediatorLiveData<TimetableWindowKey?>().apply {
         fun refresh() {
-            val next = activeWindowKey()
+            val selected = activeWindowKey()
+            val viewport = viewportWeek.value?.takeIf { it.selected == selected?.start }
+            val next = selected?.let { if (viewport == null) it else it.copy(start = viewport.visible) }
             val previous = value
-            if (previous != next && (next == null || previous?.covers(next, BUFFER_WEEKS - 1) != true)) {
-                batches.cancel()
+            if (previous != next && (next == null || previous?.covers(next, BUFFER_CENTER_TOLERANCE) != true)) {
+                if (previous?.scope != next?.scope || previous?.ids != next?.ids) batches.cancel()
                 value = next
             }
         }
         addSource(pageStart) { refresh() }
+        addSource(viewportWeek) { refresh() }
         addSource(scopeReadState) { refresh() }
     }
     internal fun activeWindowKey(): TimetableWindowKey? {
@@ -247,7 +261,10 @@ class TimetableViewModel @Inject constructor(
 
 }
 
-private const val BUFFER_WEEKS = 2
+private const val BUFFER_WEEKS = 3
+private const val BUFFER_CENTER_TOLERANCE = 1
+
+private data class TimetableViewport(val selected: Long, val visible: Long)
 
 internal data class TimetableWindowKey(val start: Long, val scope: DisplayScope, val ids: List<String>) {
     fun covers(page: TimetableWindowKey, radius: Int): Boolean =

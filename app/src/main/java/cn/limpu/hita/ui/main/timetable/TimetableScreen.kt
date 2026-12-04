@@ -163,6 +163,7 @@ internal fun TimetableRoute(
                         if (current) viewModel.navigateToWeek(next)
                     }
                 },
+                onViewportWeek = viewModel::prefetchWeek,
             ) { date, scroll, selected, canInteract ->
                 val query = remember(date, resolvedScope.scope, resolvedScope.timetableIds) {
                     TimetableWindowKey(date, resolvedScope.scope, resolvedScope.timetableIds)

@@ -171,6 +171,33 @@ class TimetableComponentInstrumentedTest {
         assertTrue("Card stopped following the finger: $early -> $late", early - late > bounds.width() * .12f)
     }
 
+    @Test fun pagerDrawsFurtherWeeksWhileTheSelectionIsStillOnTheFirstWeek() = host { scenario ->
+        val weekMillis = 7 * 86_400_000L
+        val viewport = AtomicReference<Pair<Long, Long>>()
+        val bounds = Rect()
+        lateinit var view: ComposeView
+        scenario.onActivity { activity ->
+            view = render(activity) {
+                TimetableWeekPager(
+                    week = monday,
+                    // Hold the model at the old selection to reproduce a second drag during settle.
+                    onWeek = { _, _ -> false },
+                    onViewportWeek = { selected, visible -> viewport.set(selected to visible) },
+                ) { date, _, _, _ ->
+                    Text("Pager week ${(date - monday) / weekMillis}")
+                }
+            }
+        }
+        waitUntil { findText("Pager week 0") != null }
+        scenario.onActivity { assertTrue(view.getGlobalVisibleRect(bounds)) }
+        swipe(bounds, left = true)
+        waitUntil { viewport.get() == (monday to monday + weekMillis) && findText("Pager week 1") != null }
+        swipe(bounds, left = true)
+        waitUntil { viewport.get() == (monday to monday + 2 * weekMillis) && findText("Pager week 2") != null }
+        swipe(bounds, left = false)
+        waitUntil { viewport.get() == (monday to monday + weekMillis) && findText("Pager week 1") != null }
+    }
+
     @Test fun resumedWeekReadsNewDateAndManualBrowsingSurvivesRollover() = host { scenario ->
         val instant = AtomicReference(Instant.parse("2026-11-27T04:00:00Z"))
         val clock = object : Clock() {

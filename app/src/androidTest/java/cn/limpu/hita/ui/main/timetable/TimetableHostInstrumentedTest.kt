@@ -163,10 +163,17 @@ class TimetableHostInstrumentedTest {
                     model = ViewModelProvider(fragment)[TimetableViewModel::class.java]
                     assertTrue(fragment.requireView().getGlobalVisibleRect(bounds))
                 }
-                fun awaitWeek(offset: Int, label: String) = waitUntil {
+                fun awaitWeek(offset: Int, label: String) {
                     var current: Long? = null
-                    scenario.onActivity { current = model.currentPageStartDate.value }
-                    current == monday + offset * WEEK_MILLS && visibleBounds(label) != null
+                    try {
+                        waitUntil("The timetable did not settle on week $offset ($label)") {
+                            scenario.onActivity { current = model.currentPageStartDate.value }
+                            current == monday + offset * WEEK_MILLS && visibleBounds(label) != null
+                        }
+                    } catch (error: AssertionError) {
+                        val actual = current?.let { (it - monday) / WEEK_MILLS }
+                        throw AssertionError("${error.message}; final week was $actual", error)
+                    }
                 }
                 swipeWeek(bounds, true)
                 awaitWeek(1, "W1 C0")
@@ -202,6 +209,24 @@ class TimetableHostInstrumentedTest {
                 swipeWeek(bounds, false)
                 awaitWeek(2, "W2 C0")
                 assertTrue("The next week's courses should be visible before the finger lifts", showedBoth)
+
+                scenario.onActivity { fragment.navigateToWeek(monday) }
+                awaitWeek(0, "W0 C32")
+                swipeWeek(bounds, true, rapid = true)
+                swipeWeek(bounds, true, rapid = true) {
+                    waitUntil("The second incoming week stayed blank during consecutive swipes") { visibleBounds("W2 C0") != null }
+                }
+                awaitWeek(2, "W2 C0")
+
+                swipeWeek(bounds, false, rapid = true)
+                swipeWeek(bounds, false, rapid = true) {
+                    waitUntil("The second incoming week stayed blank while swiping back") { visibleBounds("W0 C32") != null }
+                }
+                awaitWeek(0, "W0 C32")
+
+                swipeWeek(bounds, true, rapid = true)
+                swipeWeek(bounds, false, rapid = true)
+                awaitWeek(0, "W0 C32")
             }
         } finally {
             settings.setAutoReimport(automatic)
@@ -218,20 +243,21 @@ class TimetableHostInstrumentedTest {
             .bufferedReader().use { it.readText() }
     }
 
-    private fun swipeWeek(bounds: Rect, left: Boolean, beforeRelease: () -> Unit = {}) {
-        val from = bounds.left + bounds.width() * if (left) .85f else .15f
-        val distance = bounds.width() * if (left) -.55f else .55f
+    private fun swipeWeek(bounds: Rect, left: Boolean, rapid: Boolean = false, beforeRelease: () -> Unit = {}) {
+        val from = bounds.left + bounds.width() * if (left) .87f else .13f
+        val distance = bounds.width() * (if (rapid) .74f else .55f) * (if (left) -1 else 1)
         val y = bounds.top + bounds.height() * .45f
         val down = SystemClock.uptimeMillis()
         fun send(action: Int, x: Float) {
             val event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, x, y, 0)
                 .apply { source = InputDevice.SOURCE_TOUCHSCREEN }
-            try { assertTrue(instrumentation.uiAutomation.injectInputEvent(event, true)) } finally { event.recycle() }
+            try { assertTrue(instrumentation.uiAutomation.injectInputEvent(event, !rapid)) } finally { event.recycle() }
         }
         send(MotionEvent.ACTION_DOWN, from)
-        for (step in 1..12) {
-            SystemClock.sleep(16)
-            send(MotionEvent.ACTION_MOVE, from + distance * step / 12)
+        val steps = if (rapid) 6 else 12
+        for (step in 1..steps) {
+            SystemClock.sleep(if (rapid) 8L else 16L)
+            send(MotionEvent.ACTION_MOVE, from + distance * step / steps)
         }
         beforeRelease()
         send(MotionEvent.ACTION_UP, from + distance)
@@ -278,13 +304,13 @@ class TimetableHostInstrumentedTest {
         return find(instrumentation.uiAutomation.rootInActiveWindow)
     }
 
-    private fun waitUntil(condition: () -> Boolean) {
+    private fun waitUntil(message: String = "Main did not render its timetable tab", condition: () -> Boolean) {
         val deadline = SystemClock.uptimeMillis() + 10_000
         while (SystemClock.uptimeMillis() < deadline) {
             instrumentation.waitForIdleSync()
             if (condition()) return
             SystemClock.sleep(25)
         }
-        fail("Main did not render its timetable tab")
+        fail(message)
     }
 }
