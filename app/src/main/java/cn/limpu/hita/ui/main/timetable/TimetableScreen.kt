@@ -95,7 +95,17 @@ internal fun TimetableRoute(
     val zoomCompressed by viewModel.zoomCompressedLiveData.observeAsState(viewModel.isZoomCompressed())
     val dateColorInt by viewModel.wallpaperDateColorLiveData.observeAsState(AndroidColor.WHITE)
     val labelColorInt by viewModel.wallpaperLabelColorLiveData.observeAsState(AndroidColor.WHITE)
-    val publishedWindow by viewModel.currentWindow.observeAsState()
+    val cacheKey by viewModel.localCacheKey.observeAsState()
+    val localRead by viewModel.currentLocalEvents.observeAsState(TodayReadState.Loading)
+    val localWeeks = when (val read = localRead) {
+        TodayReadState.Loading -> null
+        is TodayReadState.Ready -> read.value
+        is TodayReadState.Failed -> read.retained
+    }?.takeIf { snapshot ->
+        resolvedScope != null && snapshot.key == cacheKey && snapshot.key.scope == resolvedScope.scope &&
+            snapshot.key.ids == resolvedScope.timetableIds
+    }
+    val windowStyle by viewModel.timetableStyleLiveData.observeAsState()
 
     LaunchedEffect(currentPageStart, resolvedScope, calendarPeriods) {
         onTitleState(buildTitleState(context, currentPageStart, resolvedScope, calendarPeriods))
@@ -117,7 +127,6 @@ internal fun TimetableRoute(
         return
     }
 
-    val windowStyle = publishedWindow?.style
     val style = remember(windowStyle, startTime, periodLabel) {
         (windowStyle ?: TimetableStyleSheet()).copy(
             startTime = startTime,
@@ -138,8 +147,7 @@ internal fun TimetableRoute(
     val showTodayFab = todayColumn(currentPageStart, today) == null
 
     val allChangeState by viewModel.changeStateLiveData.observeAsState()
-    val sourceOwner = cn.limpu.hita.data.repository.FollowedTeachingSectionStore.ownerKey(
-        cn.limpu.hita.data.source.preference.EasPreferenceSource(context).getEasToken())
+    val sourceOwner by viewModel.timetableOwner.observeAsState()
     val scopeIds = resolvedScope?.timetableIds.orEmpty()
     val changeState = allChangeState?.copy(
         pendingUpdates = allChangeState?.pendingUpdates.orEmpty().filter {
@@ -163,20 +171,19 @@ internal fun TimetableRoute(
                         if (current) viewModel.navigateToWeek(next)
                     }
                 },
-                onViewportWeek = viewModel::prefetchWeek,
             ) { date, scroll, selected, canInteract ->
-                val query = remember(date, resolvedScope.scope, resolvedScope.timetableIds) {
-                    TimetableWindowKey(date, resolvedScope.scope, resolvedScope.timetableIds)
-                }
-                val weekEvents = remember(publishedWindow, query) { publishedWindow?.eventsFor(query) }
-                val events = weekEvents.orEmpty()
+                val cachedWeek = remember(localWeeks, date, today.zone) { localWeeks?.week(date, today.zone) }
+                val events = cachedWeek?.events.orEmpty()
                 val schedule = remember(resolvedScope.timetables, date) {
                     TimetableTargetPolicy.scheduleTimetable(resolvedScope.timetables, date)?.scheduleStructure
                         ?: Timetable().scheduleStructure
                 }
                 val colorAssignments = rememberTimetableCourseColors(events, scopeCourseColors, currentPaletteArgb, colorAssignerEnabled)
-                val canEdit = remember(query, canInteract, viewModel) {
-                    { canInteract() && query == viewModel.activeWindowKey() }
+                val canEdit = remember(date, cacheKey, canInteract, viewModel) {
+                    {
+                        canInteract() && date == viewModel.currentPageStartDate.value &&
+                            cacheKey != null && cacheKey == viewModel.localCacheKey.value
+                    }
                 }
                 Box(Modifier.fillMaxSize()) {
                     CompositionLocalProvider(LocalCourseColorAssignments provides colorAssignments) {
@@ -184,6 +191,7 @@ internal fun TimetableRoute(
                             startDate = date,
                             today = today,
                             events = events,
+                            cachedWeek = cachedWeek,
                             style = style,
                             scheduleStructure = schedule,
                             dateColor = if (wallpaperPath.isBlank()) MaterialTheme.colorScheme.onSurface else Color(dateColorInt),
@@ -197,7 +205,13 @@ internal fun TimetableRoute(
                             interactionsAllowed = canEdit,
                         )
                     }
-                    if (selected && weekEvents == null) CircularProgressIndicator(Modifier.align(Alignment.Center))
+                    if (selected && cachedWeek == null) {
+                        if (localRead is TodayReadState.Failed) {
+                            TextButton(viewModel::retryLocalEvents, Modifier.align(Alignment.Center)) {
+                                Text(stringResource(R.string.timetable_share_retry))
+                            }
+                        } else CircularProgressIndicator(Modifier.align(Alignment.Center))
+                    }
                 }
             }
         },

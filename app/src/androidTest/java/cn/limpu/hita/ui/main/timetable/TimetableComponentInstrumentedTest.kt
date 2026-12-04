@@ -136,18 +136,25 @@ class TimetableComponentInstrumentedTest {
         scenario.onActivity { view.getGlobalVisibleRect(bounds) }
         val from = bounds.left + bounds.width() * .85f
         val y = bounds.top + bounds.height() * .4f
-        fun cardX() = Rect().also(requireNotNull(findText("Course 32"))::getBoundsInScreen).exactCenterX()
+        fun cardX(): Float? = findText("Course 32")?.let { node ->
+            Rect().also(node::getBoundsInScreen).exactCenterX()
+        }
+        val originalX = requireNotNull(cardX())
         val down = SystemClock.uptimeMillis()
         touch(down, down, MotionEvent.ACTION_DOWN, from, y)
         fun dragTo(progress: Float) {
             touch(down, SystemClock.uptimeMillis(), MotionEvent.ACTION_MOVE, from - progress * bounds.width(), y)
-            instrumentation.waitForIdleSync()
         }
-        dragTo(.22f)
-        val early = cardX()
-        dragTo(.42f)
-        val late = cardX()
-        touch(down, SystemClock.uptimeMillis(), MotionEvent.ACTION_CANCEL, from - .42f * bounds.width(), y)
+        try {
+            dragTo(.22f)
+            waitUntil { cardX()?.let { originalX - it > bounds.width() * .1f } == true }
+            val early = requireNotNull(cardX())
+            dragTo(.42f)
+            // Accessibility bounds are published after the next frame even when the UI thread is idle.
+            waitUntil { cardX()?.let { early - it > bounds.width() * .12f } == true }
+        } finally {
+            touch(down, SystemClock.uptimeMillis(), MotionEvent.ACTION_CANCEL, from - .42f * bounds.width(), y)
+        }
         waitUntil { findText("Course 32") != null }
         assertEquals(monday, week.longValue)
 
@@ -168,12 +175,10 @@ class TimetableComponentInstrumentedTest {
                 }.forEach { println("Week frames: $it") }
             }
         }
-        assertTrue("Card stopped following the finger: $early -> $late", early - late > bounds.width() * .12f)
     }
 
     @Test fun pagerDrawsFurtherWeeksWhileTheSelectionIsStillOnTheFirstWeek() = host { scenario ->
         val weekMillis = 7 * 86_400_000L
-        val viewport = AtomicReference<Pair<Long, Long>>()
         val bounds = Rect()
         lateinit var view: ComposeView
         scenario.onActivity { activity ->
@@ -182,7 +187,6 @@ class TimetableComponentInstrumentedTest {
                     week = monday,
                     // Hold the model at the old selection to reproduce a second drag during settle.
                     onWeek = { _, _ -> false },
-                    onViewportWeek = { selected, visible -> viewport.set(selected to visible) },
                 ) { date, _, _, _ ->
                     Text("Pager week ${(date - monday) / weekMillis}")
                 }
@@ -191,11 +195,11 @@ class TimetableComponentInstrumentedTest {
         waitUntil { findText("Pager week 0") != null }
         scenario.onActivity { assertTrue(view.getGlobalVisibleRect(bounds)) }
         swipe(bounds, left = true)
-        waitUntil { viewport.get() == (monday to monday + weekMillis) && findText("Pager week 1") != null }
+        waitUntil { findText("Pager week 1") != null }
         swipe(bounds, left = true)
-        waitUntil { viewport.get() == (monday to monday + 2 * weekMillis) && findText("Pager week 2") != null }
+        waitUntil { findText("Pager week 2") != null }
         swipe(bounds, left = false)
-        waitUntil { viewport.get() == (monday to monday + weekMillis) && findText("Pager week 1") != null }
+        waitUntil { findText("Pager week 1") != null }
     }
 
     @Test fun resumedWeekReadsNewDateAndManualBrowsingSurvivesRollover() = host { scenario ->

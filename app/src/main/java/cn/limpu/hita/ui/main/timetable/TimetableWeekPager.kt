@@ -46,7 +46,6 @@ private const val WEEK_SWIPE_THRESHOLD = 0.15f
 internal fun TimetableWeekPager(
     week: Long,
     onWeek: (previous: Long, next: Long) -> Boolean,
-    onViewportWeek: (selected: Long, visible: Long) -> Unit,
     content: @Composable (startDate: Long, scroll: ScrollState, selected: Boolean, canInteract: () -> Boolean) -> Unit,
 ) {
     val verticalScroll = rememberScrollState()
@@ -64,7 +63,6 @@ internal fun TimetableWeekPager(
         val dragTarget = remember(pager) { WeekDragTarget(selectedPage) }
         val requestedPage by rememberUpdatedState(selectedPage)
         val navigate by rememberUpdatedState(onWeek)
-        val prefetch by rememberUpdatedState(onViewportWeek)
 
         LaunchedEffect(pager, selectedPage) {
             if (selectedPage != appliedPage) {
@@ -77,11 +75,9 @@ internal fun TimetableWeekPager(
         LaunchedEffect(pager) {
             // Swipe commits update the model once, after settling. A date picker or clock
             // change takes precedence over any settled page from the preceding gesture.
-            snapshotFlow { pager.currentPage to pager.settledPage }.collect { (visible, settled) ->
-                if (requestedPage != appliedPage || visible != pager.currentPage) return@collect
-                val previous = anchor + (appliedPage - MIDDLE_PAGE) * WEEK_MILLS
-                prefetch(previous, anchor + (visible - MIDDLE_PAGE) * WEEK_MILLS)
-                if (settled != appliedPage && settled == pager.settledPage) {
+            snapshotFlow { pager.settledPage }.collect { settled ->
+                if (requestedPage == appliedPage && settled != appliedPage && settled == pager.settledPage) {
+                    val previous = anchor + (appliedPage - MIDDLE_PAGE) * WEEK_MILLS
                     val next = anchor + (settled - MIDDLE_PAGE) * WEEK_MILLS
                     if (navigate(previous, next)) {
                         appliedPage = settled

@@ -85,6 +85,7 @@ internal fun TimetableWeekContent(
     today: ZonedDateTime = rememberTimetableDay(displayTimeZone),
     scrollState: ScrollState = rememberScrollState(),
     interactionsAllowed: () -> Boolean = { true },
+    cachedWeek: TimetableCachedWeek? = null,
 ) {
     val todayColumn = remember(startDate, today) { todayColumn(startDate, today) }
     val density = LocalDensity.current
@@ -230,6 +231,7 @@ internal fun TimetableWeekContent(
                         onEventLongClick = onEventLongClick,
                         gridWidth = with(density) { tableWidthPx.toDp() },
                         interactionsAllowed = interactionsAllowed,
+                        cachedWeek = cachedWeek,
                         compressed = compressed,
                         displayTimeZone = displayTimeZone,
                     )

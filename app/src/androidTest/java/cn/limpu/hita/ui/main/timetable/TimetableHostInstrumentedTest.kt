@@ -25,6 +25,7 @@ import cn.limpu.hita.data.model.timetable.TermSubject
 import cn.limpu.hita.data.model.timetable.Timetable
 import cn.limpu.hita.data.repository.DisplayScopeResolver
 import cn.limpu.hita.data.repository.EasSettingsRepository
+import cn.limpu.hita.data.repository.today.TodayReadState
 import cn.limpu.hita.ui.main.MainActivity
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -123,9 +124,9 @@ class TimetableHostInstrumentedTest {
         val table = Timetable().apply {
             name = "Swipe performance fixture"
             startTime = Timestamp(monday - 2 * WEEK_MILLS)
-            endTime = Timestamp(monday + 5 * WEEK_MILLS)
+            endTime = Timestamp(monday + 13 * WEEK_MILLS)
         }
-        val cards = (-2..4).flatMap { week ->
+        val cards = ((-2..4).toList() + 12).flatMap { week ->
             (0 until 56).map { index ->
                 val start = monday + week * WEEK_MILLS +
                     (index / 8) * 86_400_000L + (8 + index % 8) * 3_600_000L
@@ -227,6 +228,25 @@ class TimetableHostInstrumentedTest {
                 swipeWeek(bounds, true, rapid = true)
                 swipeWeek(bounds, false, rapid = true)
                 awaitWeek(0, "W0 C32")
+
+                lateinit var original: TimetableLocalWeeks
+                scenario.onActivity {
+                    original = (model.currentLocalEvents.value as TodayReadState.Ready).value
+                    fragment.navigateToWeek(monday + 12 * WEEK_MILLS)
+                }
+                awaitWeek(12, "W12 C0")
+                scenario.onActivity {
+                    assertSame(original, (model.currentLocalEvents.value as TodayReadState.Ready).value)
+                }
+
+                val edited = cards.first { it.name == "W12 C0" }
+                edited.name = "Edited locally"
+                db.eventItemDao().updateEventSync(edited)
+                awaitWeek(12, edited.name)
+                scenario.onActivity {
+                    assertNotSame(original, (model.currentLocalEvents.value as TodayReadState.Ready).value)
+                }
+                assertNull(visibleBounds("W12 C0"))
             }
         } finally {
             settings.setAutoReimport(automatic)

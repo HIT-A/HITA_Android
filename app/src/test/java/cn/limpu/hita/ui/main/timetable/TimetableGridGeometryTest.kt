@@ -1,7 +1,6 @@
 package cn.limpu.hita.ui.main.timetable
 
 import cn.limpu.hita.data.model.timetable.DisplayScope
-import cn.limpu.hita.data.model.timetable.TimetableStyleSheet
 import cn.limpu.hita.data.model.timetable.WEEK_MILLS
 import cn.limpu.hita.data.model.timetable.EventItem
 import cn.limpu.hita.data.model.timetable.TimeInDay
@@ -84,9 +83,10 @@ class TimetableGridGeometryTest {
         assertEquals(4, todayColumn(current, friday.plusWeeks(1)))
     }
 
-    @Test fun bufferedWeekUsesOnlyOverlappingEventsAndTheSameTimetableSelection() {
+    @Test fun localWeeksReusePreparedCardsAndFilterHalfOpenIntervalsFarFromCurrentWeek() {
         val start = 4 * WEEK_MILLS
-        val key = TimetableWindowKey(start, DisplayScope.Group("group"), listOf("table"))
+        val zone = ZoneId.of("Asia/Shanghai")
+        val key = TimetableLocalCacheKey(DisplayScope.Group("group"), listOf("table"), "owner")
         fun event(fromMillis: Long, toMillis: Long) = EventItem().apply {
             from = Timestamp(fromMillis)
             to = Timestamp(toMillis)
@@ -94,15 +94,19 @@ class TimetableGridGeometryTest {
         val last = event(start - 1, start)
         val spanning = event(start - 1, start + 1)
         val next = event(start + WEEK_MILLS, start + WEEK_MILLS + 1)
-        val window = EventStylePair(key, listOf(last, spanning, next), TimetableStyleSheet())
-        assertEquals(listOf(last, spanning), window.eventsFor(key.copy(start = start - WEEK_MILLS)))
-        assertEquals(listOf(spanning), window.eventsFor(key))
-        assertEquals(listOf(next), window.eventsFor(key.copy(start = start + WEEK_MILLS)))
-        assertEquals(emptyList<EventItem>(), window.eventsFor(key.copy(start = start + 2 * WEEK_MILLS)))
-        assertEquals(emptyList<EventItem>(), window.eventsFor(key.copy(start = start + 3 * WEEK_MILLS)))
-        assertNull(window.eventsFor(key.copy(start = start + 4 * WEEK_MILLS)))
-        assertNull(window.eventsFor(key.copy(ids = listOf("other"))))
-        assertNull(window.eventsFor(key.copy(scope = DisplayScope.Single("table"))))
+        val far = event(start + 20 * WEEK_MILLS, start + 20 * WEEK_MILLS + 1)
+        val cache = TimetableLocalWeeks(key, listOf(last, spanning, next, far))
+        assertEquals(setOf(last.id, spanning.id), cache.week(start - WEEK_MILLS, zone).events.map { it.id }.toSet())
+        val current = cache.week(start, zone)
+        assertEquals(listOf(spanning), current.events)
+        assertEquals(spanning.id, current.cardGroups.single().first.event.id)
+        assertEquals(listOf(next), cache.week(start + WEEK_MILLS, zone).events)
+        assertEquals(listOf(far), cache.week(start + 20 * WEEK_MILLS, zone).events)
+        assertTrue(cache.week(start + 40 * WEEK_MILLS, zone).events.isEmpty())
+        assertSame(current, cache.week(start, zone))
+        assertNotSame(current, cache.week(start, ZoneId.of("UTC")))
+        val edited = TimetableLocalWeeks(key, listOf(next, far))
+        assertTrue(edited.week(start, zone).events.isEmpty())
     }
 
     @Test fun incomingWeekMovesInFromTheFarSideWithoutHidingMostOfTheGrid() {

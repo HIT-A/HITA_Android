@@ -94,15 +94,15 @@ internal fun TimetableEventLayer(
     onEventLongClick: ((EventItem, IntOffset) -> Unit)?,
     gridWidth: Dp,
     interactionsAllowed: () -> Boolean,
+    cachedWeek: TimetableCachedWeek?,
     compressed: Boolean = false,
     displayTimeZone: ZoneId? = null,
 ) {
     if (gridWidth <= 0.dp) return
-    val arranged = remember(events, displayTimeZone) {
-        TimetableOverlapLayout.arrange(events) { TimetableDisplayTime.dayOfWeek(it.from.time, displayTimeZone) }
+    val renderList = cachedWeek?.cardGroups ?: remember(events, displayTimeZone) {
+        val dayOfWeek: (EventItem) -> Int = { TimetableDisplayTime.dayOfWeek(it.from.time, displayTimeZone) }
+        TimetableOverlapLayout.conflictCards(TimetableOverlapLayout.arrange(events, dayOfWeek), dayOfWeek)
     }
-
-    val renderList = remember(arranged, displayTimeZone) { TimetableOverlapLayout.conflictCards(arranged) { TimetableDisplayTime.dayOfWeek(it.from.time, displayTimeZone) } }
 
     // A sheet belongs to this data/week; invalidate synchronously before rendering.
     var conflictCluster by remember(events, startDate, displayTimeZone) {

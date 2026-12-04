@@ -213,7 +213,8 @@ class TimetableBatchUiInstrumentedTest {
                     var ready = false
                     scenario.onActivity {
                         ready = fragment.requireView().hasWindowFocus() &&
-                            model.currentWindow.hasActiveObservers() && model.currentWindow.value != null
+                            model.currentLocalEvents.hasActiveObservers() &&
+                                model.currentLocalEvents.value is cn.limpu.hita.data.repository.today.TodayReadState.Ready
                     }
                     ready
                 }
