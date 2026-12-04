@@ -46,6 +46,10 @@ internal object TimetableGridGeometry {
         else -> 0
     }
 
+    /** Keep most of the target visible on release, including after a short committed swipe. */
+    fun incomingOffset(outgoing: Float, width: Float, direction: Int): Float =
+        direction * (width + outgoing * direction).coerceIn(0f, width * 0.33f)
+
     fun eveningHint(enabled: Boolean, hasEveningEvents: Boolean, scroll: Int, maxScroll: Int, hideThreshold: Float): Boolean =
         enabled && hasEveningEvents && maxScroll > 0 && scroll < maxScroll - hideThreshold
 }

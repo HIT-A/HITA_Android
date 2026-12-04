@@ -2,12 +2,18 @@ package cn.limpu.hita.data.source.dao
 
 import androidx.lifecycle.LiveData
 import androidx.room.Dao
+import androidx.room.Embedded
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Update
 import cn.limpu.hita.data.model.timetable.EventItem
 import cn.limpu.hita.data.model.timetable.TeacherInfo
+
+data class TimetableEventRow(
+    @Embedded val event: EventItem,
+    val subjectColor: Int?,
+)
 
 @Dao
 interface EventItemDao {
@@ -55,6 +61,14 @@ interface EventItemDao {
     /** 按显示目标过滤的周窗口查询：只取给定课表集合内与窗口相交的事件。 */
     @Query("SELECT * FROM events WHERE `from` < :toT AND `to` > :fromT AND timetableId IN (:timetableIds) AND hidden = 0")
     fun getEventsDuringForTimetables(fromT: Long, toT: Long, timetableIds: List<String>): LiveData<List<EventItem>>
+
+    /** One local snapshot for the active timetable selection; changes to either table refresh it. */
+    @Query("""
+        SELECT events.*, subject.color AS subjectColor
+        FROM events LEFT JOIN subject ON subject.id = events.subjectId
+        WHERE events.timetableId IN (:timetableIds) AND events.hidden = 0
+    """)
+    fun observeTimetableEventRows(timetableIds: List<String>): kotlinx.coroutines.flow.Flow<List<TimetableEventRow>>
 
     /** One snapshot for today's and tomorrow's half-open windows. */
     @Query("SELECT * FROM events WHERE `from` < :toT AND `to` > :fromT AND timetableId IN (:timetableIds) AND hidden = 0")

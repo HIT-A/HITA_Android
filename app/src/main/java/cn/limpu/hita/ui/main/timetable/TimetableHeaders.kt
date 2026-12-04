@@ -1,12 +1,12 @@
 package cn.limpu.hita.ui.main.timetable
 
 import cn.limpu.hita.data.model.timetable.TimetableStyleSheet
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -26,10 +26,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
-import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.res.stringArrayResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -53,7 +56,7 @@ import java.time.ZoneId
 import java.util.Calendar
 
 @Composable
-internal fun TimetableDowHeader(startDate: Long, monthColor: Color, displayTimeZone: ZoneId? = null) {
+internal fun TimetableDowHeader(startDate: Long, monthColor: Color, displayTimeZone: ZoneId, todayColumn: Int?) {
     val months = stringArrayResource(R.array.months)
     val dows = listOf(
         stringResource(R.string.tt_monday),
@@ -74,10 +77,6 @@ internal fun TimetableDowHeader(startDate: Long, monthColor: Color, displayTimeZ
     }
     val isAppleGlass = hitaIsAppleGlassSurface()
     val isSoraCloud = hitaIsSoraCloud()
-    val todayDow = TimetableDisplayTime.dayOfWeek(System.currentTimeMillis(), displayTimeZone)
-    val isCurrentWeek = remember(startDate, displayTimeZone) {
-        TimetableDisplayTime.isInWeek(startDate, System.currentTimeMillis(), displayTimeZone)
-    }
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -99,7 +98,7 @@ internal fun TimetableDowHeader(startDate: Long, monthColor: Color, displayTimeZ
         }
         // Day columns with dow circle + date
         days.forEachIndexed { index, day ->
-            val isToday = (isAppleGlass || isSoraCloud) && isCurrentWeek && index == todayDow - 1
+            val isToday = (isAppleGlass || isSoraCloud) && index == todayColumn
             val dayShape = if (isSoraCloud) soraCloudCardShape(7.dp) else CircleShape
             val inactiveDayBackground = if (isSoraCloud) {
                 when (index % 3) {
@@ -240,16 +239,13 @@ internal fun TimetableLeftLabels(
 
 @Composable
 internal fun TimetableGrid(
-    startDate: Long,
+    todayColumn: Int?,
     startHour: Int,
     endHour: Int,
     style: TimetableStyleSheet,
     dpPerMinute: Dp,
     showTodayHighlight: Boolean = false,
-    displayTimeZone: ZoneId? = null,
 ) {
-    val density = LocalDensity.current
-    val currentDow = TimetableDisplayTime.dayOfWeek(System.currentTimeMillis(), displayTimeZone)
     val isAppleGlass = hitaIsAppleGlassSurface()
     val lineColor = if (isAppleGlass && !HitaTheme.isDark) {
         Color(0xFF71869C).copy(alpha = 0.32f)
@@ -261,46 +257,40 @@ internal fun TimetableGrid(
     } else {
         MaterialTheme.colorScheme.outline.copy(alpha = 0.15f)
     }
-    val isCurrentWeek = remember(startDate, displayTimeZone) {
-        TimetableDisplayTime.isInWeek(startDate, System.currentTimeMillis(), displayTimeZone)
-    }
-    Canvas(modifier = Modifier.fillMaxSize()) {
-        val sectionWidth = size.width / 7f
-        if (showTodayHighlight && isCurrentWeek) {
-            drawRect(
-                color = Color(style.todayBGColor),
-                topLeft = Offset(sectionWidth * (currentDow - 1), 0f),
-                size = androidx.compose.ui.geometry.Size(sectionWidth, size.height)
-            )
-        }
-        if (style.drawBGLine) {
-            val dpPerMinutePx = with(density) { dpPerMinute.toPx() }
-            val dashEffect = PathEffect.dashPathEffect(floatArrayOf(20f, 20f), 0f)
-
-            // Half-hour marks (faint solid lines)
-            for (h in startHour until endHour) {
-                val y = 30f * dpPerMinutePx + (h - startHour) * 60 * dpPerMinutePx
-                drawLine(
-                    color = halfLineColor,
-                    start = Offset(0f, y),
-                    end = Offset(size.width, y),
-                    strokeWidth = 1f,
-                )
+    Spacer(
+        Modifier.fillMaxSize().drawWithCache {
+            val sectionWidth = size.width / 7f
+            val solidMarks = Path()
+            val dashedMarks = Path()
+            val solidStroke = Stroke(width = 1f)
+            val dashedStroke = Stroke(width = 1f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(20f, 20f), 0f))
+            if (style.drawBGLine) {
+                val hourHeight = dpPerMinute.toPx() * 60
+                for (hour in startHour..endHour) {
+                    val y = (hour - startHour) * hourHeight
+                    dashedMarks.moveTo(0f, y)
+                    dashedMarks.lineTo(size.width, y)
+                    if (hour < endHour) {
+                        solidMarks.moveTo(0f, y + hourHeight / 2)
+                        solidMarks.lineTo(size.width, y + hourHeight / 2)
+                    }
+                }
             }
-
-            // Hour marks (dashed lines)
-            for (h in startHour..endHour) {
-                val y = (h - startHour) * 60f * dpPerMinutePx
-                drawLine(
-                    color = lineColor,
-                    start = Offset(0f, y),
-                    end = Offset(size.width, y),
-                    strokeWidth = 1f,
-                    pathEffect = dashEffect
-                )
+            onDrawBehind {
+                if (showTodayHighlight && todayColumn != null) {
+                    drawRect(
+                        color = Color(style.todayBGColor),
+                        topLeft = Offset(sectionWidth * todayColumn, 0f),
+                        size = Size(sectionWidth, size.height),
+                    )
+                }
+                if (style.drawBGLine) {
+                    drawPath(solidMarks, halfLineColor, style = solidStroke)
+                    drawPath(dashedMarks, lineColor, style = dashedStroke)
+                }
             }
         }
-    }
+    )
 }
 
 /** 均匀每小时时间标签（仅整点）；[stepHours] > 1 时隔小时显示（压缩模式抽稀）。 */

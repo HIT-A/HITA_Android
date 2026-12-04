@@ -2,6 +2,7 @@ package cn.limpu.hita.ui.main.timetable
 
 import cn.limpu.hita.data.model.timetable.TimetableStyleSheet
 import androidx.lifecycle.LiveData
+import androidx.lifecycle.asLiveData
 import androidx.lifecycle.MediatorLiveData
 import androidx.lifecycle.MutableLiveData
 import androidx.lifecycle.ViewModel
@@ -31,6 +32,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.CancellationException
 import cn.limpu.hita.data.repository.today.TodayReadState
+import cn.limpu.hita.data.repository.today.asTodayReadState
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import java.util.Calendar
 import javax.inject.Inject
 
@@ -88,7 +92,15 @@ class TimetableViewModel @Inject constructor(
     val wallpaperLabelColorLiveData: LiveData<Int>
         get() = timetableStyleRepository.wallpaperLabelColorLiveData
 
-    private val pageStart = MutableLiveData(mondayOf(System.currentTimeMillis()))
+    private var currentMonday = mondayOf(System.currentTimeMillis())
+    private val pageStart = MutableLiveData(currentMonday)
+
+    internal fun refreshCurrentWeek(monday: Long) {
+        val wasOnCurrentWeek = pageStart.value == currentMonday
+        currentMonday = monday
+        if (wasOnCurrentWeek) navigateToWeek(monday)
+    }
+
     val currentPageStartDate: LiveData<Long> = pageStart
     /**
      * Weeks inside the timetable that owns the current page.
@@ -114,7 +126,7 @@ class TimetableViewModel @Inject constructor(
         return table to table?.getWeekNumber(start)
     }
 
-    private val timetableStyleLiveData: LiveData<TimetableStyleSheet> =
+    internal val timetableStyleLiveData: LiveData<TimetableStyleSheet> =
         timetableStyleRepository.getStyleSheetLiveData()
 
     /** 当前显示目标（独立课表或组合课表）；主课表/标题/添加事件的归属都经它。 */
@@ -149,31 +161,38 @@ class TimetableViewModel @Inject constructor(
 
     fun selectScope(scope: DisplayScope) = scopeSelector.select(scope)
 
-    /** One observable window: Compose has no ring indices or writable intermediate dates. */
-    private val scopeAndStart = MediatorLiveData<TimetableWindowKey?>().apply {
+    internal val timetableOwner = timetableRepository.observeTimetableOwner().asLiveData()
+
+    internal val localCacheKey = MediatorLiveData<TimetableLocalCacheKey?>().apply {
         fun refresh() {
-            val next = activeWindowKey()
+            val scope = currentResolvedScope()
+            val owner = timetableOwner.value
+            val next = if (scope == null || owner == null) null
+                else TimetableLocalCacheKey(scope.scope, scope.timetableIds, owner)
             if (value != next) {
                 batches.cancel()
                 value = next
             }
         }
-        addSource(pageStart) { refresh() }
         addSource(scopeReadState) { refresh() }
-    }
-    internal fun activeWindowKey(): TimetableWindowKey? {
-        val scope = currentResolvedScope() ?: return null
-        return TimetableWindowKey(pageStart.value ?: return null, scope.scope, scope.timetableIds)
+        addSource(timetableOwner) { refresh() }
     }
 
-    internal val currentWindow: LiveData<EventStylePair> = MTransformations.switchMap(
-        scopeAndStart.switchMap { query ->
-            if (query == null) MutableLiveData()
-            else timetableRepository.getEventsDuringWithColor(query.start, query.start + WEEK_MILLS, query.ids)
-                .map { query to it }
-        },
-        timetableStyleLiveData,
-    ) { MutableLiveData(EventStylePair(it.first.first, it.first.second, it.second)) }
+    private val localReadAttempt = MutableLiveData(0L)
+    internal val currentLocalEvents: LiveData<TodayReadState<TimetableLocalWeeks>> = localCacheKey.switchMap { key ->
+        if (key == null) return@switchMap MutableLiveData(TodayReadState.Loading)
+        localReadAttempt.switchMap {
+            timetableRepository.observeLocalTimetableEvents(key.ids, key.owner)
+                .map { TimetableLocalWeeks(key, it) }
+                .flowOn(Dispatchers.Default)
+                .asTodayReadState()
+                .asLiveData()
+        }
+    }
+
+    internal fun retryLocalEvents() {
+        localReadAttempt.value = (localReadAttempt.value ?: 0L) + 1
+    }
 
     fun startRefresh() {
         viewModelScope.launch(Dispatchers.IO) { academicCalendarRepository.refresh() }
@@ -234,15 +253,6 @@ class TimetableViewModel @Inject constructor(
     }
 
 }
-
-internal data class TimetableWindowKey(val start: Long, val scope: DisplayScope, val ids: List<String>)
-
-/** Identity is assigned where the Room query starts, not when its events reach Compose. */
-internal class EventStylePair(
-    val key: TimetableWindowKey,
-    val events: List<EventItem>,
-    val style: TimetableStyleSheet,
-)
 
 internal fun mondayOf(ts: Long): Long = Calendar.getInstance().apply {
     timeInMillis = ts

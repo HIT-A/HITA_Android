@@ -26,7 +26,12 @@ import cn.limpu.hita.data.model.timetable.Timetable
 import cn.limpu.hita.data.model.timetable.TimetableGroupEntity
 import cn.limpu.hita.data.repository.today.TodayReadState
 import cn.limpu.hita.data.repository.today.asTodayReadState
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.combine
@@ -313,6 +318,24 @@ class TimetableRepository @Inject internal constructor(
             }
             displayEvents
         }
+    }
+
+    internal fun observeTimetableOwner(): Flow<String> = flow {
+        emitAll(easPreferenceSource.querySessionState.changes)
+    }.map {
+        currentTimetableOwner()
+    }.distinctUntilChanged().flowOn(Dispatchers.IO)
+
+    internal fun observeLocalTimetableEvents(timetableIds: List<String>, ownerKey: String): Flow<List<EventItem>> {
+        if (timetableIds.isEmpty()) return flowOf(emptyList())
+        return eventItemDao.observeTimetableEventRows(timetableIds).map { rows ->
+            val events = rows.map { row ->
+                row.event.apply {
+                    color = row.subjectColor ?: if (subjectId.isBlank()) manualEventFallbackColor else 0
+                }
+            }
+            dedupeDisplayEventsForOwner(events, ownerKey)
+        }.flowOn(Dispatchers.Default)
     }
 
     fun getClassesOfSubject(subjectId: String): LiveData<List<EventItem>> {
@@ -1499,9 +1522,14 @@ class TimetableRepository @Inject internal constructor(
         }
     }
 
-    private fun dedupeDisplayEvents(events: List<EventItem>): List<EventItem> {
+    private fun currentTimetableOwner(): String =
+        FollowedTeachingSectionStore.ownerKey(easPreferenceSource.getEasToken())
+
+    private fun dedupeDisplayEvents(events: List<EventItem>): List<EventItem> =
+        dedupeDisplayEventsForOwner(events, currentTimetableOwner())
+
+    private fun dedupeDisplayEventsForOwner(events: List<EventItem>, currentOwnerKey: String): List<EventItem> {
         val seenImportedClasses = mutableSetOf<String>()
-        val currentOwnerKey = FollowedTeachingSectionStore.ownerKey(easPreferenceSource.getEasToken())
         return events.filter { event ->
             when {
                 event.source.startsWith("${EventItem.SOURCE_FOLLOWED_SCHOOL}:") ||
