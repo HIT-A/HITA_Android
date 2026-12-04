@@ -95,12 +95,21 @@ internal fun TimetableWeekPager(
             key = { anchor + (it - MIDDLE_PAGE) * WEEK_MILLS },
             flingBehavior = rememberWeekFling(pager, dragTarget),
         ) { page ->
-            // Another drag can move past the committed week while its first fling is
-            // still settling. Keep the pages around the viewport populated during that gap.
-            val nearViewport by remember(pager, page) {
-                derivedStateOf { abs(page - pager.currentPage) <= 1 }
+            // Keep the selected week's neighbors ready. During a rapid serial drag,
+            // only add pages outside that window once they actually reach the viewport.
+            val shouldRender by remember(pager, page) {
+                derivedStateOf {
+                    val current = pager.currentPage
+                    val offset = pager.currentPageOffsetFraction
+                    abs(page - requestedPage) <= 1 || when (page - current) {
+                        0 -> true
+                        1 -> offset > 0f
+                        -1 -> offset < 0f
+                        else -> false
+                    }
+                }
             }
-            if (nearViewport) {
+            if (shouldRender) {
                 val canInteract = remember(pager, page) {
                     { requestedPage == page && pager.settledPage == page && !pager.isScrollInProgress }
                 }

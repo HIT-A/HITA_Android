@@ -8,7 +8,10 @@ import android.view.InputDevice
 import android.view.MotionEvent
 import android.view.View
 import android.view.accessibility.AccessibilityNodeInfo
+import androidx.compose.foundation.ScrollState
 import androidx.compose.material3.Text
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.graphics.Color
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelProvider
 import androidx.compose.runtime.Composable
@@ -24,7 +27,9 @@ import cn.limpu.hita.data.AppDatabase
 import cn.limpu.hita.data.model.eas.ShenzhenCourseCatalogItem
 import cn.limpu.hita.data.model.eas.ShenzhenCourseCatalogSource
 import cn.limpu.hita.data.model.eas.ShenzhenCourseMeeting
+import cn.limpu.hita.data.model.timetable.DisplayScope
 import cn.limpu.hita.data.model.timetable.EventItem
+import cn.limpu.hita.data.model.timetable.TimetableStyleSheet
 import cn.limpu.hita.data.model.timetable.TermSubject
 import cn.limpu.hita.data.model.timetable.Timetable
 import cn.limpu.hita.data.model.timetable.TimeInDay
@@ -57,6 +62,41 @@ class TimetableComponentInstrumentedTest {
     private val zone = ZoneId.of("Asia/Shanghai")
     private val monday = ZonedDateTime.of(2026, 10, 12, 0, 0, 0, 0, zone).toInstant().toEpochMilli()
     private val schedule = listOf(period(8, 0, 8, 45), period(9, 0, 9, 45), period(10, 0, 10, 45))
+
+    @Test fun cachedWeekRendersLateCardsAfterScrolling() = host { scenario ->
+        val events = listOf(event("early", "Morning class", 8), event("late", "Late class", 22))
+        val cacheKey = TimetableLocalCacheKey(DisplayScope.Single("test"), listOf("test"), "test")
+        val cachedWeek = TimetableLocalWeeks(cacheKey, events).week(monday, zone)
+        val scroll = ScrollState(0)
+        val atEnd = mutableStateOf(false)
+        scenario.onActivity { activity ->
+            render(activity) {
+                LaunchedEffect(atEnd.value) {
+                    scroll.scrollTo(if (atEnd.value) scroll.maxValue else 0)
+                }
+                TimetableWeekContent(
+                    startDate = monday,
+                    events = cachedWeek.events,
+                    style = TimetableStyleSheet(cardHeight = 300),
+                    scheduleStructure = schedule,
+                    dateColor = Color.Black,
+                    labelColor = Color.Black,
+                    onEventClick = {},
+                    onEventLongClick = null,
+                    onAddClick = null,
+                    displayTimeZone = zone,
+                    scrollState = scroll,
+                    cachedWeek = cachedWeek,
+                )
+            }
+        }
+        waitUntil { findText("Morning class") != null }
+        assertNull(findText("Late class"))
+        scenario.onActivity { atEnd.value = true }
+        waitUntil { findText("Late class") != null }
+        scenario.onActivity { atEnd.value = false }
+        waitUntil { findText("Morning class") != null }
+    }
 
     @Test fun readOnlyWeekHandlesRealCardTapAndSingleSwipeThenClearsOldConflictSheet() = host { scenario ->
         val week = mutableLongStateOf(monday)

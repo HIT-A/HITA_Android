@@ -48,6 +48,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.dimensionResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.times
@@ -98,6 +99,23 @@ internal fun TimetableWeekContent(
     // 可用高度 = 根容器高度 - 星期表头 - 顶部留白 - 底部导航栏（悬浮于内容之上）高度
     val bottomInset = dimensionResource(R.dimen.bottom_navigation_height) + HitaTheme.tokens.spacing.lg
     val topInset = 24.dp
+    val cardViewport = if (cachedWeek != null && !compressed) {
+        remember(scrollState, density, topInset) {
+            derivedStateOf<ClosedRange<Dp>?> {
+                val height = scrollState.viewportSize
+                if (height == 0) {
+                    null
+                } else {
+                    // Move the render window in blocks, with extra cards above and below it.
+                    with(density) {
+                        val block = 96.dp.roundToPx().coerceAtLeast(1)
+                        val top = ((scrollState.value / block) * block).toDp() - topInset
+                        (top - block.toDp())..(top + height.toDp() + 2 * block.toDp())
+                    }
+                }
+            }
+        }
+    } else null
     var availableHeightPx by remember { mutableStateOf(0) }
     var headerHeightPx by remember { mutableStateOf(0) }
     val compressedDpPerMinute = if (compressed && availableHeightPx > 0 && headerHeightPx > 0 && totalMinutes > 0) {
@@ -232,6 +250,7 @@ internal fun TimetableWeekContent(
                         gridWidth = with(density) { tableWidthPx.toDp() },
                         interactionsAllowed = interactionsAllowed,
                         cachedWeek = cachedWeek,
+                        cardViewport = cardViewport,
                         compressed = compressed,
                         displayTimeZone = displayTimeZone,
                     )
