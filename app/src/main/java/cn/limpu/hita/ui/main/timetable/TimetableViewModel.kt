@@ -88,7 +88,15 @@ class TimetableViewModel @Inject constructor(
     val wallpaperLabelColorLiveData: LiveData<Int>
         get() = timetableStyleRepository.wallpaperLabelColorLiveData
 
-    private val pageStart = MutableLiveData(mondayOf(System.currentTimeMillis()))
+    private var currentMonday = mondayOf(System.currentTimeMillis())
+    private val pageStart = MutableLiveData(currentMonday)
+
+    internal fun refreshCurrentWeek(monday: Long) {
+        val wasOnCurrentWeek = pageStart.value == currentMonday
+        currentMonday = monday
+        if (wasOnCurrentWeek) navigateToWeek(monday)
+    }
+
     val currentPageStartDate: LiveData<Long> = pageStart
     /**
      * Weeks inside the timetable that owns the current page.
@@ -169,7 +177,7 @@ class TimetableViewModel @Inject constructor(
     internal val currentWindow: LiveData<EventStylePair> = MTransformations.switchMap(
         scopeAndStart.switchMap { query ->
             if (query == null) MutableLiveData()
-            else timetableRepository.getEventsDuringWithColor(query.start, query.start + WEEK_MILLS, query.ids)
+            else timetableRepository.getEventsDuringWithColor(query.start - WEEK_MILLS, query.start + 2 * WEEK_MILLS, query.ids)
                 .map { query to it }
         },
         timetableStyleLiveData,
@@ -242,7 +250,15 @@ internal class EventStylePair(
     val key: TimetableWindowKey,
     val events: List<EventItem>,
     val style: TimetableStyleSheet,
-)
+) {
+    /** Adjacent pages can render immediately while Room switches to the new three-week window. */
+    fun eventsFor(page: TimetableWindowKey?): List<EventItem>? {
+        if (page == null || page.scope != key.scope || page.ids != key.ids ||
+            page.start !in (key.start - WEEK_MILLS)..(key.start + WEEK_MILLS)
+        ) return null
+        return events.filter { it.from.time < page.start + WEEK_MILLS && it.to.time > page.start }
+    }
+}
 
 internal fun mondayOf(ts: Long): Long = Calendar.getInstance().apply {
     timeInMillis = ts

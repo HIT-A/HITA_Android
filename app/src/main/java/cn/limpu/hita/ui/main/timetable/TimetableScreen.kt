@@ -54,6 +54,7 @@ import cn.limpu.hita.ui.design.hitaCoursePalette
 import com.limpu.style.ThemeTools
 import cn.limpu.hita.ui.subject.SubjectBatchDeleteDialog
 import cn.limpu.hita.ui.subject.SubjectBatchEditDialog
+import java.time.ZonedDateTime
 
 internal sealed interface TimetableTitleState {
     data class Single(val title: String) : TimetableTitleState
@@ -82,6 +83,9 @@ internal fun TimetableRoute(
     val currentPageStart by viewModel.currentPageStartDate.observeAsState(
         initial = viewModel.currentPageStartDate.value ?: mondayOf(System.currentTimeMillis())
     )
+    val today = rememberTimetableDay()
+    val thisMonday = mondayOf(today.toInstant().toEpochMilli())
+    LaunchedEffect(thisMonday) { viewModel.refreshCurrentWeek(thisMonday) }
     val scopeReadState by viewModel.scopeReadState.observeAsState(TodayReadState.Loading)
     val resolvedScope = (scopeReadState as? TodayReadState.Ready)?.value
     val creatingBlank by viewModel.creatingBlankTimetable.observeAsState(false)
@@ -95,7 +99,7 @@ internal fun TimetableRoute(
     val labelColorInt by viewModel.wallpaperLabelColorLiveData.observeAsState(AndroidColor.WHITE)
     val query = resolvedScope?.let { TimetableWindowKey(currentPageStart, it.scope, it.timetableIds) }
     val publishedWindow by viewModel.currentWindow.observeAsState()
-    val windowEvents = publishedWindow?.takeIf { it.key == query }
+    val weekEvents = remember(publishedWindow, query) { publishedWindow?.eventsFor(query) }
 
     LaunchedEffect(currentPageStart, resolvedScope, calendarPeriods) {
         onTitleState(buildTitleState(context, currentPageStart, resolvedScope, calendarPeriods))
@@ -117,13 +121,14 @@ internal fun TimetableRoute(
         return
     }
 
-    val style = remember(windowEvents, startTime, periodLabel) {
-        (windowEvents?.style ?: TimetableStyleSheet()).copy(
+    val windowStyle = publishedWindow?.style
+    val style = remember(windowStyle, startTime, periodLabel) {
+        (windowStyle ?: TimetableStyleSheet()).copy(
             startTime = startTime,
             usePeriodLabel = periodLabel,
         )
     }
-    val events = windowEvents?.events.orEmpty()
+    val events = weekEvents.orEmpty()
 
     // 课程色分配：按显示目标全量课程稳定占槽,同屏课程两两不同色;P5/Sumi 的全同色是设计意图,跳过。
     val scopeCourseColors by viewModel.scopeCourseColors.observeAsState(emptyMap())
@@ -156,8 +161,7 @@ internal fun TimetableRoute(
         val hit = TimetableTargetPolicy.scheduleTimetable(scope.timetables, currentPageStart)
         hit?.scheduleStructure ?: Timetable().scheduleStructure
     }
-    val showTodayFab = currentPageStart > System.currentTimeMillis() ||
-            System.currentTimeMillis() >= currentPageStart + WEEK_MILLS
+    val showTodayFab = todayColumn(currentPageStart, today) == null
 
     val allChangeState by viewModel.changeStateLiveData.observeAsState()
     val sourceOwner = cn.limpu.hita.data.repository.FollowedTeachingSectionStore.ownerKey(
@@ -179,7 +183,7 @@ internal fun TimetableRoute(
             currentPageStart, events, displayStyle, currentScheduleStructure, wallpaperPath,
             dateColorInt, labelColorInt, eveningHintEnabled, zoomCompressed, colorAssignments,
             showTodayFab, changeState, batchState,
-            waitingForEvents = windowEvents == null,
+            today = today, waitingForEvents = weekEvents == null,
         ),
         onWeek = viewModel::navigateToWeek,
         onEventClick = { if (query == viewModel.activeWindowKey()) onEventClick(it) },
@@ -215,6 +219,7 @@ internal data class TimetableScreenState(
     val showToday: Boolean,
     val changes: cn.limpu.hita.data.repository.TimetableChangeState?,
     val batch: TimetableBatchState,
+    val today: ZonedDateTime,
     val waitingForEvents: Boolean = false,
 )
 
@@ -245,6 +250,7 @@ internal fun TimetableScreen(
                 CompositionLocalProvider(LocalCourseColorAssignments provides state.colorAssignments) {
                 TimetableWeekContent(
                     startDate = currentPageStart,
+                    today = state.today,
                     events = state.events,
                     style = state.style,
                     scheduleStructure = state.schedule,

@@ -8,6 +8,9 @@ import android.view.InputDevice
 import android.view.MotionEvent
 import android.view.View
 import android.view.accessibility.AccessibilityNodeInfo
+import androidx.compose.material3.Text
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.ViewModelProvider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -38,6 +41,8 @@ import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.sql.Timestamp
+import java.time.Clock
+import java.time.Instant
 import java.time.ZoneId
 import java.time.ZonedDateTime
 import java.util.Calendar
@@ -65,6 +70,7 @@ class TimetableComponentInstrumentedTest {
             view = render(activity) {
                 ReadOnlyTimetableWeek(week.longValue, if (week.longValue == monday) listOf(renderedEvent.value) else emptyList(), schedule,
                     onNextWeek = { moves.incrementAndGet(); week.longValue += 7 * 86_400_000L },
+                    onPreviousWeek = { moves.decrementAndGet(); week.longValue -= 7 * 86_400_000L },
                     onEventClick = { clicks.incrementAndGet(); clickedName.set(it.name) }, displayTimeZone = zone)
             }
         }
@@ -82,6 +88,13 @@ class TimetableComponentInstrumentedTest {
         assertEquals(1, moves.get())
         assertEquals(2, clicks.get())
         assertNull(findText("刷新后课程"))
+        swipe(bounds, left = false)
+        waitUntil { moves.get() == 0 && findText("刷新后课程") != null }
+        assertEquals(monday, week.longValue)
+        swipe(bounds, left = true)
+        swipe(bounds, left = false)
+        waitUntil { moves.get() == 0 && findText("刷新后课程") != null }
+        assertEquals(2, clicks.get())
 
         // An actual conflict sheet must be invalidated synchronously on a week change.
         scenario.onActivity { activity ->
@@ -96,6 +109,42 @@ class TimetableComponentInstrumentedTest {
         waitUntil { findText("冲突课程") != null }
         scenario.onActivity { week.longValue += 7 * 86_400_000L }
         waitUntil { findText("冲突课程") == null }
+    }
+
+    @Test fun resumedWeekReadsNewDateAndManualBrowsingSurvivesRollover() = host { scenario ->
+        val instant = AtomicReference(Instant.parse("2026-11-27T04:00:00Z"))
+        val clock = object : Clock() {
+            override fun getZone() = this@TimetableComponentInstrumentedTest.zone
+            override fun withZone(zone: ZoneId): Clock = Clock.fixed(instant.get(), zone)
+            override fun instant(): Instant = instant.get()
+        }
+        scenario.onActivity { activity ->
+            val model = ViewModelProvider(activity)[TimetableViewModel::class.java]
+            val november = mondayOf(instant.get().toEpochMilli())
+            model.refreshCurrentWeek(november)
+            assertEquals(november, model.currentPageStartDate.value)
+            render(activity) {
+                val day = rememberTimetableDay(zone, clock)
+                androidx.compose.runtime.LaunchedEffect(day) {
+                    model.refreshCurrentWeek(mondayOf(day.toInstant().toEpochMilli()))
+                }
+                Text(day.toLocalDate().toString())
+            }
+        }
+        waitUntil { findText("2026-11-27") != null }
+        scenario.moveToState(Lifecycle.State.CREATED)
+        instant.set(Instant.parse("2026-12-04T04:00:00Z"))
+        scenario.moveToState(Lifecycle.State.RESUMED)
+        waitUntil { findText("2026-12-04") != null }
+        scenario.onActivity { activity ->
+            val model = ViewModelProvider(activity)[TimetableViewModel::class.java]
+            val december = mondayOf(instant.get().toEpochMilli())
+            assertEquals(december, model.currentPageStartDate.value)
+            val manual = december - 2 * 7 * 86_400_000L
+            model.navigateToWeek(manual)
+            model.refreshCurrentWeek(december + 7 * 86_400_000L)
+            assertEquals(manual, model.currentPageStartDate.value)
+        }
     }
 
     @Test fun friendDetailActuallyUsesSharedWeekAndOpensItsOccurrenceDetails() = host { scenario ->

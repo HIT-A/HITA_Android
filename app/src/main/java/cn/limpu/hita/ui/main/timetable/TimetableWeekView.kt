@@ -25,6 +25,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.key
 import androidx.compose.runtime.LaunchedEffect
 import cn.limpu.hita.ui.main.timetable.compare.*
 import androidx.compose.runtime.getValue
@@ -53,12 +54,16 @@ import cn.limpu.hita.data.model.timetable.EventItem
 import cn.limpu.hita.data.model.timetable.TimePeriodInDay
 import cn.limpu.hita.ui.design.HitaTheme
 import cn.limpu.hita.ui.design.LocalHitaReducedMotion
-import cn.limpu.hita.ui.design.rememberHorizontalMotion
+import cn.limpu.hita.ui.design.HorizontalMotion
+import cn.limpu.hita.data.model.timetable.WEEK_MILLS
 import cn.limpu.hita.ui.design.hitaIsAppleGlassSurface
 import cn.limpu.hita.ui.main.TabSwipe
 import java.time.ZoneId
+import java.time.ZonedDateTime
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.rememberUpdatedState
+
+private data class WeekSwipeEntry(val target: Long, val leaving: HorizontalMotion)
 
 @Composable
 internal fun TimetableWeekContent(
@@ -76,7 +81,9 @@ internal fun TimetableWeekContent(
     eveningHintEnabled: Boolean = true,
     compressed: Boolean = false,
     displayTimeZone: ZoneId? = null,
+    today: ZonedDateTime = rememberTimetableDay(displayTimeZone),
 ) {
+    val todayColumn = remember(startDate, today) { todayColumn(startDate, today) }
     val density = LocalDensity.current
     val scrollState = rememberScrollState()
     val startHour = style.startHour
@@ -112,10 +119,20 @@ internal fun TimetableWeekContent(
     val currentStart by rememberUpdatedState(startDate)
     val previousWeek by rememberUpdatedState(onPrevWeek)
     val nextWeek by rememberUpdatedState(onNextWeek)
-    val motion = rememberHorizontalMotion()
     val reduced = LocalHitaReducedMotion.current
+    var entry by remember { mutableStateOf<WeekSwipeEntry?>(null) }
+    val motion = key(startDate) {
+        val pageScope = rememberCoroutineScope()
+        remember {
+            val leaving = entry?.takeIf { it.target == startDate && !reduced }?.leaving
+            HorizontalMotion(pageScope, -(leaving?.offset ?: 0f))
+        }
+    }
     val reducedState by rememberUpdatedState(reduced)
-    LaunchedEffect(reduced) { if (reduced) motion.reset() }
+    LaunchedEffect(motion, reduced) {
+        entry = null
+        motion.settle(reduced)
+    }
     val isAppleGlass = hitaIsAppleGlassSurface()
 
     // 晚间课程提示：当前周有 ≥18:30 开始的课程，且晚间课程尚未滚入视野时显示；
@@ -141,16 +158,20 @@ internal fun TimetableWeekContent(
                 .fillMaxSize()
                 .onSizeChanged {
                     val width = it.width.toFloat()
-                    if (width != contentWidthPx) motion.reset()
+                    if (width != contentWidthPx) {
+                        entry = null
+                        motion.reset()
+                    }
                     contentWidthPx = width
                 }
-                .pointerInput(Unit) {
+                .pointerInput(motion) {
                     var start = currentStart
                     var width = 0f
                     var initialOffset = 0f
                     var travelled = 0f
                     detectHorizontalDragGestures(
                         onDragStart = {
+                            entry = null
                             start = currentStart
                             width = contentWidthPx
                             initialOffset = motion.takeOver()
@@ -158,9 +179,10 @@ internal fun TimetableWeekContent(
                         },
                         onDragEnd = {
                             if (start == currentStart && width == contentWidthPx) {
-                                when (TimetableGridGeometry.swipe(travelled, width)) {
-                                    -1 -> previousWeek()
-                                    1 -> nextWeek()
+                                val direction = TimetableGridGeometry.swipe(travelled, width)
+                                if (direction != 0) {
+                                    entry = WeekSwipeEntry(start + direction * WEEK_MILLS, motion)
+                                    if (direction > 0) nextWeek() else previousWeek()
                                 }
                             }
                             motion.settle(reducedState)
@@ -182,7 +204,7 @@ internal fun TimetableWeekContent(
             Box(
                 modifier = Modifier.onSizeChanged { headerHeightPx = it.height }
             ) {
-                TimetableDowHeader(startDate = startDate, monthColor = dateColor, displayTimeZone = displayTimeZone)
+                TimetableDowHeader(startDate, dateColor, today.zone, todayColumn)
             }
             // 压缩模式等根容器测得高度后再渲染表格：否则首帧会按放大尺度闪一下再压缩
             val tableReady = !compressed || availableHeightPx > 0
@@ -243,13 +265,12 @@ internal fun TimetableWeekContent(
                         modifier = Modifier.fillMaxSize()
                     ) {
                         TimetableGrid(
-                            startDate = startDate,
+                            todayColumn = todayColumn,
                             startHour = startHour,
                             endHour = endHour,
                             style = style,
                             dpPerMinute = dpPerMinute,
                             showTodayHighlight = !isAppleGlass,
-                            displayTimeZone = displayTimeZone,
                         )
                     }
                     TimetableEventLayer(

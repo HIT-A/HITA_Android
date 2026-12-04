@@ -1,5 +1,8 @@
 package cn.limpu.hita.ui.main.timetable
 
+import cn.limpu.hita.data.model.timetable.DisplayScope
+import cn.limpu.hita.data.model.timetable.TimetableStyleSheet
+import cn.limpu.hita.data.model.timetable.WEEK_MILLS
 import cn.limpu.hita.data.model.timetable.EventItem
 import cn.limpu.hita.data.model.timetable.TimeInDay
 import cn.limpu.hita.data.model.timetable.TimePeriodInDay
@@ -69,6 +72,36 @@ class TimetableGridGeometryTest {
         assertEquals(1440, TimetableDisplayTime.endMinutes(event, zone))
         assertEquals(8 to 24, TimetableDisplayTime.hourRange(listOf(event), 8, 22, zone))
         assertEquals(1380, TimetableDisplayTime.minutes(event.from.time, zone))
+    }
+
+    @Test fun novemberFridayHighlightMovesToDecemberAndLeavesTheOldPage() {
+        val friday = ZonedDateTime.parse("2026-11-27T00:00+08:00[Asia/Shanghai]")
+        val previous = friday.minusDays(4).toInstant().toEpochMilli()
+        val current = previous + WEEK_MILLS
+        assertEquals(4, todayColumn(previous, friday))
+        assertEquals(5, todayColumn(previous, friday.plusDays(1)))
+        assertNull(todayColumn(previous, friday.plusWeeks(1)))
+        assertEquals(4, todayColumn(current, friday.plusWeeks(1)))
+    }
+
+    @Test fun bufferedWeekUsesOnlyOverlappingEventsAndTheSameTimetableSelection() {
+        val start = 4 * WEEK_MILLS
+        val key = TimetableWindowKey(start, DisplayScope.Group("group"), listOf("table"))
+        fun event(fromMillis: Long, toMillis: Long) = EventItem().apply {
+            from = Timestamp(fromMillis)
+            to = Timestamp(toMillis)
+        }
+        val last = event(start - 1, start)
+        val spanning = event(start - 1, start + 1)
+        val next = event(start + WEEK_MILLS, start + WEEK_MILLS + 1)
+        val window = EventStylePair(key, listOf(last, spanning, next), TimetableStyleSheet())
+        assertEquals(listOf(last, spanning), window.eventsFor(key.copy(start = start - WEEK_MILLS)))
+        assertEquals(listOf(spanning), window.eventsFor(key))
+        assertEquals(listOf(next), window.eventsFor(key.copy(start = start + WEEK_MILLS)))
+        assertNull(window.eventsFor(key.copy(start = start + 2 * WEEK_MILLS)))
+        assertNull(window.eventsFor(key.copy(ids = listOf("other"))))
+        assertNull(window.eventsFor(key.copy(scope = DisplayScope.Single("table"))))
+        assertNull(window.eventsFor(null))
     }
 
     private fun period(a: Int, b: Int, c: Int, d: Int) = TimePeriodInDay(TimeInDay(a, b), TimeInDay(c, d))

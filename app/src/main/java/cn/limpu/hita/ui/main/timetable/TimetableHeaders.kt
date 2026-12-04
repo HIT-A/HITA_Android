@@ -53,7 +53,7 @@ import java.time.ZoneId
 import java.util.Calendar
 
 @Composable
-internal fun TimetableDowHeader(startDate: Long, monthColor: Color, displayTimeZone: ZoneId? = null) {
+internal fun TimetableDowHeader(startDate: Long, monthColor: Color, displayTimeZone: ZoneId, todayColumn: Int?) {
     val months = stringArrayResource(R.array.months)
     val dows = listOf(
         stringResource(R.string.tt_monday),
@@ -74,10 +74,6 @@ internal fun TimetableDowHeader(startDate: Long, monthColor: Color, displayTimeZ
     }
     val isAppleGlass = hitaIsAppleGlassSurface()
     val isSoraCloud = hitaIsSoraCloud()
-    val todayDow = TimetableDisplayTime.dayOfWeek(System.currentTimeMillis(), displayTimeZone)
-    val isCurrentWeek = remember(startDate, displayTimeZone) {
-        TimetableDisplayTime.isInWeek(startDate, System.currentTimeMillis(), displayTimeZone)
-    }
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -99,7 +95,7 @@ internal fun TimetableDowHeader(startDate: Long, monthColor: Color, displayTimeZ
         }
         // Day columns with dow circle + date
         days.forEachIndexed { index, day ->
-            val isToday = (isAppleGlass || isSoraCloud) && isCurrentWeek && index == todayDow - 1
+            val isToday = (isAppleGlass || isSoraCloud) && index == todayColumn
             val dayShape = if (isSoraCloud) soraCloudCardShape(7.dp) else CircleShape
             val inactiveDayBackground = if (isSoraCloud) {
                 when (index % 3) {
@@ -240,16 +236,14 @@ internal fun TimetableLeftLabels(
 
 @Composable
 internal fun TimetableGrid(
-    startDate: Long,
+    todayColumn: Int?,
     startHour: Int,
     endHour: Int,
     style: TimetableStyleSheet,
     dpPerMinute: Dp,
     showTodayHighlight: Boolean = false,
-    displayTimeZone: ZoneId? = null,
 ) {
     val density = LocalDensity.current
-    val currentDow = TimetableDisplayTime.dayOfWeek(System.currentTimeMillis(), displayTimeZone)
     val isAppleGlass = hitaIsAppleGlassSurface()
     val lineColor = if (isAppleGlass && !HitaTheme.isDark) {
         Color(0xFF71869C).copy(alpha = 0.32f)
@@ -261,15 +255,12 @@ internal fun TimetableGrid(
     } else {
         MaterialTheme.colorScheme.outline.copy(alpha = 0.15f)
     }
-    val isCurrentWeek = remember(startDate, displayTimeZone) {
-        TimetableDisplayTime.isInWeek(startDate, System.currentTimeMillis(), displayTimeZone)
-    }
     Canvas(modifier = Modifier.fillMaxSize()) {
         val sectionWidth = size.width / 7f
-        if (showTodayHighlight && isCurrentWeek) {
+        if (showTodayHighlight && todayColumn != null) {
             drawRect(
                 color = Color(style.todayBGColor),
-                topLeft = Offset(sectionWidth * (currentDow - 1), 0f),
+                topLeft = Offset(sectionWidth * todayColumn, 0f),
                 size = androidx.compose.ui.geometry.Size(sectionWidth, size.height)
             )
         }
