@@ -5,11 +5,14 @@ import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Context
 import android.content.pm.PackageManager
-import android.provider.CalendarContract
 import android.provider.CalendarContract.Calendars
 import android.provider.CalendarContract.Events
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /**
@@ -34,20 +37,27 @@ class CalendarSyncRepository(private val context: Context) {
             ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_CALENDAR) == PackageManager.PERMISSION_GRANTED
 
     suspend fun sync(entries: List<CalendarSyncEntry>): Result = withContext(Dispatchers.IO) {
-        if (!hasPermission()) return@withContext Result.PermissionDenied
-        val calendarId = writableCalendarId() ?: return@withContext Result.NoWritableCalendar
-        val existing = existingEventIds()
-        val plan = CalendarSyncPlanner.plan(entries, existing)
-        try {
-            plan.updates.forEach { (id, entry) -> update(id, entry) }
-            plan.inserts.forEach { insert(calendarId, it) }
-            Result.Success(
-                inserted = plan.inserts.size,
-                updated = plan.updates.size,
-                skipped = plan.skipped.size,
-            )
-        } catch (error: Exception) {
-            Result.Failed(error.message ?: "写入系统日历失败")
+        syncMutex.withLock {
+            if (!hasPermission()) return@withLock Result.PermissionDenied
+            try {
+                val calendarId = writableCalendarId() ?: return@withLock Result.NoWritableCalendar
+                val plan = CalendarSyncPlanner.plan(entries, existingEventIds())
+                plan.updates.forEach { (id, entry) ->
+                    ensureActive()
+                    update(id, entry)
+                }
+                plan.inserts.forEach {
+                    ensureActive()
+                    insert(calendarId, it)
+                }
+                Result.Success(plan.inserts.size, plan.updates.size, plan.skipped.size)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: SecurityException) {
+                Result.PermissionDenied
+            } catch (error: Exception) {
+                Result.Failed(error.message ?: "写入系统日历失败")
+            }
         }
     }
 
@@ -77,14 +87,14 @@ class CalendarSyncRepository(private val context: Context) {
         context.contentResolver.query(
             Events.CONTENT_URI,
             arrayOf(Events._ID, Events.DESCRIPTION),
-            "${Events.DESCRIPTION} LIKE ?",
-            arrayOf("${KEY_PREFIX}%"),
+            "${Events.DELETED} = 0 AND (${Events.DESCRIPTION} LIKE ? OR ${Events.DESCRIPTION} LIKE ?)",
+            arrayOf("$KEY_PREFIX%", "%\n$KEY_PREFIX%"),
             null,
         )?.use { cursor ->
             while (cursor.moveToNext()) {
                 val id = cursor.getLong(0)
                 val key = cursor.getString(1)?.lineSequence()
-                    ?.firstOrNull { it.startsWith(KEY_PREFIX) }
+                    ?.lastOrNull { it.startsWith(KEY_PREFIX) }
                     ?: continue
                 result[key] = id
             }
@@ -94,12 +104,12 @@ class CalendarSyncRepository(private val context: Context) {
 
     private fun insert(calendarId: Long, entry: CalendarSyncEntry) {
         val values = valuesFor(entry).apply { put(Events.CALENDAR_ID, calendarId) }
-        context.contentResolver.insert(Events.CONTENT_URI, values)
+        checkNotNull(context.contentResolver.insert(Events.CONTENT_URI, values))
     }
 
     private fun update(id: Long, entry: CalendarSyncEntry) {
         val uri = ContentUris.withAppendedId(Events.CONTENT_URI, id)
-        context.contentResolver.update(uri, valuesFor(entry), null, null)
+        check(context.contentResolver.update(uri, valuesFor(entry), null, null) == 1)
     }
 
     private fun valuesFor(entry: CalendarSyncEntry) = ContentValues().apply {
@@ -112,6 +122,7 @@ class CalendarSyncRepository(private val context: Context) {
     }
 
     companion object {
+        private val syncMutex = Mutex()
         private const val KEY_PREFIX = "hita:"
     }
 }
