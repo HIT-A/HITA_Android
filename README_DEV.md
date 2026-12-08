@@ -55,7 +55,7 @@ app 通过项目依赖使用 timetable-core 产出的 JAR；分享协议与比�
 ./project_health_check.sh        # 项目文件与仓库卫生检查
 ```
 
-- 当前版本 `3.3.2`：版本号在 [app/build.gradle](app/build.gradle) 的 `appVersionCodeValue` / `appVersionNameValue` 维护（CI 可用 `VERSION_CODE` 覆盖 versionCode），当前基线 versionCode 为 `2026120101`，更新内容见 [docs/releases/v3.3.2.md](docs/releases/v3.3.2.md)。
+- 当前版本 `3.3.3`：版本号在 [app/build.gradle](app/build.gradle) 的 `appVersionCodeValue` / `appVersionNameValue` 维护（CI 可用 `VERSION_CODE` 覆盖 versionCode），当前基线 versionCode 为 `2026120801`，更新内容见 [docs/releases/v3.3.3.md](docs/releases/v3.3.3.md)。
 - 插件和库的版本统一维护在 [gradle/libs.versions.toml](gradle/libs.versions.toml)；模块保留各自的依赖作用域、Compose BOM 及已有版本差异，调整版本时应分别验证受影响模块。
 - 插件和库默认仅使用 [settings.gradle](settings.gradle) 中的远端仓库（阿里云 / 腾讯 / JitPack 等），不读取 Maven 本地仓库；CI 使用这一默认配置。
 - 需要使用本机发布的插件或库时，运行 `./gradlew assembleDebug -Phita.useMavenLocal=true`。同一开关会在插件和库的两个仓库域中将 `mavenLocal()` 放在首位；未设置或设为 `false` 时均关闭。个人默认偏好可写入 `~/.gradle/gradle.properties`，不要在仓库中启用。

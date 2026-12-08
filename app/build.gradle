@@ -11,9 +11,9 @@ plugins {
 def envVersionCode = System.getenv("VERSION_CODE")
 def appVersionCodeValue = (envVersionCode != null && envVersionCode.matches("\\d+"))
     ? Integer.parseInt(envVersionCode)
-    : 2026120101
-// 3.3.2 正式版基线；CI/发布脚本可用 VERSION_CODE 覆盖 versionCode。
-def appVersionNameValue = "3.3.2"
+    : 2026120801
+// 3.3.3 正式版基线；CI/发布脚本可用 VERSION_CODE 覆盖 versionCode。
+def appVersionNameValue = "3.3.3"
 
 def keystorePropertiesFile = rootProject.file("keystore.properties")
 def keystoreProperties = new Properties()
