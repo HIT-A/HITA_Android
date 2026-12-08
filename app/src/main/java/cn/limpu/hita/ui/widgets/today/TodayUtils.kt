@@ -15,6 +15,7 @@ import cn.limpu.hita.data.repository.DisplayScopeResolver
 import cn.limpu.hita.data.repository.TimetableRepository
 import cn.limpu.hita.feature.timetable.TimetableEventTarget
 import cn.limpu.hita.ui.main.MainActivity
+import cn.limpu.hita.ui.main.timeline.TodayDateWindow
 import cn.limpu.hita.ui.widgets.WidgetConfigCodec
 import cn.limpu.hita.ui.widgets.WidgetPrefs
 import cn.limpu.hita.ui.widgets.WidgetUtils
@@ -28,11 +29,16 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import java.time.Instant
+import java.time.ZoneId
 import java.util.*
 
 object TodayUtils {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private val refreshMutex = Mutex()
 
     fun BroadcastReceiver.goAsync(
         coroutineScope: CoroutineScope = scope,
@@ -58,20 +64,30 @@ object TodayUtils {
         context: Context, manager: AppWidgetManager, ids: IntArray, slim: Boolean,
     ) = withContext(Dispatchers.IO) {
         if (ids.isEmpty()) return@withContext
-        val app = context.applicationContext as Application
-        val prefs = WidgetPrefs(app)
-        val resolver = DisplayScopeResolver(app)
-        val repository = TimetableRepository(app)
-        val now = System.currentTimeMillis()
-        val byScope = HashMap<String?, Pair<List<EventItem>, List<EventItem>>>()
-        for (id in ids) {
-            val config = prefs.read(id)
-            val (events, exams) = byScope.getOrPut(config.scopeKey) {
-                val timetableIds = scopeIds(resolver, config.scopeKey)
-                repository.getTodayEventsSync(timetableIds) to
-                    repository.getUpcomingExamsWithinReminderWindowSync(now, timetableIds)
+        refreshMutex.withLock {
+            val app = context.applicationContext as Application
+            val prefs = WidgetPrefs(app)
+            val resolver = DisplayScopeResolver(app)
+            val repository = TimetableRepository(app)
+            val now = Instant.now()
+            val day = TodayDateWindow.from(now, ZoneId.systemDefault())
+            val calendar = Calendar.getInstance(TimeZone.getTimeZone(day.zoneId.id)).apply {
+                timeInMillis = now.toEpochMilli()
             }
-            setUpOneWidget(app, events, exams, manager, id, slim, config.background)
+            val title = TimeTools.getDateString(
+                app, calendar, simplified = true,
+                TTYMode = if (slim) TimeTools.TTY_NONE else TimeTools.TTY_WK2_FOLLOWING,
+            )
+            val byScope = HashMap<String?, Pair<List<EventItem>, List<EventItem>>>()
+            for (id in ids) {
+                val config = prefs.read(id)
+                val (events, exams) = byScope.getOrPut(config.scopeKey) {
+                    val timetableIds = scopeIds(resolver, config.scopeKey)
+                    repository.getUpcomingEventsSync(day.start, day.tomorrowStart, timetableIds) to
+                        repository.getUpcomingExamsWithinReminderWindowSync(now.toEpochMilli(), timetableIds)
+                }
+                setUpOneWidget(app, events, exams, manager, id, slim, config.background, title)
+            }
         }
     }
 
@@ -84,6 +100,7 @@ object TodayUtils {
         appWidgetId: Int,
         slim: Boolean,
         background: WidgetConfigCodec.Background,
+        title: String,
     ) {
         val palette = WidgetThemeUtils.palette(context)
         val views = RemoteViews(
@@ -136,15 +153,7 @@ object TodayUtils {
             context, appWidgetId, gridIntent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE,
         )
         views.setPendingIntentTemplate(R.id.list, pendingIntent)
-        views.setTextViewText(
-            R.id.tv_title,
-            TimeTools.getDateString(
-                context,
-                Calendar.getInstance(),
-                simplified = true,
-                TTYMode = if (slim) TimeTools.TTY_NONE else TimeTools.TTY_WK2_FOLLOWING
-            )
-        )
+        views.setTextViewText(R.id.tv_title, title)
         val serviceIntent = Intent(context, ListWidgetService::class.java)
         serviceIntent.putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId)
         serviceIntent.putExtra("slim", slim)
