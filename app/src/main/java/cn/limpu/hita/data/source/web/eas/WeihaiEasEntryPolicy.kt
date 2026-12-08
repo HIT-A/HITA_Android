@@ -16,9 +16,9 @@ import java.net.URI
 object WeihaiEasEntryPolicy {
 
     /** 直连：校园网内直接访问教务系统。 */
-    const val DIRECT_UNDERGRADUATE_LOGIN = "http://jwts.hitwh.edu.cn/"
-    const val DIRECT_GRADUATE_LOGIN = "https://yjsgl.hitwh.edu.cn/"
     const val DIRECT_EAS_PREFIX = "http://jwts.hitwh.edu.cn"
+    const val DIRECT_UNDERGRADUATE_LOGIN = "$DIRECT_EAS_PREFIX/loginCAS"
+    const val DIRECT_GRADUATE_LOGIN = "https://yjsgl.hitwh.edu.cn/"
 
     /** WebVPN 反代：校外访问。 */
     const val VPN_LOGIN = "https://webvpn.hitwh.edu.cn/"
@@ -57,7 +57,7 @@ object WeihaiEasEntryPolicy {
 
     /** 连通性探测目标。 */
     fun probeUrl(entry: Entry, graduate: Boolean): String = when (entry) {
-        Entry.DIRECT -> if (graduate) DIRECT_GRADUATE_LOGIN else DIRECT_UNDERGRADUATE_LOGIN
+        Entry.DIRECT -> if (graduate) DIRECT_GRADUATE_LOGIN else "$DIRECT_EAS_PREFIX/"
         Entry.VPN -> VPN_LOGIN
     }
 

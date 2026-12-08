@@ -114,6 +114,17 @@ class SecurityResourceRulesTest {
     }
 
     @Test
+    fun `weihai undergraduate cleartext exception is exact in both variants`() {
+        val expected = """<domain includeSubdomains="false">jwts.hitwh.edu.cn</domain>"""
+        for (source in listOf("main", "debug")) {
+            val security = File("src/$source/res/xml/network_security_config.xml").readText()
+            assertTrue("Missing exact Weihai undergraduate host in $source", security.contains(expected))
+            assertTrue("Only the exact Weihai undergraduate host is allowed", !security.contains("""includeSubdomains="true">jwts.hitwh.edu.cn"""))
+            assertTrue("Weihai parent domain must remain blocked", !security.contains(">hitwh.edu.cn</domain>"))
+        }
+    }
+
+    @Test
     fun `manifests no longer enable cleartext globally`() {
         val appManifest = File("src/main/AndroidManifest.xml").readText()
         val styleManifest = File("../style/src/main/AndroidManifest.xml").readText()

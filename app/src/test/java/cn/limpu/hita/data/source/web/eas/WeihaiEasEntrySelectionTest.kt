@@ -38,7 +38,7 @@ class WeihaiEasEntrySelectionTest {
     fun `campus network selects the direct entry`() {
         // 校园网：直连教务可达。
         val entry = chooseWith(
-            setOf(WeihaiEasEntryPolicy.DIRECT_UNDERGRADUATE_LOGIN)
+            setOf(WeihaiEasEntryPolicy.DIRECT_EAS_PREFIX + "/")
         )
         assertEquals(WeihaiEasEntryPolicy.Entry.DIRECT, entry)
     }
@@ -69,7 +69,7 @@ class WeihaiEasEntrySelectionTest {
         }
         assertEquals(
             listOf(
-                WeihaiEasEntryPolicy.DIRECT_UNDERGRADUATE_LOGIN,
+                WeihaiEasEntryPolicy.DIRECT_EAS_PREFIX + "/",
                 WeihaiEasEntryPolicy.VPN_LOGIN,
             ),
             probe.asked,

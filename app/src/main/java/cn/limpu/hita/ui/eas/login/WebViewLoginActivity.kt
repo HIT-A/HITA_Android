@@ -641,6 +641,9 @@ class WebViewLoginActivity : AppCompatActivity() {
                         return
                     }
 
+                    if (url == view.url && EasWebCredentialPolicy.isWeihaiUndergraduateHttpLoginPage(url) &&
+                        fallBackFromWeihaiUndergraduateDirect(view)
+                    ) return
                     prepareLoginPageCredentials(view, url)
 
                     // Handle eelabinfo navigation for JWT token
@@ -819,6 +822,9 @@ class WebViewLoginActivity : AppCompatActivity() {
                     super.onReceivedError(view, request, error)
                     if (request?.isForMainFrame == true) {
                         progressVisible = false
+                        if (view != null && request.method == "GET" &&
+                            request.url.toString() == config.loginUrl && fallBackFromWeihaiUndergraduateDirect(view)
+                        ) return
                     }
                     if (isExpectedShenzhenClientProbe(request)) {
                         return
@@ -833,6 +839,9 @@ class WebViewLoginActivity : AppCompatActivity() {
                 ) {
                     super.onReceivedHttpError(view, request, errorResponse)
                     if (request?.isForMainFrame == true) {
+                        if (view != null && request.method == "GET" &&
+                            request.url.toString() == config.loginUrl && fallBackFromWeihaiUndergraduateDirect(view)
+                        ) return
                         LogUtils.w(
                             "main frame HTTP error status=${errorResponse?.statusCode} reason=${errorResponse?.reasonPhrase} url=${safeUrl(request.url?.toString())}"
                         )
@@ -854,6 +863,17 @@ class WebViewLoginActivity : AppCompatActivity() {
                 }
             }
         }
+    }
+
+    private fun fallBackFromWeihaiUndergraduateDirect(view: WebView): Boolean {
+        if (finished || !isWeihaiUndergraduate || weihaiEntry != WeihaiEasEntryPolicy.Entry.DIRECT) return false
+        stopCookiePolling()
+        credentialPageState.navigated()
+        credentialCaptureState.discard()
+        autoOpeningJwts = false
+        applyWeihaiEntry(WeihaiEasEntryPolicy.Entry.VPN)
+        view.loadUrl(config.loginUrl)
+        return true
     }
 
     private fun fitBenbuSliderPopup(view: WebView, url: String) {
@@ -2348,13 +2368,8 @@ class WebViewLoginActivity : AppCompatActivity() {
         EASToken.Campus.WEIHAI -> setOf(
             "https://webvpn.hitwh.edu.cn",
             "https://ids.hit.edu.cn",
-            // 校园网直连时登录表单由教务自己渲染，走的是这两个宿主
-            // （与 EasWebCredentialPolicy 的直连白名单同一口径）。漏掉它们会让直连
-            // 场景下手动输入的账号密码永远捕获不到，下次无感续期只能重新手输。
             "https://yjsgl.hitwh.edu.cn",
-            "http://yjsgl.hitwh.edu.cn",
             "https://jwts.hitwh.edu.cn",
-            "http://jwts.hitwh.edu.cn",
         )
         // 深圳统一身份认证 CAS：三校区都要能捕获用户手动输入的账号密码，
         // 否则深圳 Web 会话一旦过期就只能每次重输。

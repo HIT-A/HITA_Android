@@ -10,9 +10,8 @@ import org.junit.Test
 
 class EasWebCredentialPolicyTest {
     @Test
-    fun `weihai direct academic login form is autofillable`() {
-        // 校园网直连时，教务系统自己渲染登录表单，不经过 CAS。
-        assertTrue(
+    fun `weihai password autofill requires HTTPS`() {
+        assertFalse(
             EasWebCredentialPolicy.matchesLoginPage(
                 EASToken.Campus.WEIHAI,
                 "http://jwts.hitwh.edu.cn/xtgl/login_slogin.html",
@@ -42,6 +41,15 @@ class EasWebCredentialPolicyTest {
                 isMainFrame = true,
             )
         )
+    }
+
+    @Test
+    fun `weihai direct HTTP password form requires a VPN fallback`() {
+        val direct = "http://jwts.hitwh.edu.cn"
+        assertTrue(EasWebCredentialPolicy.isWeihaiUndergraduateHttpLoginPage("$direct/xtgl/login_slogin.html"))
+        assertFalse(EasWebCredentialPolicy.isWeihaiUndergraduateHttpLoginPage("$direct/loginCAS"))
+        assertFalse(EasWebCredentialPolicy.isWeihaiUndergraduateHttpLoginPage("$direct/xtgl/index_initMenu.html"))
+        assertFalse(EasWebCredentialPolicy.matchesLoginOrigin(EASToken.Campus.WEIHAI, direct))
     }
 
     @Test
