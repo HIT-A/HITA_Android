@@ -37,7 +37,7 @@ class WeihaiEasEntryPolicyTest {
     @Test
     fun `undergraduate login url follows the chosen entry`() {
         assertEquals(
-            WeihaiEasEntryPolicy.DIRECT_UNDERGRADUATE_LOGIN,
+            "http://jwts.hitwh.edu.cn/loginCAS",
             WeihaiEasEntryPolicy.loginUrl(WeihaiEasEntryPolicy.Entry.DIRECT, graduate = false),
         )
         assertEquals(

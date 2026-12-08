@@ -8,7 +8,7 @@ import androidx.work.WorkManager
 import cn.limpu.hita.data.source.preference.CourseReminderStore
 import cn.limpu.hita.data.work.CourseReminderScheduler
 import cn.limpu.hita.data.work.ScoreReminderScheduler
-import cn.limpu.hita.data.work.WidgetRefreshScheduler
+import cn.limpu.hita.ui.widgets.WidgetRefreshScheduler
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue

@@ -5,7 +5,7 @@ import android.appwidget.AppWidgetProvider
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
-import cn.limpu.hita.data.work.WidgetRefreshScheduler
+import cn.limpu.hita.ui.widgets.WidgetRefreshScheduler
 import cn.limpu.hita.ui.widgets.WidgetUtils
 import cn.limpu.hita.ui.widgets.WidgetUtils.EVENT_REFRESH
 import cn.limpu.hita.ui.widgets.today.TodayUtils

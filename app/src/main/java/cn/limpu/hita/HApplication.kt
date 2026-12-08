@@ -19,7 +19,7 @@ import cn.limpu.hita.agent.remote.AgentBackendClient
 import cn.limpu.hita.data.analytics.UsageAnalyticsClient
 import cn.limpu.hita.data.work.CourseReminderScheduler
 import cn.limpu.hita.data.work.ExamReminderScheduler
-import cn.limpu.hita.data.work.WidgetRefreshScheduler
+import cn.limpu.hita.ui.widgets.WidgetRefreshScheduler
 import cn.limpu.hita.feature.livecourse.scheduler.LiveCourseScheduler
 import cn.limpu.hita.ui.widgets.WidgetUtils
 import kotlinx.coroutines.CoroutineScope
