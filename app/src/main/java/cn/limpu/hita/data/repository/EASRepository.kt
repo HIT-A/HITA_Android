@@ -22,6 +22,7 @@ import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
 import com.limpu.component.data.DataState
 import cn.limpu.hita.R
+import cn.limpu.hita.BuildConfig
 import cn.limpu.hita.data.AppDatabase
 import cn.limpu.hita.data.model.eas.*
 import cn.limpu.hita.data.model.timetable.EventItem
@@ -40,6 +41,7 @@ import cn.limpu.hita.data.source.dao.TimetableDao
 import cn.limpu.hita.data.source.dao.TimetableGroupDao
 import cn.limpu.hita.data.source.web.service.EASService
 import cn.limpu.hita.data.source.web.service.EASScoreSummaryService
+import cn.limpu.hita.data.source.web.atrust.ShenzhenATrustAccess
 import cn.limpu.hita.data.source.web.service.EASShenzhenService
 import cn.limpu.hita.data.model.classroom.BuildingItem
 import cn.limpu.hita.data.model.classroom.ClassroomItem
@@ -276,10 +278,47 @@ class EASRepository @Inject internal constructor(
         studentType: EASToken.TYPE = EASToken.TYPE.UNDERGRAD,
     ): LiveData<DataState<Boolean>> = login(
         cookiesJson,
-        webSessionLoginMetadata(campus, studentType, webBaseUrl, electronicExpToken),
+        webSessionLoginMetadata(
+            campus,
+            studentType,
+            if (campus == EASToken.Campus.SHENZHEN) {
+                preferredShenzhenWebBaseUrl(webBaseUrl)
+            } else {
+                webBaseUrl
+            },
+            electronicExpToken,
+        ),
         campus,
         studentType,
     )
+
+    /**
+     * 深圳登录落库时优先记录直连教务 base。
+     *
+     * 调用方（WebView 登录页）在直连模式下已把 `https://jw.hitsz.edu.cn` 交回来，这里直接沿用；
+     * 只有调用方没给 base 且内置 aTrust 通道当前已连接时，才补上直连 base —— 否则合并已存 token
+     * 时会把旧的代理 base 填回来，数据层就会拿着直连会话去打代理域。
+     * 通道未连接、构建未启用或状态读取失败时保持原值，回退到既有代理链路。
+     */
+    private fun preferredShenzhenWebBaseUrl(webBaseUrl: String?): String? {
+        if (!webBaseUrl.isNullOrBlank()) return webBaseUrl
+        if (!BuildConfig.ATRUST_SDK_ENABLED) return webBaseUrl
+        val connected = runCatching {
+            ShenzhenATrustAccess.manager(appContext).isConnected
+        }.getOrElse { error ->
+            LogUtils.w(
+                "Shenzhen aTrust state unavailable for web login metadata: " +
+                    error.javaClass.simpleName
+            )
+            false
+        }
+        return if (connected) {
+            LogUtils.d("Shenzhen web login recorded direct base from aTrust channel")
+            JW_DIRECT_BASE_URL
+        } else {
+            webBaseUrl
+        }
+    }
 
     init {
         runCatching { easCredentialStore.migrateLegacyIfNeeded(easPreferenceSource) }
@@ -1267,7 +1306,10 @@ class EASRepository @Inject internal constructor(
         )
         authEpoch.set(token.sessionGeneration)
         val mergedToken = mergeWithStoredEasToken(token).withDerivedGrade()
-        if (accountChanged) timetableImportRepository.clearIgnoredTimetableChangeFingerprints()
+        if (accountChanged) {
+            timetableImportRepository.clearIgnoredTimetableChangeFingerprints()
+            disconnectShenzhenTunnelAfterLogout(storedToken)
+        }
         easPreferenceSource.saveEasToken(mergedToken)
         acceptServiceTokenRefresh = mergedToken.isLogin()
         publishEasToken(mergedToken)
@@ -1297,7 +1339,10 @@ class EASRepository @Inject internal constructor(
             )
             authEpoch.set(token.sessionGeneration)
             val mergedToken = mergeWithStoredEasToken(token)
-            if (accountChanged) timetableImportRepository.clearIgnoredTimetableChangeFingerprints()
+            if (accountChanged) {
+                timetableImportRepository.clearIgnoredTimetableChangeFingerprints()
+                disconnectShenzhenTunnelAfterLogout(storedToken)
+            }
             easPreferenceSource.saveEasToken(mergedToken)
             publishEasToken(mergedToken)
         }
@@ -1392,6 +1437,18 @@ class EASRepository @Inject internal constructor(
         // 下次登录应重新看到上游现状。静默续期/会话过期重登不清，见 onEasReloginSuccess。
         timetableImportRepository.clearIgnoredTimetableChangeFingerprints()
         clearWebViewSessionCookies(previousToken.campus)
+        disconnectShenzhenTunnelAfterLogout(previousToken)
+    }
+
+    /**
+     * 深圳账号退出或切走时，内置 aTrust 通道必须一起注销；否则 SDK 票据会在后台
+     * 继续保活，下一次启动还会自动恢复一个用户以为已经退出的会话。
+     */
+    private fun disconnectShenzhenTunnelAfterLogout(previousToken: EASToken?) {
+        if (!BuildConfig.ATRUST_SDK_ENABLED) return
+        if (previousToken?.campus != EASToken.Campus.SHENZHEN) return
+        runCatching { ShenzhenATrustAccess.manager(appContext).disconnect() }
+            .onFailure { LogUtils.w("Shenzhen aTrust disconnect on logout failed: ${it.message}") }
     }
 
     fun forgetCredentials(campus: EASToken.Campus, username: String) {

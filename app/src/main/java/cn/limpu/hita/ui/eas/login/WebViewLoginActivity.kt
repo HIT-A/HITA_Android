@@ -24,6 +24,7 @@ import android.webkit.WebViewClient
 import android.widget.Toast
 import android.net.http.SslError
 import cn.limpu.hita.data.model.eas.EASToken
+import cn.limpu.hita.data.source.web.atrust.ShenzhenATrustGate
 import cn.limpu.hita.data.source.web.eas.HttpCampusReachabilityProbe
 import cn.limpu.hita.data.source.web.eas.WeihaiEasEntryPolicy
 import cn.limpu.hita.data.source.web.eas.WeihaiUndergraduateLogin
@@ -149,8 +150,13 @@ class WebViewLoginActivity : AppCompatActivity() {
             const val SHENZHEN_DIRECT_BASE = "https://jw.hitsz.edu.cn"
             const val SHENZHEN_LOGIN = "$SHENZHEN_PROXY_BASE/"
             const val SHENZHEN_JWTS = "$SHENZHEN_PROXY_BASE/authentication/main"
+            const val SHENZHEN_DIRECT_JWTS = "$SHENZHEN_DIRECT_BASE/authentication/main"
             val SHENZHEN_PROBE_URLS = WebLoginSuccessPolicy.shenzhenCookieProbeUrls(
                 proxyBaseUrl = SHENZHEN_PROXY_BASE,
+                directBaseUrl = SHENZHEN_DIRECT_BASE
+            )
+            val SHENZHEN_DIRECT_PROBE_URLS = WebLoginSuccessPolicy.shenzhenCookieProbeUrls(
+                proxyBaseUrl = SHENZHEN_DIRECT_BASE,
                 directBaseUrl = SHENZHEN_DIRECT_BASE
             )
 
@@ -251,6 +257,12 @@ class WebViewLoginActivity : AppCompatActivity() {
     private var easDesktopUserAgentApplied = false
     private var outdatedBrowserPageHits = 0
     private var shenzhenForceWebModeApplied = false
+    /**
+     * 本次登录是否走内置 aTrust 通道的直连域（`https://jw.hitsz.edu.cn`）。
+     * 由 [loadShenzhenEntry] 在加载前按 [ShenzhenATrustGate] 的结果置位，未置位时保持既有
+     * aTrust 代理域链路；所有深圳分支判定都读这个值，静默续期与交互登录共用同一条路径。
+     */
+    private var shenzhenDirectMode = false
     private var shenzhenPreferredStudentType = ShenzhenWebAutoLogin.UNDERGRAD
     private val isWeihaiGraduate: Boolean
         get() = config.campus == EASToken.Campus.WEIHAI &&
@@ -353,11 +365,36 @@ class WebViewLoginActivity : AppCompatActivity() {
                 )
                 webView.loadUrl(config.loginUrl)
             }
+        } else if (config.campus == EASToken.Campus.SHENZHEN) {
+            // 深圳：先确认内置 aTrust 通道，再决定直连还是既有代理域入口。
+            lifecycleScope.launch { loadShenzhenEntry() }
         } else {
             LogUtils.d( "load login url=${config.loginUrl} campus=${config.campus}")
             webView.loadUrl(config.loginUrl)
         }
         onBackPressedDispatcher.addCallback(this, onBackPressedCallback)
+    }
+
+    /**
+     * 深圳账号的加载入口：先等 [ShenzhenATrustGate] 给出通道状态。
+     *
+     * - 返回 true：走直连 `https://jw.hitsz.edu.cn`，登录入口、cookie 探测与成功判定一起切换，
+     *   并跳过 aTrust 门户的 forceWeb 与自动推进；
+     * - 返回 false（未启用/不可用/超时/未连接）：保持既有 aTrust 代理域链路，行为不变。
+     *
+     * 交互登录与静默续期都经过这里，因此两条路径共用同一条分支。
+     */
+    private suspend fun loadShenzhenEntry() {
+        val direct = ShenzhenATrustGate.ensureReady(applicationContext)
+        if (finished) return
+        if (direct) {
+            shenzhenDirectMode = true
+            config = configFor(config.campus, weihaiEntry)
+        }
+        LogUtils.d(
+            "load login url=${config.loginUrl} campus=${config.campus} direct=$direct"
+        )
+        webView.loadUrl(config.loginUrl)
     }
 
     /**
@@ -423,9 +460,14 @@ class WebViewLoginActivity : AppCompatActivity() {
                 // Enter the authenticated application directly. If Trust/CAS is still
                 // remembered this completes without showing the proxy landing page; if
                 // authentication is required the proxy redirects to the normal flow.
-                loginUrl = CampusUrls.SHENZHEN_JWTS,
-                jwtsUrl = CampusUrls.SHENZHEN_JWTS,
-                cookieProbeUrls = CampusUrls.SHENZHEN_PROBE_URLS
+                // 内置 aTrust 通道可用时入口换成 jw 直连域，cookie 探测与成功判定同步切换；
+                // 三者的 base 必须成套，只换一个会让会话永远判不出来。
+                loginUrl = if (shenzhenDirectMode) CampusUrls.SHENZHEN_DIRECT_JWTS
+                    else CampusUrls.SHENZHEN_JWTS,
+                jwtsUrl = if (shenzhenDirectMode) CampusUrls.SHENZHEN_DIRECT_JWTS
+                    else CampusUrls.SHENZHEN_JWTS,
+                cookieProbeUrls = if (shenzhenDirectMode) CampusUrls.SHENZHEN_DIRECT_PROBE_URLS
+                    else CampusUrls.SHENZHEN_PROBE_URLS
             )
         }
     }
@@ -626,7 +668,7 @@ class WebViewLoginActivity : AppCompatActivity() {
                         applyMfaViewportUnitWorkaround(view)
                     } else if (isTrustPortalPage(url)) {
                         applyTrustPortalViewportUnitWorkaround(view)
-                    } else if (isShenzhenProxyJwPage(url)) {
+                    } else if (isShenzhenJwPage(url)) {
                         applyShenzhenJwDesktopViewportWorkaround(view)
                         scheduleShenzhenAutoAdvance(view, url)
                     }
@@ -690,7 +732,7 @@ class WebViewLoginActivity : AppCompatActivity() {
                             shenzhenSawAuthPage = true
                         }
                         applyTrustPortalViewportUnitWorkaround(view)
-                    } else if (isShenzhenProxyJwPage(url)) {
+                    } else if (isShenzhenJwPage(url)) {
                         applyShenzhenJwDesktopViewportWorkaround(view)
                         scheduleShenzhenAutoAdvance(view, url)
                     }
@@ -773,6 +815,16 @@ class WebViewLoginActivity : AppCompatActivity() {
                         }
                         isJwtsPage(url) -> {
                             LogUtils.d("jwts login page detected, polling for session cookies")
+                            startCookiePolling()
+                        }
+                        config.campus == EASToken.Campus.SHENZHEN && shenzhenDirectMode &&
+                            WebLoginSuccessPolicy.isShenzhenAcademicEntry(url) -> {
+                            // 直连模式没有 jwts 中转页：落在教务 host 上就说明已过认证，
+                            // 但 cookie 可能比页面晚一点就绪，用轮询收尾而不是干等超时。
+                            LogUtils.d(
+                                "shenzhen direct page, polling for session cookies: " +
+                                    "path=${uri.path}"
+                            )
                             startCookiePolling()
                         }
                         isWeihaiUndergraduate &&
@@ -1961,6 +2013,8 @@ class WebViewLoginActivity : AppCompatActivity() {
     private fun applyShenzhenForceWebMode(view: WebView, url: String): Boolean {
         if (
             config.campus != EASToken.Campus.SHENZHEN ||
+            // 直连通道已由内置 SDK 建立，不需要也不应该再改 aTrust 浏览器路由的会话标记。
+            shenzhenDirectMode ||
             shenzhenForceWebModeApplied
         ) {
             return false
@@ -2021,6 +2075,19 @@ class WebViewLoginActivity : AppCompatActivity() {
         )
     }
 
+    /**
+     * 本次登录的深圳教务页：代理模式只认 aTrust 代理域，直连模式同时认 jw 直连域。
+     * 只用于视图适配等与入口无关的页面处理，自动推进仍由 [isShenzhenProxyJwPage] 决定。
+     */
+    private fun isShenzhenJwPage(url: String): Boolean {
+        if (isShenzhenProxyJwPage(url)) return true
+        if (!shenzhenDirectMode) return false
+        return Uri.parse(url).host.equals(
+            Uri.parse(CampusUrls.SHENZHEN_DIRECT_BASE).host,
+            ignoreCase = true
+        )
+    }
+
     private fun redirectExpiredShenzhenSession(view: WebView, url: String): Boolean {
         if (config.campus != EASToken.Campus.SHENZHEN || shenzhenReauthenticationStarted) {
             return false
@@ -2043,6 +2110,8 @@ class WebViewLoginActivity : AppCompatActivity() {
         )
         if (
             config.campus != EASToken.Campus.SHENZHEN ||
+            // 直连通道已连通时入口就是教务页本身，没有 aTrust 门户/角色选择要自动推进。
+            shenzhenDirectMode ||
             !isShenzhenProxyJwPage(url) ||
             // 会话已失效的页面由 redirectExpiredShenzhenSession 负责转 CAS，
             // 这里再注入点击脚本只会干扰它的跳转。
@@ -2134,8 +2203,14 @@ class WebViewLoginActivity : AppCompatActivity() {
             EASToken.Campus.WEIHAI -> isWeihaiGraduate && isWeihaiGraduateAcademicPage(url)
             EASToken.Campus.SHENZHEN -> {
                 val host = Uri.parse(url).host.orEmpty()
+                // 直连模式下教务落点就是 jw.hitsz.edu.cn，它与代理域同样只认桌面 UA。
                 host.equals(Uri.parse(CampusUrls.SHENZHEN_PROXY_BASE).host.orEmpty(), ignoreCase = true) ||
-                    host.equals("trust.hitsz.edu.cn", ignoreCase = true)
+                    host.equals("trust.hitsz.edu.cn", ignoreCase = true) ||
+                    (shenzhenDirectMode &&
+                        host.equals(
+                            Uri.parse(CampusUrls.SHENZHEN_DIRECT_BASE).host.orEmpty(),
+                            ignoreCase = true
+                        ))
             }
             else -> false
         }
@@ -2912,13 +2987,19 @@ class WebViewLoginActivity : AppCompatActivity() {
                 )
             }
             if (config.campus == EASToken.Campus.SHENZHEN) {
+                // 直连模式固定落直连 base：数据层的请求入口必须与本次 cookie 来源一致，
+                // 否则网关会话（SESSION）与 jw 会话（JSESSIONID/route）会互相覆盖。
                 putExtra(
                     "web_base_url",
-                    WebLoginSuccessPolicy.shenzhenWebBaseUrl(
-                        host = Uri.parse(webView.url.orEmpty()).host,
-                        proxyBaseUrl = CampusUrls.SHENZHEN_PROXY_BASE,
-                        directBaseUrl = CampusUrls.SHENZHEN_DIRECT_BASE
-                    )
+                    if (shenzhenDirectMode) {
+                        CampusUrls.SHENZHEN_DIRECT_BASE
+                    } else {
+                        WebLoginSuccessPolicy.shenzhenWebBaseUrl(
+                            host = Uri.parse(webView.url.orEmpty()).host,
+                            proxyBaseUrl = CampusUrls.SHENZHEN_PROXY_BASE,
+                            directBaseUrl = CampusUrls.SHENZHEN_DIRECT_BASE
+                        )
+                    }
                 )
             }
             if (!eelabToken.isNullOrBlank()) {
@@ -2996,6 +3077,8 @@ class WebViewLoginActivity : AppCompatActivity() {
      * 让用户不必在 WebView 里手点；每张页面最多推进一次，失败仍可手动操作。
      */
     private fun autoAdvanceTrustPortalLogin(view: WebView, url: String) {
+        // 直连模式走内置 SDK，不再代为推进 aTrust 门户的浏览器认证流程。
+        if (shenzhenDirectMode) return
         if (!ShenzhenTrustPortalAutoLogin.shouldAutoLogin(url)) return
         val pageKey = url.substringBefore('#')
         if (trustPortalAutoLoginPage == pageKey) return

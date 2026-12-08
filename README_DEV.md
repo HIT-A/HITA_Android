@@ -60,6 +60,7 @@ app 通过项目依赖使用 timetable-core 产出的 JAR；分享协议与比�
 - 插件和库默认仅使用 [settings.gradle](settings.gradle) 中的远端仓库（阿里云 / 腾讯 / JitPack 等），不读取 Maven 本地仓库；CI 使用这一默认配置。
 - 需要使用本机发布的插件或库时，运行 `./gradlew assembleDebug -Phita.useMavenLocal=true`。同一开关会在插件和库的两个仓库域中将 `mavenLocal()` 放在首位；未设置或设为 `false` 时均关闭。个人默认偏好可写入 `~/.gradle/gradle.properties`，不要在仓库中启用。
 - Debug 包使用独立 applicationId `cn.limpu.hita.diag`（应用名"HITA 诊断版"），可与正式版共存安装
+- 深圳校区「内置 aTrust 通道」需要深信服私有 AAR：把 `SangforSDK.aar`（2.7.10.2）放到 `app/libs/SangforSDK.aar`。该文件被 gitignore，不要提交；存在时 `ATRUST_SDK_ENABLED=true`，APK 会带 `libsangforsdk.so`，缺失时功能自动关闭并走原有 WebVPN 链路。CI 从仓库 secret `ATRUST_SDK_AAR_BASE64`（AAR 的 base64）注入，未配置时按无 SDK 构建。
 - Release 签名需要本地配置 `keystore.properties`（`storeFile` / `storePassword` / `keyAlias` / `keyPassword`）及对应的 `.jks` 文件，二者均被 gitignore，不要提交
 - 本机已安装一套用于仪器测试的模拟器，不随仓库分发，路径如下：
   - Android SDK：`C:\\Users\\ming\\AppData\\Local\\Android\\Sdk`（`ANDROID_HOME`）
@@ -77,6 +78,7 @@ app 通过项目依赖使用 timetable-core 产出的 JAR；分享协议与比�
 - `HOA_API_KEY` — 课程资源 API 密钥（代码中为空，构建时注入）
 - `UPDATE_URL` / `UPDATE_VERSION_NAME` / `UPDATE_VERSION_CODE` / `UPDATE_LOG` / `UPDATE_ALLOW_PRERELEASE` — 应用内检查更新
 - `DEEPSEEK_API_KEY` / `ZHIPU_API_KEY` — LLM 提供商密钥（本地构建留空时走默认配置）
+- `ATRUST_SDK_ENABLED` — 构建时是否带深圳 aTrust SDK（由 `app/libs/SangforSDK.aar` 是否存在自动决定，不要手改）
 
 ## 权限
 

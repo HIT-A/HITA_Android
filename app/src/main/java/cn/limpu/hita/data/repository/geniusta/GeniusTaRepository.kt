@@ -5,6 +5,7 @@ import androidx.lifecycle.LiveData
 import androidx.lifecycle.MutableLiveData
 import cn.limpu.hita.data.model.homework.ImportedTodo
 import cn.limpu.hita.data.source.preference.GeniusTaPreferenceSource
+import cn.limpu.hita.data.source.web.atrust.ShenzhenATrustGate
 import cn.limpu.hita.data.source.web.geniusta.GeniusTaAuthenticationException
 import cn.limpu.hita.data.source.web.geniusta.GeniusTaConnection
 import cn.limpu.hita.data.source.web.geniusta.GeniusTaInvalidResponseException
@@ -39,11 +40,14 @@ class GeniusTaRepository internal constructor(
     private val store: GeniusTaStore,
     private val source: GeniusTaWebSource,
     private val publicationDispatcher: CoroutineDispatcher,
+    // 仅用于登录前确认内置 aTrust 通道；JVM 单测不传，跳过该步骤。
+    private val application: Application? = null,
 ) {
     @Inject constructor(application: Application) : this(
         GeniusTaPreferenceSource(application).let { GeniusTaStore(it::read, it::write) },
         GeniusTaWebSource(),
         Dispatchers.Main.immediate,
+        application,
     )
 
     private val mutex = Mutex()
@@ -164,7 +168,11 @@ class GeniusTaRepository internal constructor(
                 if (token != generation) throw Superseded()
             }
             checkActive()
-            val connection = existing ?: requireNotNull(credentials).let { source.login(it.username, it.password) }
+            val connection = existing ?: requireNotNull(credentials).let { login ->
+                // 登录前先确认内置 aTrust 通道：连上后直连域可用，失败时保持原有直连行为。
+                application?.let { ShenzhenATrustGate.ensureReady(it) }
+                source.login(login.username, login.password)
+            }
             checkActive()
             source.verify(connection)
             checkActive()

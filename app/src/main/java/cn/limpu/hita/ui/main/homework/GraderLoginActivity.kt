@@ -64,6 +64,7 @@ import cn.limpu.hita.data.repository.grader.GraderRepository
 import cn.limpu.hita.data.source.preference.TodoLoginCredential
 import cn.limpu.hita.data.source.preference.TodoLoginProvider
 import cn.limpu.hita.data.source.preference.TodoPlatformCredentialStore
+import cn.limpu.hita.data.source.web.atrust.ShenzhenATrustGate
 import cn.limpu.hita.data.source.web.eas.HttpCampusReachabilityProbe
 import cn.limpu.hita.data.source.web.grader.GraderCasLoginPolicy
 import cn.limpu.hita.data.source.web.grader.GraderSessionPolicy
@@ -109,6 +110,9 @@ class GraderLoginActivity : AppCompatActivity() {
 
     /** 每次重开登录流程递增；用来作废还在探测入口的那一次尝试。 */
     private var loginGeneration = 0
+
+    /** 内置 aTrust 直连尝试失败过一次后，本轮登录改走探测/网关，避免反复撞同一堵墙。 */
+    private var tunnelDirectFailed = false
 
     private class BrowserAttempt(
         val view: WebView,
@@ -317,6 +321,10 @@ class GraderLoginActivity : AppCompatActivity() {
 
     private suspend fun chooseEntry(): GraderSessionPolicy.Entry {
         val direct = GraderSessionPolicy.Entry.DIRECT
+        // 内置 aTrust 通道已就绪时直连域可达：跳过直连探测，也不走网关的 forceWeb 流程。
+        val tunnelReady = ShenzhenATrustGate.ensureReady(applicationContext)
+        trace("atrust ready=$tunnelReady")
+        if (tunnelReady && !tunnelDirectFailed) return direct
         val reachable = reachability.isReachable("${direct.origin}/home")
         trace("probe direct reachable=$reachable")
         return if (reachable) direct else GraderSessionPolicy.Entry.GATEWAY
@@ -326,10 +334,12 @@ class GraderLoginActivity : AppCompatActivity() {
         val view = try {
             WebView(this)
         } catch (_: RuntimeException) {
+            if (entry == GraderSessionPolicy.Entry.DIRECT) tunnelDirectFailed = true
             loading = false
             error = R.string.grader_login_error
             return
         } catch (_: LinkageError) {
+            if (entry == GraderSessionPolicy.Entry.DIRECT) tunnelDirectFailed = true
             loading = false
             error = R.string.grader_login_error
             return
@@ -696,7 +706,10 @@ class GraderLoginActivity : AppCompatActivity() {
     }
 
     private fun failBrowser(current: BrowserAttempt) {
-        if (isCurrent(current)) resetBrowser(R.string.grader_login_error)
+        if (isCurrent(current)) {
+            if (current.entry == GraderSessionPolicy.Entry.DIRECT) tunnelDirectFailed = true
+            resetBrowser(R.string.grader_login_error)
+        }
     }
 
     private fun isCurrent(current: BrowserAttempt): Boolean = !isFinishing && attempt === current

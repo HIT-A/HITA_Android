@@ -38,6 +38,9 @@ CLAUDE.md
 *.aab
 **/*-sources.jar
 
+# Proprietary Sangfor aTrust SDK (2.7.10.2). Never commit; provision locally or via CI secret.
+/app/libs/*.aar
+
 # Repository checker cache and runtime data
 __pycache__/
 *.pyc

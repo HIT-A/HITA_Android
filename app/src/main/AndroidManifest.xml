@@ -20,6 +20,20 @@
     <uses-permission android:name="android.permission.WRITE_CALENDAR" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
+    <!-- aTrust SDK 私有 AAR 合并进来的敏感权限与现有隐私政策冲突，构建时统一移除。 -->
+    <uses-permission
+        android:name="android.permission.READ_PHONE_STATE"
+        tools:node="remove" />
+    <uses-permission
+        android:name="android.permission.READ_LOGS"
+        tools:node="remove" />
+    <uses-permission
+        android:name="android.permission.QUERY_ALL_PACKAGES"
+        tools:node="remove" />
+    <uses-permission
+        android:name="android.permission.BLUETOOTH"
+        tools:node="remove" />
+
     <application
         android:name=".HApplication"
         android:allowBackup="true"
@@ -131,6 +145,17 @@
                 android:resource="@xml/file_paths" />
         </provider>
 
+        <!-- aTrust SDK 的 HSProvider 默认由 AAR 声明为 exported；宿主不需要对外暴露，改为 false。
+             无 AAR 构建时该类不存在，占位开关会将它禁用，避免启动时实例化崩溃。
+             exported 与 AAR 冲突，需要 tools:replace 显式覆盖。 -->
+        <provider
+            android:name="com.sangfor.sdk.storageipc.provider.HSProvider"
+            android:authorities="${applicationId}.sangfor.ssl.safe.prd"
+            android:enabled="${atrustHspProviderEnabled}"
+            android:exported="false"
+            tools:node="merge"
+            tools:replace="android:exported" />
+
         <!-- 应用内更新：下载完成接力安装。静态注册，进程被杀也能被系统唤醒 -->
         <receiver
             android:name=".update.ApkInstallReceiver"
@@ -219,6 +244,19 @@
         <activity android:name=".ui.resource.MarkdownViewerActivity" />
         <activity android:name=".ui.credit.CreditStatsActivity" />
         <activity android:name=".ui.main.homework.HomeworkActivity" android:exported="false" android:theme="@style/Theme.HITA" />
+
+        <!-- 深圳校区内置 aTrust 通道：设置页与统一身份认证登录页。
+             两者都只由应用内部打开，不对外导出；登录页保持 WebView 会话不在旋转时重建。 -->
+        <activity
+            android:name=".ui.atrust.ShenzhenATrustSettingsActivity"
+            android:exported="false"
+            android:theme="@style/Theme.HITA" />
+        <activity
+            android:name=".ui.atrust.ShenzhenATrustLoginActivity"
+            android:exported="false"
+            android:configChanges="keyboardHidden|orientation|screenLayout|screenSize|smallestScreenSize"
+            android:theme="@style/Theme.HITA.WebViewLogin"
+            android:windowSoftInputMode="adjustResize" />
     </application>
 
 </manifest>

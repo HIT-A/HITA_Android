@@ -27,6 +27,12 @@ if (localPropertiesFile.exists()) {
     localProperties.load(new FileInputStream(localPropertiesFile))
 }
 
+// aTrust Android SDK（深圳校区）使用本地私有 AAR，不入库：只有 app/libs/SangforSDK.aar 存在时
+// 才接入真实 SDK 源码目录与依赖；缺失时 BuildConfig.ATRUST_SDK_ENABLED 为 false，公开 CI 仍可编译。
+// 存在性在配置阶段求值，增删 AAR 后需要重新 sync/编译。
+def atrustAarFile = file('libs/SangforSDK.aar')
+def atrustEnabled = atrustAarFile.exists()
+
 def resolveSecret = { String propertyName, String environmentName ->
     def candidates = [
         keystoreProperties.getProperty(propertyName),
@@ -53,6 +59,10 @@ android {
         // 基准种子入口只进 benchmark 变体，不污染 debug/release。
         benchmark.java.srcDirs += 'src/benchmark/java'
         benchmark.manifest.srcFile 'src/benchmark/AndroidManifest.xml'
+        if (atrustEnabled) {
+            // 真实 SDK 封装只放在 src/atrust；AAR 缺失时该目录不参与编译。
+            main.java.srcDirs += 'src/atrust/java'
+        }
     }
     signingConfigs {
         release {
@@ -96,12 +106,20 @@ android {
         buildConfigField "boolean", "UPDATE_ALLOW_PRERELEASE", "true"
         buildConfigField "String", "DEEPSEEK_API_KEY", buildConfigString(deepSeekApiKey)
         buildConfigField "String", "ZHIPU_API_KEY", buildConfigString(zhipuApiKey)
+        // 本地/CI 注入 aTrust AAR 时才为 true；源码据此决定是否初始化 SDK。
+        buildConfigField "boolean", "ATRUST_SDK_ENABLED", "${atrustEnabled}"
+        // 无 AAR 时 HSProvider 类不存在，禁用该 provider 以免启动时实例化崩溃。
+        addManifestPlaceholders([atrustHspProviderEnabled: atrustEnabled])
     }
 
     buildFeatures {
         buildConfig = true
         viewBinding = true
         compose = true
+    }
+    testOptions {
+        // aTrust 状态机单测只覆盖纯 JVM 逻辑；LogUtils 会碰到 android.util.Log。
+        unitTests.returnDefaultValues = true
     }
     buildTypes {
         debug {
@@ -227,6 +245,11 @@ dependencies {
 
     // Fragment KTX for by viewModels()
     implementation(libs.fragmentKtx)
+
+    // 私有 aTrust SDK 只在本地/CI 注入 AAR 时参与构建（AAR 本身不入库）。
+    if (atrustEnabled) {
+        implementation files(atrustAarFile)
+    }
 }
 
 // Compatibility alias for tooling/scripts that still invoke :app:testClasses (Java plugin task).
