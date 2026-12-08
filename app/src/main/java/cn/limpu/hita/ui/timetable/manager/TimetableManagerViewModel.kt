@@ -169,6 +169,10 @@ class TimetableManagerViewModel @Inject constructor(
         return result
     }
 
+    internal var pendingCalendarExport: Set<String>? = null
+
+    internal suspend fun calendarEntries(ids: Set<String>) = exportRepository.calendarEntries(ids)
+
     /** 按导出面板勾选项写出 ICS：组合整体一个合并文件，独立课表各自一个。 */
     suspend fun exportIcsFiles(keys: List<String>): List<java.io.File> {
         val files = mutableListOf<java.io.File>()

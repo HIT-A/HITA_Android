@@ -2203,4 +2203,11 @@
     <string name="today_tomorrow_section">明天 · %1$s %2$s</string>
     <string name="today_month_day">%1$d月%2$d日</string>
     <string name="today_tomorrow_empty">明天没有课，享受当下！</string>
+    <string name="timetable_export_calendar">写入系统日历</string>
+    <string name="timetable_export_calendar_confirm">将所选课表里的课程和日程写入系统日历，包括名称、地点、教师和时间。重复同步会更新已识别的课次。</string>
+    <string name="timetable_export_calendar_empty">所选课表没有可同步的课次</string>
+    <string name="timetable_export_calendar_denied">未授予日历读写权限</string>
+    <string name="timetable_export_calendar_no_account">没有可写日历，请先在系统日历中添加日历账户</string>
+    <string name="timetable_export_calendar_failed">未能完成日历同步，部分课次可能已写入。可再次同步</string>
+    <string name="timetable_export_calendar_done">日历同步完成，新增 %1$d 条，更新 %2$d 条，跳过 %3$d 条</string>
 </resources>

@@ -166,6 +166,28 @@ class TimetableExportRepository @Inject constructor(
 ) {
     private val codec = TimetableShareCodec()
 
+    /** Read exactly the confirmed local timetables, excluding hidden occurrences. */
+    suspend fun calendarEntries(timetableIds: Set<String>): List<CalendarSyncEntry> = withContext(Dispatchers.IO) {
+        db.runInTransaction(Callable {
+            timetableIds.flatMap { id ->
+                val timetable = checkNotNull(db.timetableDao().getTimetableByIdSync(id))
+                check(!TimetableVersionStore.isProjection(timetable))
+                db.eventItemDao().getEventsOfTimetableSync(id)
+                    .filterNot { it.type == EventItem.TYPE.TAG }.map { event ->
+                    CalendarSyncEntry(
+                        eventId = event.id,
+                        title = event.name,
+                        location = event.place,
+                        description = event.teacher?.takeIf { it.isNotBlank() },
+                        startMillis = event.from.time,
+                        endMillis = event.to.time,
+                        idempotencyKey = CalendarSyncPlanner.idempotencyKey(id, event.id, event.from.time),
+                    )
+                }
+            }
+        })
+    }
+
     /** 我的课表 → 每份一个 ICS 文件，文件名沿用既有格式。 */
     suspend fun mineIcs(timetableIds: List<String>): List<File> = withContext(Dispatchers.IO) {
         timetableIds.map { id ->

@@ -70,6 +70,7 @@ fun TimetableExportSheet(
     onExportToken: (List<TimetableExportItem>, ShareMode?) -> Unit,
     onExportIcs: (List<TimetableExportItem>) -> Unit,
     forwarding: Boolean = false,
+    onExportCalendar: ((List<TimetableExportItem>) -> Unit)? = null,
 ) {
     var selected by remember(items) {
         mutableStateOf(items.map { it.key }.filter { it in initiallySelected }.toSet())
@@ -139,13 +140,22 @@ fun TimetableExportSheet(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 OutlinedButton(
-                    onClick = { confirmation = ExportConfirmation(items.filter { it.key in selected }, token = true) },
+                    onClick = { confirmation = ExportConfirmation(items.filter { it.key in selected }, format = ExportFormat.TOKEN) },
                     enabled = !busy && selected.isNotEmpty()
                 ) { Text(stringResource(R.string.timetable_export_format_token)) }
                 Button(
-                    onClick = { confirmation = ExportConfirmation(items.filter { it.key in selected }, token = false) },
+                    onClick = { confirmation = ExportConfirmation(items.filter { it.key in selected }, format = ExportFormat.ICS) },
                     enabled = !busy && selected.isNotEmpty()
                 ) { Text(stringResource(R.string.timetable_export_format_ics)) }
+            }
+            if (onExportCalendar != null) {
+                OutlinedButton(
+                    onClick = {
+                        confirmation = ExportConfirmation(items.filter { it.key in selected }, ExportFormat.CALENDAR)
+                    },
+                    enabled = !busy && selected.isNotEmpty(),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp),
+                ) { Text(stringResource(R.string.timetable_export_calendar)) }
             }
         }
     }
@@ -163,7 +173,7 @@ fun TimetableExportSheet(
                     items(requested.items, key = { it.key }) { item ->
                         Text("${item.title} · ${item.subtitle}")
                     }
-                    if (requested.token && !forwarding) {
+                    if (requested.format == ExportFormat.TOKEN && !forwarding) {
                         items(listOf(ShareMode.BUSY, ShareMode.FULL)) { option ->
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 RadioButton(selected = mode == option, onClick = { mode = option })
@@ -173,7 +183,8 @@ fun TimetableExportSheet(
                     }
                     item {
                         Text(stringResource(when {
-                            !requested.token -> R.string.timetable_audit_export_ics_fields
+                            requested.format == ExportFormat.CALENDAR -> R.string.timetable_export_calendar_confirm
+                            requested.format == ExportFormat.ICS -> R.string.timetable_audit_export_ics_fields
                             forwarding -> R.string.timetable_audit_export_forward_fields
                             mode == ShareMode.BUSY -> R.string.timetable_audit_export_busy_fields
                             else -> R.string.timetable_audit_export_full_fields
@@ -186,8 +197,11 @@ fun TimetableExportSheet(
                 Button(enabled = unchanged && !busy, onClick = {
                     if (confirmation !== requested) return@Button
                     confirmation = null
-                    if (requested.token) onExportToken(requested.items, if (forwarding) null else mode)
-                    else onExportIcs(requested.items)
+                    when (requested.format) {
+                        ExportFormat.TOKEN -> onExportToken(requested.items, if (forwarding) null else mode)
+                        ExportFormat.ICS -> onExportIcs(requested.items)
+                        ExportFormat.CALENDAR -> onExportCalendar?.invoke(requested.items)
+                    }
                 }) { Text(stringResource(R.string.timetable_audit_export_confirm)) }
             },
             dismissButton = { TextButton(onClick = { confirmation = null }) { Text(stringResource(R.string.button_cancel)) } },
@@ -195,7 +209,9 @@ fun TimetableExportSheet(
     }
 }
 
-private data class ExportConfirmation(val items: List<TimetableExportItem>, val token: Boolean)
+private enum class ExportFormat { TOKEN, ICS, CALENDAR }
+
+private data class ExportConfirmation(val items: List<TimetableExportItem>, val format: ExportFormat)
 
 /** 口令导出结果：逐条复制，或一键把全部口令拼成一段文本系统分享。 */
 @Composable

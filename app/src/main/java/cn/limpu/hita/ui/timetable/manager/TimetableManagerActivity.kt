@@ -66,6 +66,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.lifecycleScope
 import cn.limpu.hita.R
+import cn.limpu.hita.data.repository.CalendarSyncRepository
 import cn.limpu.hita.data.model.timetable.Timetable
 import cn.limpu.hita.data.model.timetable.TimetableGroupEntity
 import cn.limpu.hita.data.repository.TimetableVersionStore
@@ -140,6 +141,18 @@ class TimetableManagerActivity : HiltBaseActivity<ComposeViewBinding>() {
     private val tokenForm get() = viewModel.tokenForm
 
     @Inject lateinit var friendTimetableRepository: FriendTimetableRepository
+
+    private val calendarRepository by lazy { CalendarSyncRepository(applicationContext) }
+    private val calendarPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) {
+        val ids = viewModel.pendingCalendarExport
+        viewModel.pendingCalendarExport = null
+        if (ids != null) {
+            if (calendarRepository.hasPermission()) runCalendarExport(ids)
+            else Toast.makeText(this, R.string.timetable_export_calendar_denied, Toast.LENGTH_SHORT).show()
+        }
+    }
 
     private val selectIcsLauncher = registerForActivityResult(
         ActivityResultContracts.OpenDocument()
@@ -224,6 +237,7 @@ class TimetableManagerActivity : HiltBaseActivity<ComposeViewBinding>() {
                         onDismiss = { if (!exportBusy) exportSheetOpen = false },
                         onExportToken = { items, mode -> runExport(items, requireNotNull(mode)) },
                         onExportIcs = { items -> runExport(items, null) },
+                        onExportCalendar = ::requestCalendarExport,
                     )
                 }
                 exportTokensResult?.let { tokens ->
@@ -374,6 +388,47 @@ class TimetableManagerActivity : HiltBaseActivity<ComposeViewBinding>() {
     }
 
     /** 导出执行：口令 → 结果弹层；ICS → 系统分享文件。 */
+    private fun requestCalendarExport(items: List<TimetableExportItem>) {
+        if (exportBusy || items.isEmpty() || viewModel.pendingCalendarExport != null) return
+        val ids = items.flatMap { it.memberIds }.toSet()
+        if (calendarRepository.hasPermission()) {
+            runCalendarExport(ids)
+        } else {
+            viewModel.pendingCalendarExport = ids
+            calendarPermissionLauncher.launch(arrayOf(
+                android.Manifest.permission.READ_CALENDAR,
+                android.Manifest.permission.WRITE_CALENDAR,
+            ))
+        }
+    }
+
+    private fun runCalendarExport(ids: Set<String>) {
+        if (exportBusy) return
+        exportBusy = true
+        lifecycleScope.launch {
+            try {
+                val entries = viewModel.calendarEntries(ids)
+                val message = if (entries.isEmpty()) getString(R.string.timetable_export_calendar_empty)
+                else when (val result = calendarRepository.sync(entries)) {
+                    is CalendarSyncRepository.Result.Success -> {
+                        exportSheetOpen = false
+                        getString(R.string.timetable_export_calendar_done, result.inserted, result.updated, result.skipped)
+                    }
+                    CalendarSyncRepository.Result.PermissionDenied -> getString(R.string.timetable_export_calendar_denied)
+                    CalendarSyncRepository.Result.NoWritableCalendar -> getString(R.string.timetable_export_calendar_no_account)
+                    is CalendarSyncRepository.Result.Failed -> getString(R.string.timetable_export_calendar_failed)
+                }
+                Toast.makeText(getThis(), message, Toast.LENGTH_LONG).show()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                Toast.makeText(getThis(), R.string.timetable_export_calendar_failed, Toast.LENGTH_LONG).show()
+            } finally {
+                exportBusy = false
+            }
+        }
+    }
+
     private fun runExport(items: List<TimetableExportItem>, mode: ShareMode?) {
         if (exportBusy || items.isEmpty()) return
         exportBusy = true
