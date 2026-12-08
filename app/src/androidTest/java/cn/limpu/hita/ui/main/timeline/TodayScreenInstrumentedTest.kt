@@ -190,6 +190,27 @@ class TodayScreenInstrumentedTest {
         }
     }
 
+    @Test fun todayHomeworkVisibilityKeepsExamsAndCourseDetails() {
+        val course = event("Course with time only", now + 60_000, now + 120_000).apply { type = EventItem.TYPE.CLASS }
+        val rendered = state(listOf(course))
+        val showHomework = mutableStateOf(true)
+        val homeworkLabel = base.getString(R.string.today_homework_card)
+        val examLabel = base.getString(R.string.today_exam_card)
+        ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
+            scenario.onActivity { activity -> activity.setContentView(ComposeView(activity).apply {
+                setContent { HitaComposeTheme { TodayScreen(rendered, {}, showHomework = showHomework.value) } }
+            }) }
+            awaitText(homeworkLabel)
+            scenario.onActivity { showHomework.value = false }
+            awaitText(examLabel)
+            assertFalse(hasText(homeworkLabel))
+            awaitText("12:01–12:02")
+            awaitText(base.getString(R.string.today_periods_unknown))
+            scenario.onActivity { showHomework.value = true }
+            awaitText(homeworkLabel)
+        }
+    }
+
     private fun freshRoot(): AccessibilityNodeInfo? {
         instrumentation.waitForIdleSync()
         // Compose updates virtual nodes asynchronously; cached enabled/text values can

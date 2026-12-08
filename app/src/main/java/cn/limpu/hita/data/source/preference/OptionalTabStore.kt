@@ -18,6 +18,15 @@ class OptionalTabStore(context: Context) {
     private val preference: SharedPreferences =
         context.applicationContext.getSharedPreferences(SP_NAME, Context.MODE_PRIVATE)
 
+    init {
+        if (preference.contains(KEY_LEGACY_TODAY_HOMEWORK)) {
+            preference.edit()
+                .putBoolean(KEY_HOMEWORK, preference.getBoolean(KEY_LEGACY_TODAY_HOMEWORK, true))
+                .remove(KEY_LEGACY_TODAY_HOMEWORK)
+                .apply()
+        }
+    }
+
     fun features(): OptionalTabFeatures = OptionalTabFeatures(
         homework = preference.getBoolean(KEY_HOMEWORK, true),
         info = preference.getBoolean(KEY_INFO, false),
@@ -39,6 +48,7 @@ class OptionalTabStore(context: Context) {
     private companion object {
         const val SP_NAME = "optional_tabs"
         const val KEY_HOMEWORK = "homework"
+        const val KEY_LEGACY_TODAY_HOMEWORK = "today_homework"
         const val KEY_INFO = "info"
         const val KEY_AGENT = "agent"
     }

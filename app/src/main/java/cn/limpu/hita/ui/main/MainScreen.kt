@@ -201,6 +201,8 @@ internal fun MainScreen(
                     onWallpaperLongPress = onWallpaperLongPress,
                     onTimetableSetting = onTimetableSetting,
                     onTimetableSocial = onTimetableSocial,
+                    homeworkVisible = MainTab.HOMEWORK in visibleTabs,
+                    onHomeworkVisibilityChange = actions.setHomeworkVisible,
                     onTimetableHistory = actions.timetableHistory,
                     onTimetableVersions = actions.timetableVersions,
                     onAddEvent = onAddEvent,

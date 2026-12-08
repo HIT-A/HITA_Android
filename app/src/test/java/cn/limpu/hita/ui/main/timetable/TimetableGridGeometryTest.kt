@@ -6,6 +6,8 @@ import cn.limpu.hita.data.model.timetable.EventItem
 import cn.limpu.hita.data.model.timetable.TimeInDay
 import cn.limpu.hita.data.model.timetable.TimePeriodInDay
 import org.junit.Assert.*
+import kotlinx.coroutines.async
+import kotlinx.coroutines.runBlocking
 import org.junit.Test
 import java.sql.Timestamp
 import java.time.ZoneId
@@ -83,7 +85,7 @@ class TimetableGridGeometryTest {
         assertEquals(4, todayColumn(current, friday.plusWeeks(1)))
     }
 
-    @Test fun localWeeksReusePreparedCardsAndFilterHalfOpenIntervalsFarFromCurrentWeek() {
+    @Test fun localWeeksReusePreparedCardsAndFilterHalfOpenIntervalsFarFromCurrentWeek() = runBlocking {
         val start = 4 * WEEK_MILLS
         val zone = ZoneId.of("Asia/Shanghai")
         val key = TimetableLocalCacheKey(DisplayScope.Group("group"), listOf("table"), "owner")
@@ -97,11 +99,22 @@ class TimetableGridGeometryTest {
         val far = event(start + 20 * WEEK_MILLS, start + 20 * WEEK_MILLS + 1)
         val cache = TimetableLocalWeeks(key, listOf(last, spanning, next, far))
         assertEquals(setOf(last.id, spanning.id), cache.week(start - WEEK_MILLS, zone).events.map { it.id }.toSet())
+        cache.prepareAround(start, zone)
+        for (offset in -2L..2L) {
+            assertTrue(cache.cachedWeek(start + offset * WEEK_MILLS, zone) != null)
+        }
         val current = cache.week(start, zone)
         assertEquals(listOf(spanning), current.events)
-        assertEquals(spanning.id, current.cardGroups.single().first.event.id)
+        val placement = current.cards.single()
+        assertEquals(spanning.id, placement.event.id)
+        assertEquals(TimetableDisplayTime.dayOfWeek(spanning.from.time, zone), placement.day)
+        assertEquals(TimetableDisplayTime.minutes(spanning.from.time, zone), placement.startMinute)
+        assertEquals(spanning.getDurationInMinutes(), placement.durationMinutes)
         assertEquals(listOf(next), cache.week(start + WEEK_MILLS, zone).events)
-        assertEquals(listOf(far), cache.week(start + 20 * WEEK_MILLS, zone).events)
+        val farWeek = async { cache.week(start + 20 * WEEK_MILLS, zone) }
+        val sameFarWeek = async { cache.week(start + 20 * WEEK_MILLS, zone) }
+        assertEquals(listOf(far), farWeek.await().events)
+        assertSame(farWeek.await(), sameFarWeek.await())
         assertTrue(cache.week(start + 40 * WEEK_MILLS, zone).events.isEmpty())
         assertSame(current, cache.week(start, zone))
         assertNotSame(current, cache.week(start, ZoneId.of("UTC")))

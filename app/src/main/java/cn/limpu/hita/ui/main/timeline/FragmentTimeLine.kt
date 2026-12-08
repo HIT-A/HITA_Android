@@ -16,6 +16,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import cn.limpu.hita.R
+import cn.limpu.hita.data.source.preference.OptionalTabStore
 import cn.limpu.hita.ui.base.ComposeViewBinding
 import cn.limpu.hita.ui.base.HiltBaseFragmentWithReceiver
 import cn.limpu.hita.ui.design.HitaComposeTheme
@@ -37,6 +38,8 @@ class FragmentTimeLine : HiltBaseFragmentWithReceiver<ComposeViewBinding>() {
     private var controller: MainPageController? = null
     private val rendered = mutableStateOf<TodayUiState?>(null)
 
+    private val showHomework = mutableStateOf(true)
+
     override var receiver: BroadcastReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) viewModel.onTimeChanged()
@@ -44,13 +47,20 @@ class FragmentTimeLine : HiltBaseFragmentWithReceiver<ComposeViewBinding>() {
     }
     override fun onAttach(context: Context) { super.onAttach(context); controller = context as? MainPageController }
     override fun onDetach() { controller = null; super.onDetach() }
-    fun onTabActivated() { if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) viewModel.onTimeChanged() }
+    fun onTabActivated() {
+        if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+            showHomework.value = OptionalTabStore(requireContext()).features().homework
+            viewModel.onTimeChanged()
+        }
+    }
     override fun initViewBinding() = ComposeViewBinding(ComposeView(requireContext()))
     override fun initViews(view: View) {
         (view as ComposeView).apply {
             setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
             setContent { HitaComposeTheme {
-                rendered.value?.let { state -> TodayScreen(state, onAction = { handleAction(state, it) }) }
+                rendered.value?.let { state ->
+                    TodayScreen(state, onAction = { handleAction(state, it) }, showHomework = showHomework.value)
+                }
             } }
         }
     }
@@ -58,6 +68,7 @@ class FragmentTimeLine : HiltBaseFragmentWithReceiver<ComposeViewBinding>() {
         super.onViewCreated(view, savedInstanceState)
         viewLifecycleOwner.lifecycleScope.launch {
             viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                showHomework.value = OptionalTabStore(requireContext()).features().homework
                 viewModel.onVisible()
                 try {
                     viewModel.uiState.collectLatest { state ->

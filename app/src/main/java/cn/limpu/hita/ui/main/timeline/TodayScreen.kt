@@ -19,14 +19,14 @@ import cn.limpu.hita.ui.main.rememberMainBottomBarClearance
 
 @Composable
 internal fun TodayScreen(state: TodayUiState, onAction: (TodayAction) -> Unit,
-    bottomClearance: Dp = rememberMainBottomBarClearance()) {
+    bottomClearance: Dp = rememberMainBottomBarClearance(), showHomework: Boolean = true) {
     TodayCourseColors(state) {
-        TodayScreenContent(state, onAction, bottomClearance)
+        TodayScreenContent(state, onAction, bottomClearance, showHomework)
     }
 }
 
 @Composable
-private fun TodayScreenContent(state: TodayUiState, onAction: (TodayAction) -> Unit, bottomClearance: Dp) {
+private fun TodayScreenContent(state: TodayUiState, onAction: (TodayAction) -> Unit, bottomClearance: Dp, showHomework: Boolean) {
     val holder = rememberSaveableStateHolder()
     holder.SaveableStateProvider("${state.scopeKey}:${state.window.date}") {
         var expanded by rememberSaveable { mutableStateOf(false) }
@@ -35,7 +35,9 @@ private fun TodayScreenContent(state: TodayUiState, onAction: (TodayAction) -> U
         val pageScroll = rememberLazyListState()
         BoxWithConstraints(Modifier.fillMaxSize().semantics { testTagsAsResourceId = true }) {
             val fontScale = LocalDensity.current.fontScale
-            val mode = TodayLayoutPolicy.choose(maxWidth.value, maxHeight.value, bottomClearance.value, fontScale)
+            val summaryCount = (if (state.status != TodayPageStatus.NO_TARGET) 1 else 0) +
+                (if (showHomework) 1 else 0)
+            val mode = TodayLayoutPolicy.choose(maxWidth.value, maxHeight.value, bottomClearance.value, fontScale, if (showHomework) 2 else 1)
             var previousMode by rememberSaveable { mutableStateOf(mode.name) }
             LaunchedEffect(mode) {
                 if (previousMode != mode.name) { agendaScroll.scrollToItem(0); pageScroll.scrollToItem(0); previousMode = mode.name }
@@ -45,14 +47,14 @@ private fun TodayScreenContent(state: TodayUiState, onAction: (TodayAction) -> U
                 if (todayHasAgendaData(state)) LazyColumn(state = pageScroll, modifier = Modifier.fillMaxSize().testTag("today-page-scroll"),
                     contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 4.dp, bottom = bottomClearance + 12.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    item("header") { TodayHeader(state) }
+                    item("header") { TodayHeader(state, showHomework) }
                     todayAgendaItems(state, expanded, { expanded = !expanded }, onAction)
-                    item("summaries") { TodaySummaryCards(state, onAction) }
+                    if (summaryCount > 0) item("summaries") { TodaySummaryCards(state, onAction, showHomework) }
                 } else Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = bottomClearance + 12.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    TodayHeader(state)
+                    TodayHeader(state, showHomework)
                     TodayAgendaPlaceholder(state, onAction)
-                    TodaySummaryCards(state, onAction)
+                    if (summaryCount > 0) TodaySummaryCards(state, onAction, showHomework)
                 }
             } else Column(Modifier.fillMaxSize().padding(bottom = bottomClearance + 12.dp).testTag("today-fixed")) {
                 Spacer(Modifier.height(12.dp))
@@ -62,9 +64,11 @@ private fun TodayScreenContent(state: TodayUiState, onAction: (TodayAction) -> U
                     verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     todayAgendaItems(state, expanded, { expanded = !expanded }, onAction)
                 } else Box(Modifier.weight(1f).padding(horizontal = 20.dp)) { TodayAgendaPlaceholder(state, onAction) }
-                Spacer(Modifier.height(12.dp))
-                Box(Modifier.padding(horizontal = 20.dp).testTag("today-fixed-summaries")) {
-                    TodaySummaryCards(state, onAction, fixed = true, compact = compact)
+                if (summaryCount > 0) {
+                    Spacer(Modifier.height(12.dp))
+                    Box(Modifier.padding(horizontal = 20.dp).testTag("today-fixed-summaries")) {
+                        TodaySummaryCards(state, onAction, showHomework, fixed = true, compact = compact)
+                    }
                 }
             }
         }

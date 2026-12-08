@@ -118,6 +118,31 @@ class TimetableHostInstrumentedTest {
         }
     }
 
+    @Test fun timetableHomeworkToggleImmediatelyUpdatesBottomNavigation() {
+        val store = cn.limpu.hita.data.source.preference.OptionalTabStore(app)
+        val original = store.features().homework
+        store.setHomework(true)
+        try {
+            ActivityScenario.launch<MainActivity>(Intent(app, MainActivity::class.java)).use { scenario ->
+                isolateStartupPopups(scenario)
+                tapTab(app.getString(R.string.title_timetable))
+                val toggle = app.getString(R.string.today_homework_visibility)
+                val tab = app.getString(R.string.title_homework)
+                waitUntil { visibleBounds(tab) != null && visibleBounds(toggle) != null }
+                val share = requireNotNull(visibleBounds(app.getString(R.string.timetable_social_title)))
+                assertTrue(requireNotNull(visibleBounds(toggle)).right <= share.left)
+                tapTab(toggle)
+                waitUntil { visibleBounds(tab) == null && visibleBounds(toggle) != null }
+                assertFalse(store.features().homework)
+                tapTab(toggle)
+                waitUntil { visibleBounds(tab) != null }
+                assertTrue(store.features().homework)
+            }
+        } finally {
+            store.setHomework(original)
+        }
+    }
+
     @Test fun mainTimetableShowsBothWeeksDuringDragAndSupportsDateJumps() {
         val db = AppDatabase.getDatabase(app)
         val monday = mondayOf(System.currentTimeMillis())
