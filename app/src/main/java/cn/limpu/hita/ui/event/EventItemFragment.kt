@@ -19,10 +19,12 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.livedata.observeAsState
 import androidx.compose.runtime.mutableStateOf
@@ -78,41 +80,43 @@ class EventItemFragment : Fragment() {
     ): View {
         return ComposeView(requireContext()).apply {
             setContent {
-                HitaComposeTheme() {
-                    EventItemScreen(
-                        viewModel = viewModel,
-                        onSubjectClick = { event, subject ->
-                            if (requireContext() !is SubjectActivity) {
-                                ActivityUtils.startSubjectActivity(requireContext(), event.subjectId)
+                HitaComposeTheme {
+                    CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
+                        EventItemScreen(
+                            viewModel = viewModel,
+                            onSubjectClick = { event, subject ->
+                                if (requireContext() !is SubjectActivity) {
+                                    ActivityUtils.startSubjectActivity(requireContext(), event.subjectId)
+                                }
+                            },
+                            onSubjectLongClick = { subject ->
+                                CourseResourceLinker.openReadme(
+                                    context = requireContext(),
+                                    owner = viewLifecycleOwner,
+                                    courseCodeRaw = subject.code,
+                                    courseNameRaw = subject.name,
+                                    campus = hoaCampus,
+                                )
+                            },
+                            onColorPick = { _, color ->
+                                viewModel.changeSubjectColor(color)
+                            },
+                            onDelete = {
+                                viewModel.delete()
+                                eventParent?.callDismiss()
+                            },
+                            onTeacherClick = { name ->
+                                ActivityUtils.startCourseResourceSearchActivity(
+                                    requireContext(),
+                                    query = name,
+                                    mode = ActivityUtils.CourseResourceMode.VIEW,
+                                )
+                            },
+                            onTeacherLongClick = { name ->
+                                ActivityUtils.startTeacherHomepageSearch(requireContext(), name)
                             }
-                        },
-                        onSubjectLongClick = { subject ->
-                            CourseResourceLinker.openReadme(
-                                context = requireContext(),
-                                owner = viewLifecycleOwner,
-                                courseCodeRaw = subject.code,
-                                courseNameRaw = subject.name,
-                                campus = hoaCampus,
-                            )
-                        },
-                        onColorPick = { _, color ->
-                            viewModel.changeSubjectColor(color)
-                        },
-                        onDelete = {
-                            viewModel.delete()
-                            eventParent?.callDismiss()
-                        },
-                        onTeacherClick = { name ->
-                            ActivityUtils.startCourseResourceSearchActivity(
-                                requireContext(),
-                                query = name,
-                                mode = ActivityUtils.CourseResourceMode.VIEW,
-                            )
-                        },
-                        onTeacherLongClick = { name ->
-                            ActivityUtils.startTeacherHomepageSearch(requireContext(), name)
-                        }
-                    )
+                        )
+                    }
                 }
             }
         }

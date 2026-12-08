@@ -13,7 +13,7 @@
     <string name="cancel">取消</string>
     <string name="input_hint">输入内容…</string>
     <string name="date_format_1">yyyy年M月d日</string>
-    <string name="date_format_3">yyyy年M月d日 hh时mm分</string>
+    <string name="date_format_3">yyyy年M月d日 HH时mm分</string>
     <string name="date_format_2">M月d日</string>
     <string name="date_format_am">上午hh:mm</string>
     <string name="date_format_pm">下午hh:mm</string>
