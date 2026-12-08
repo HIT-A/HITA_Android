@@ -29,6 +29,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.rememberUpdatedState
 import cn.limpu.hita.ui.main.timetable.compare.*
 import androidx.compose.runtime.getValue
@@ -41,14 +43,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.zIndex
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -91,21 +93,26 @@ internal fun TimetableEventLayer(
     dpPerMinute: Dp,
     onEventClick: (EventItem) -> Unit,
     onEventLongClick: ((EventItem, IntOffset) -> Unit)?,
+    gridWidth: Dp,
+    interactionsAllowed: () -> Boolean,
+    cachedWeek: TimetableCachedWeek?,
+    cardViewport: State<ClosedRange<Dp>?>?,
     compressed: Boolean = false,
     displayTimeZone: ZoneId? = null,
 ) {
-    val distinctEvents = remember(events) { events.distinctBy { it.id } }
-    val arranged = remember(distinctEvents, displayTimeZone) { TimetableOverlapLayout.arrange(distinctEvents) { TimetableDisplayTime.dayOfWeek(it.from.time, displayTimeZone) } }
-
-    val renderList = remember(arranged, displayTimeZone) { TimetableOverlapLayout.conflictCards(arranged) { TimetableDisplayTime.dayOfWeek(it.from.time, displayTimeZone) } }
+    if (gridWidth <= 0.dp) return
+    val renderList = cachedWeek?.cardGroups ?: remember(events, displayTimeZone) {
+        val dayOfWeek: (EventItem) -> Int = { TimetableDisplayTime.dayOfWeek(it.from.time, displayTimeZone) }
+        TimetableOverlapLayout.conflictCards(TimetableOverlapLayout.arrange(events, dayOfWeek), dayOfWeek)
+    }
 
     // A sheet belongs to this data/week; invalidate synchronously before rendering.
     var conflictCluster by remember(events, startDate, displayTimeZone) {
         mutableStateOf<List<EventItem>?>(null)
     }
     val baseMinutes = startHour * 60
-    BoxWithConstraintsCompat {
-        val sectionWidth = maxWidth / 7f
+    Box(Modifier.fillMaxSize()) {
+        val sectionWidth = gridWidth / 7f
         val cardPlacements = remember(renderList, displayTimeZone, sectionWidth, baseMinutes, dpPerMinute) {
             renderList.map { (positioned, clusterEvents) ->
                 val event = positioned.event
@@ -123,7 +130,14 @@ internal fun TimetableEventLayer(
             }
         }
 
-        cardPlacements.forEach { placement ->
+        val viewport = cardViewport?.value
+        val visiblePlacements = remember(cardPlacements, viewport) {
+            if (viewport == null) cardPlacements else cardPlacements.filter { placement ->
+                val bottom = placement.yOffset + placement.height + placement.conflictOverflow
+                placement.yOffset <= viewport.endInclusive && bottom >= viewport.start
+            }
+        }
+        visiblePlacements.forEach { placement ->
             val event = placement.positioned.event
             val clusterEvents = placement.clusterEvents
             if (clusterEvents != null) {
@@ -138,7 +152,7 @@ internal fun TimetableEventLayer(
                         baseMinutes = baseMinutes,
                         dpPerMinute = dpPerMinute,
                         displayTimeZone = displayTimeZone,
-                        onShowConflicts = { conflictCluster = clusterEvents },
+                        onShowConflicts = { if (interactionsAllowed()) conflictCluster = clusterEvents },
                         compressed = compressed,
                     )
                 }
@@ -163,6 +177,10 @@ internal fun TimetableEventLayer(
     }
 
     conflictCluster?.let { cluster ->
+        if (!interactionsAllowed()) {
+            SideEffect { conflictCluster = null }
+            return@let
+        }
         val title = stringResource(
             R.string.timetable_conflict_sheet_title,
             TimetableDisplayTime.printTime(cluster.minOf { it.from.time }, displayTimeZone),
@@ -493,11 +511,6 @@ private fun TimetableConflictCard(
 }
 
 
-@Composable
-private fun BoxWithConstraintsCompat(content: @Composable androidx.compose.foundation.layout.BoxWithConstraintsScope.() -> Unit) {
-    androidx.compose.foundation.layout.BoxWithConstraints(modifier = Modifier.fillMaxSize(), content = content)
-}
-
 private data class TimetableCardPlacement(
     val positioned: PositionedEvent,
     val clusterEvents: List<EventItem>?,
@@ -505,7 +518,14 @@ private data class TimetableCardPlacement(
     val yOffset: Dp,
     val width: Dp,
     val height: Dp,
-)
+) {
+    val conflictOverflow: Dp
+        get() = clusterEvents?.let { 8.dp + 6.dp * (it.size - 1) } ?: 0.dp
+}
+
+private class TimetableCardCoordinates {
+    var value: LayoutCoordinates? = null
+}
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -522,7 +542,7 @@ private fun TimetableEventCard(
     val view = LocalView.current
     val click by rememberUpdatedState(onClick)
     val longClick by rememberUpdatedState(onLongClick)
-    var cardPositionInWindow by remember { mutableStateOf(IntOffset.Zero) }
+    val coordinates = remember { TimetableCardCoordinates() }
     val isAppleGlass = hitaIsAppleGlassSurface()
     val isCyber = hitaIsCyber()
     val isPersona = hitaIsPersona()
@@ -668,13 +688,7 @@ private fun TimetableEventCard(
                     Modifier.hitaGlassCardModifier(cardShape, elevation = 8.dp, edgeTint = courseTint)
                 }
             )
-            .onGloballyPositioned { coordinates ->
-                val windowPosition = coordinates.localToWindow(Offset.Zero)
-                cardPositionInWindow = IntOffset(
-                    windowPosition.x.roundToInt(),
-                    windowPosition.y.roundToInt()
-                )
-            }
+            .then(if (onLongClick == null) Modifier else Modifier.onPlaced { coordinates.value = it })
             .then(
                 if (usesIllustratedFill && bubbleStyle != CourseBubbleStyle.OUTLINE) {
                     Modifier
@@ -686,12 +700,9 @@ private fun TimetableEventCard(
                 detectTapGestures(
                     onLongPress = if (onLongClick == null) null else { localOffset ->
                         view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
-                        longClick?.invoke(
-                            IntOffset(
-                                cardPositionInWindow.x + localOffset.x.roundToInt(),
-                                cardPositionInWindow.y + localOffset.y.roundToInt()
-                            )
-                        )
+                        val position = coordinates.value?.takeIf { it.isAttached }
+                            ?.localToWindow(localOffset) ?: localOffset
+                        longClick?.invoke(IntOffset(position.x.roundToInt(), position.y.roundToInt()))
                     },
                     onTap = { click() }
                 )

@@ -8,6 +8,12 @@ import android.view.InputDevice
 import android.view.MotionEvent
 import android.view.View
 import android.view.accessibility.AccessibilityNodeInfo
+import androidx.compose.foundation.ScrollState
+import androidx.compose.material3.Text
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.graphics.Color
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.ViewModelProvider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -21,7 +27,9 @@ import cn.limpu.hita.data.AppDatabase
 import cn.limpu.hita.data.model.eas.ShenzhenCourseCatalogItem
 import cn.limpu.hita.data.model.eas.ShenzhenCourseCatalogSource
 import cn.limpu.hita.data.model.eas.ShenzhenCourseMeeting
+import cn.limpu.hita.data.model.timetable.DisplayScope
 import cn.limpu.hita.data.model.timetable.EventItem
+import cn.limpu.hita.data.model.timetable.TimetableStyleSheet
 import cn.limpu.hita.data.model.timetable.TermSubject
 import cn.limpu.hita.data.model.timetable.Timetable
 import cn.limpu.hita.data.model.timetable.TimeInDay
@@ -38,6 +46,8 @@ import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.sql.Timestamp
+import java.time.Clock
+import java.time.Instant
 import java.time.ZoneId
 import java.time.ZonedDateTime
 import java.util.Calendar
@@ -53,6 +63,41 @@ class TimetableComponentInstrumentedTest {
     private val monday = ZonedDateTime.of(2026, 10, 12, 0, 0, 0, 0, zone).toInstant().toEpochMilli()
     private val schedule = listOf(period(8, 0, 8, 45), period(9, 0, 9, 45), period(10, 0, 10, 45))
 
+    @Test fun cachedWeekRendersLateCardsAfterScrolling() = host { scenario ->
+        val events = listOf(event("early", "Morning class", 8), event("late", "Late class", 22))
+        val cacheKey = TimetableLocalCacheKey(DisplayScope.Single("test"), listOf("test"), "test")
+        val cachedWeek = TimetableLocalWeeks(cacheKey, events).week(monday, zone)
+        val scroll = ScrollState(0)
+        val atEnd = mutableStateOf(false)
+        scenario.onActivity { activity ->
+            render(activity) {
+                LaunchedEffect(atEnd.value) {
+                    scroll.scrollTo(if (atEnd.value) scroll.maxValue else 0)
+                }
+                TimetableWeekContent(
+                    startDate = monday,
+                    events = cachedWeek.events,
+                    style = TimetableStyleSheet(cardHeight = 300),
+                    scheduleStructure = schedule,
+                    dateColor = Color.Black,
+                    labelColor = Color.Black,
+                    onEventClick = {},
+                    onEventLongClick = null,
+                    onAddClick = null,
+                    displayTimeZone = zone,
+                    scrollState = scroll,
+                    cachedWeek = cachedWeek,
+                )
+            }
+        }
+        waitUntil { findText("Morning class") != null }
+        assertNull(findText("Late class"))
+        scenario.onActivity { atEnd.value = true }
+        waitUntil { findText("Late class") != null }
+        scenario.onActivity { atEnd.value = false }
+        waitUntil { findText("Morning class") != null }
+    }
+
     @Test fun readOnlyWeekHandlesRealCardTapAndSingleSwipeThenClearsOldConflictSheet() = host { scenario ->
         val week = mutableLongStateOf(monday)
         val clicks = AtomicInteger()
@@ -65,6 +110,7 @@ class TimetableComponentInstrumentedTest {
             view = render(activity) {
                 ReadOnlyTimetableWeek(week.longValue, if (week.longValue == monday) listOf(renderedEvent.value) else emptyList(), schedule,
                     onNextWeek = { moves.incrementAndGet(); week.longValue += 7 * 86_400_000L },
+                    onPreviousWeek = { moves.decrementAndGet(); week.longValue -= 7 * 86_400_000L },
                     onEventClick = { clicks.incrementAndGet(); clickedName.set(it.name) }, displayTimeZone = zone)
             }
         }
@@ -82,6 +128,13 @@ class TimetableComponentInstrumentedTest {
         assertEquals(1, moves.get())
         assertEquals(2, clicks.get())
         assertNull(findText("刷新后课程"))
+        swipe(bounds, left = false)
+        waitUntil { moves.get() == 0 && findText("刷新后课程") != null }
+        assertEquals(monday, week.longValue)
+        swipe(bounds, left = true)
+        swipe(bounds, left = false)
+        waitUntil { moves.get() == 0 && findText("刷新后课程") != null }
+        assertEquals(2, clicks.get())
 
         // An actual conflict sheet must be invalidated synchronously on a week change.
         scenario.onActivity { activity ->
@@ -96,6 +149,133 @@ class TimetableComponentInstrumentedTest {
         waitUntil { findText("冲突课程") != null }
         scenario.onActivity { week.longValue += 7 * 86_400_000L }
         waitUntil { findText("冲突课程") == null }
+    }
+
+    @Test fun denseWeekKeepsFollowingTheFingerAndCancelKeepsThePage() = host { scenario ->
+        val week = mutableLongStateOf(monday)
+        val cards = List(112) { index ->
+            val day = index / 8
+            event("dense-$index", "Course $index", 8 + index % 8).apply {
+                from = Timestamp(from.time + day * 86_400_000L)
+                to = Timestamp(to.time + day * 86_400_000L)
+            }
+        }
+        val bounds = Rect()
+        lateinit var view: ComposeView
+        scenario.onActivity { activity ->
+            view = render(activity) {
+                val start = week.longValue
+                val events = cards.filter { it.from.time >= start && it.from.time < start + 7 * 86_400_000L }
+                ReadOnlyTimetableWeek(start, events, schedule,
+                    onPreviousWeek = { week.longValue -= 7 * 86_400_000L },
+                    onNextWeek = { week.longValue += 7 * 86_400_000L },
+                    displayTimeZone = zone)
+            }
+        }
+        waitUntil { findText("Course 32") != null }
+        scenario.onActivity { view.getGlobalVisibleRect(bounds) }
+        val from = bounds.left + bounds.width() * .85f
+        val y = bounds.top + bounds.height() * .4f
+        fun cardX(): Float? = findText("Course 32")?.let { node ->
+            Rect().also(node::getBoundsInScreen).exactCenterX()
+        }
+        val originalX = requireNotNull(cardX())
+        val down = SystemClock.uptimeMillis()
+        touch(down, down, MotionEvent.ACTION_DOWN, from, y)
+        fun dragTo(progress: Float) {
+            touch(down, SystemClock.uptimeMillis(), MotionEvent.ACTION_MOVE, from - progress * bounds.width(), y)
+        }
+        try {
+            dragTo(.22f)
+            waitUntil { cardX()?.let { originalX - it > bounds.width() * .1f } == true }
+            val early = requireNotNull(cardX())
+            dragTo(.42f)
+            // Accessibility bounds are published after the next frame even when the UI thread is idle.
+            waitUntil { cardX()?.let { early - it > bounds.width() * .12f } == true }
+        } finally {
+            touch(down, SystemClock.uptimeMillis(), MotionEvent.ACTION_CANCEL, from - .42f * bounds.width(), y)
+        }
+        waitUntil { findText("Course 32") != null }
+        assertEquals(monday, week.longValue)
+
+        val reportFrames = InstrumentationRegistry.getArguments().getString("reportWeekFrames") == "true"
+        val report = "dumpsys gfxinfo ${app.packageName}"
+        if (reportFrames) instrumentation.uiAutomation.executeShellCommand("$report reset").use { }
+        repeat(6) {
+            swipe(bounds, left = true)
+            swipe(bounds, left = false)
+        }
+        waitUntil { week.longValue == monday && findText("Course 32") != null }
+        if (reportFrames) {
+            android.os.ParcelFileDescriptor.AutoCloseInputStream(
+                instrumentation.uiAutomation.executeShellCommand(report)
+            ).bufferedReader().useLines { lines ->
+                lines.filter { it.contains("Janky frames") || it.startsWith("Total frames rendered") ||
+                    it.contains("percentile") || it.contains("Missed Vsync")
+                }.forEach { println("Week frames: $it") }
+            }
+        }
+    }
+
+    @Test fun pagerDrawsFurtherWeeksWhileTheSelectionIsStillOnTheFirstWeek() = host { scenario ->
+        val weekMillis = 7 * 86_400_000L
+        val bounds = Rect()
+        lateinit var view: ComposeView
+        scenario.onActivity { activity ->
+            view = render(activity) {
+                TimetableWeekPager(
+                    week = monday,
+                    // Hold the model at the old selection to reproduce a second drag during settle.
+                    onWeek = { _, _ -> false },
+                ) { date, _, _, _ ->
+                    Text("Pager week ${(date - monday) / weekMillis}")
+                }
+            }
+        }
+        waitUntil { findText("Pager week 0") != null }
+        scenario.onActivity { assertTrue(view.getGlobalVisibleRect(bounds)) }
+        swipe(bounds, left = true)
+        waitUntil { findText("Pager week 1") != null }
+        swipe(bounds, left = true)
+        waitUntil { findText("Pager week 2") != null }
+        swipe(bounds, left = false)
+        waitUntil { findText("Pager week 1") != null }
+    }
+
+    @Test fun resumedWeekReadsNewDateAndManualBrowsingSurvivesRollover() = host { scenario ->
+        val instant = AtomicReference(Instant.parse("2026-11-27T04:00:00Z"))
+        val clock = object : Clock() {
+            override fun getZone() = this@TimetableComponentInstrumentedTest.zone
+            override fun withZone(zone: ZoneId): Clock = Clock.fixed(instant.get(), zone)
+            override fun instant(): Instant = instant.get()
+        }
+        scenario.onActivity { activity ->
+            val model = ViewModelProvider(activity)[TimetableViewModel::class.java]
+            val november = mondayOf(instant.get().toEpochMilli())
+            model.refreshCurrentWeek(november)
+            assertEquals(november, model.currentPageStartDate.value)
+            render(activity) {
+                val day = rememberTimetableDay(zone, clock)
+                androidx.compose.runtime.LaunchedEffect(day) {
+                    model.refreshCurrentWeek(mondayOf(day.toInstant().toEpochMilli()))
+                }
+                Text(day.toLocalDate().toString())
+            }
+        }
+        waitUntil { findText("2026-11-27") != null }
+        scenario.moveToState(Lifecycle.State.CREATED)
+        instant.set(Instant.parse("2026-12-04T04:00:00Z"))
+        scenario.moveToState(Lifecycle.State.RESUMED)
+        waitUntil { findText("2026-12-04") != null }
+        scenario.onActivity { activity ->
+            val model = ViewModelProvider(activity)[TimetableViewModel::class.java]
+            val december = mondayOf(instant.get().toEpochMilli())
+            assertEquals(december, model.currentPageStartDate.value)
+            val manual = december - 2 * 7 * 86_400_000L
+            model.navigateToWeek(manual)
+            model.refreshCurrentWeek(december + 7 * 86_400_000L)
+            assertEquals(manual, model.currentPageStartDate.value)
+        }
     }
 
     @Test fun friendDetailActuallyUsesSharedWeekAndOpensItsOccurrenceDetails() = host { scenario ->
