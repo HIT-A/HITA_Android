@@ -380,7 +380,7 @@ private fun EnabledSwitchCard(
 private fun statusIndicatorColor(state: ShenzhenATrustState): Color = when (state) {
     ShenzhenATrustState.CONNECTED -> MaterialTheme.colorScheme.primary
     ShenzhenATrustState.CONNECTING -> MaterialTheme.colorScheme.tertiary
-    ShenzhenATrustState.FAILED -> MaterialTheme.colorScheme.error
+    ShenzhenATrustState.FAILED, ShenzhenATrustState.ONLINE_FAILED -> MaterialTheme.colorScheme.error
     else -> MaterialTheme.colorScheme.outline
 }
 

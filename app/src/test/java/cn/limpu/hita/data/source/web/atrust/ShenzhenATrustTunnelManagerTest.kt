@@ -1,13 +1,13 @@
 package cn.limpu.hita.data.source.web.atrust
 
 import android.content.Context
-import cn.limpu.hita.BuildConfig
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
-import org.junit.Assume.assumeTrue
 import org.junit.Test
 
 class ShenzhenATrustTunnelManagerTest {
@@ -44,7 +44,6 @@ class ShenzhenATrustTunnelManagerTest {
 
     @Test
     fun `enabling the tunnel keeps it disconnected until authenticated`() {
-        assumeSdkEnabled()
         val sdk = FakeShenzhenATrustSdk()
         val prefs = FakePreferences(enabled = false)
         val manager = manager(sdk = sdk, prefs = prefs)
@@ -58,7 +57,6 @@ class ShenzhenATrustTunnelManagerTest {
 
     @Test
     fun `ensure connected accepts an already authenticated sdk without auto ticket`() = runBlocking {
-        assumeSdkEnabled()
         val sdk = FakeShenzhenATrustSdk().apply { authOk = false }
         val prefs = FakePreferences(enabled = true)
         val manager = manager(sdk = sdk, prefs = prefs)
@@ -72,7 +70,6 @@ class ShenzhenATrustTunnelManagerTest {
 
     @Test
     fun `ensure connected only starts auto ticket once while the session stays armed`() = runBlocking {
-        assumeSdkEnabled()
         val sdk = FakeShenzhenATrustSdk().apply { autoTicketResult = true }
         val manager = manager(sdk = sdk, prefs = FakePreferences(enabled = true))
 
@@ -86,7 +83,6 @@ class ShenzhenATrustTunnelManagerTest {
 
     @Test
     fun `ensure connected falls back to disconnected when auto ticket is rejected`() = runBlocking {
-        assumeSdkEnabled()
         val sdk = FakeShenzhenATrustSdk().apply { autoTicketResult = false }
         val manager = manager(sdk = sdk, prefs = FakePreferences(enabled = true))
 
@@ -97,7 +93,6 @@ class ShenzhenATrustTunnelManagerTest {
 
     @Test
     fun `connect forwards the cas payload and persists the enabled flag`() = runBlocking {
-        assumeSdkEnabled()
         val sdk = FakeShenzhenATrustSdk().apply {
             onStartCasAuth = { emitAuthSuccess() }
         }
@@ -117,7 +112,6 @@ class ShenzhenATrustTunnelManagerTest {
 
     @Test
     fun `connect failure is reported as failed instead of throwing`() = runBlocking {
-        assumeSdkEnabled()
         val sdk = FakeShenzhenATrustSdk().apply {
             onStartCasAuth = { emitAuthFailure(1301, "expired ticket") }
         }
@@ -129,7 +123,6 @@ class ShenzhenATrustTunnelManagerTest {
 
     @Test
     fun `connect timeout cancels the sdk attempt and returns false`() = runBlocking {
-        assumeSdkEnabled()
         val sdk = FakeShenzhenATrustSdk()
         val manager = manager(sdk = sdk, prefs = FakePreferences(enabled = true))
 
@@ -141,7 +134,6 @@ class ShenzhenATrustTunnelManagerTest {
 
     @Test
     fun `disconnect logs the sdk session out and clears the user preference`() = runBlocking {
-        assumeSdkEnabled()
         val sdk = FakeShenzhenATrustSdk().apply {
             onStartCasAuth = { emitAuthSuccess() }
         }
@@ -159,7 +151,6 @@ class ShenzhenATrustTunnelManagerTest {
 
     @Test
     fun `turning the tunnel off clears the session and reports disabled`() {
-        assumeSdkEnabled()
         val sdk = FakeShenzhenATrustSdk()
         val prefs = FakePreferences(enabled = true)
         val manager = manager(sdk = sdk, prefs = prefs)
@@ -175,7 +166,6 @@ class ShenzhenATrustTunnelManagerTest {
     @Test
     fun `logout callbacks map server rejection to failed and user logout to disconnected`() =
         runBlocking {
-            assumeSdkEnabled()
             val sdk = FakeShenzhenATrustSdk().apply {
                 onStartCasAuth = { emitAuthSuccess() }
             }
@@ -192,7 +182,6 @@ class ShenzhenATrustTunnelManagerTest {
     @Test
     fun `foreground reconciles a dropped session with a single auto ticket attempt`() =
         runBlocking {
-            assumeSdkEnabled()
             val sdk = FakeShenzhenATrustSdk().apply {
                 onStartCasAuth = { emitAuthSuccess() }
             }
@@ -205,6 +194,7 @@ class ShenzhenATrustTunnelManagerTest {
             assertEquals(ShenzhenATrustState.CONNECTED, manager.currentState())
             assertEquals(1, sdk.startAutoTicketCalls)
 
+            sdk.authOk = false
             sdk.autoTicketResult = false
             manager.onForeground()
             assertEquals(ShenzhenATrustState.DISCONNECTED, manager.currentState())
@@ -212,11 +202,94 @@ class ShenzhenATrustTunnelManagerTest {
 
     @Test
     fun `sdk version is exposed without crashing when available`() {
-        assumeSdkEnabled()
         val sdk = FakeShenzhenATrustSdk().apply { sdkVersion = "2.7.10.2-fake" }
         val manager = manager(sdk = sdk, prefs = FakePreferences(enabled = true))
         assertEquals("2.7.10.2-fake", manager.currentSdkVersion())
         assertNotEquals("", manager.currentSdkVersion())
+    }
+
+    @Test
+    fun `CAS success stays pending until the SDK confirms VPN authentication`() = runBlocking {
+        val sdk = FakeShenzhenATrustSdk().apply {
+            onStartCasAuth = { emitAuthSuccess(online = false) }
+        }
+        val prefs = FakePreferences(enabled = true)
+        val manager = manager(sdk, prefs)
+        val login = async(start = CoroutineStart.UNDISPATCHED) { manager.connect(payload) }
+        val resource = async(start = CoroutineStart.UNDISPATCHED) { manager.ensureConnected() }
+
+        assertEquals(ShenzhenATrustState.CONNECTING, manager.currentState())
+        assertEquals(0L, prefs.lastConnectedAt)
+        assertFalse(resource.isCompleted)
+        assertEquals(0, sdk.startAutoTicketCalls)
+
+        sdk.authOk = true
+        assertTrue(login.await())
+        assertTrue(resource.await())
+        assertTrue(manager.isConnected)
+    }
+
+    @Test
+    fun `resource rejection after CAS fails all waiters without enabling direct access`() = runBlocking {
+        val sdk = FakeShenzhenATrustSdk().apply {
+            onStartCasAuth = { emitAuthSuccess(online = false) }
+        }
+        val prefs = FakePreferences(enabled = true)
+        val manager = manager(sdk, prefs)
+        val login = async(start = CoroutineStart.UNDISPATCHED) { manager.connect(payload) }
+        val resource = async(start = CoroutineStart.UNDISPATCHED) { manager.ensureConnected() }
+
+        sdk.emitAuthFailure(4, null)
+        assertFalse(login.await())
+        assertFalse(resource.await())
+        assertEquals(ShenzhenATrustState.ONLINE_FAILED, manager.currentState())
+        assertEquals(0L, prefs.lastConnectedAt)
+        assertFalse(manager.ensureConnected())
+        assertEquals(0, sdk.startAutoTicketCalls)
+
+        sdk.onStartCasAuth = { sdk.emitAuthSuccess() }
+        assertTrue(manager.connect(payload))
+        assertEquals(2, sdk.startCasAuthCalls)
+    }
+
+    @Test
+    fun `timeout after CAS preserves the online failure and ignores a late success`() = runBlocking {
+        val sdk = FakeShenzhenATrustSdk().apply {
+            onStartCasAuth = { emitAuthSuccess(online = false) }
+        }
+        val prefs = FakePreferences()
+        val manager = manager(sdk, prefs)
+        assertFalse(manager.connect(payload, timeoutMs = 50))
+        sdk.emitAuthSuccess()
+        assertEquals(ShenzhenATrustState.ONLINE_FAILED, manager.currentState())
+        assertFalse(manager.isConnected)
+        assertFalse(prefs.enabled)
+    }
+
+    @Test
+    fun `disconnect during resource sync cannot be undone by an old callback`() = runBlocking {
+        val sdk = FakeShenzhenATrustSdk().apply {
+            onStartCasAuth = { emitAuthSuccess(online = false) }
+        }
+        val prefs = FakePreferences(enabled = true)
+        val manager = manager(sdk, prefs)
+        val login = async(start = CoroutineStart.UNDISPATCHED) { manager.connect(payload) }
+        manager.disconnect()
+        sdk.emitAuthSuccess()
+        assertFalse(login.await())
+        assertEquals(ShenzhenATrustState.DISABLED, manager.currentState())
+        assertFalse(prefs.enabled)
+    }
+
+    @Test
+    fun `a cached connection is not used after the SDK goes offline`() = runBlocking {
+        val sdk = FakeShenzhenATrustSdk().apply { authOk = true }
+        val manager = manager(sdk, FakePreferences(enabled = true))
+        assertTrue(manager.ensureConnected())
+        sdk.authOk = false
+        assertFalse(manager.isConnected)
+        assertFalse(manager.ensureConnected())
+        assertEquals(ShenzhenATrustState.DISCONNECTED, manager.currentState())
     }
 
     private fun manager(
@@ -226,15 +299,8 @@ class ShenzhenATrustTunnelManagerTest {
         applicationContext = null,
         sdk = sdk,
         preferences = prefs,
+        sdkEnabled = true,
     )
-
-    private fun assumeSdkEnabled() {
-        assumeTrue(
-            "Requires a build that bundles SangforSDK.aar " +
-                "(BuildConfig.ATRUST_SDK_ENABLED == true)",
-            BuildConfig.ATRUST_SDK_ENABLED,
-        )
-    }
 
     private class FakePreferences(
         override var enabled: Boolean = false,
@@ -276,6 +342,7 @@ class ShenzhenATrustTunnelManagerTest {
 
         override fun startAutoTicket(): Boolean {
             startAutoTicketCalls += 1
+            if (autoTicketResult) authOk = true
             return autoTicketResult
         }
 
@@ -297,7 +364,8 @@ class ShenzhenATrustTunnelManagerTest {
             logoutCalls += 1
         }
 
-        fun emitAuthSuccess() {
+        fun emitAuthSuccess(online: Boolean = true) {
+            authOk = online
             authCallback?.onSuccess()
         }
 
@@ -306,6 +374,7 @@ class ShenzhenATrustTunnelManagerTest {
         }
 
         fun emitLogout(code: Int, userInitiated: Boolean) {
+            authOk = false
             logoutCallback?.invoke(if (userInitiated) 0 else code, null)
         }
     }

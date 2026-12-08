@@ -3,13 +3,12 @@ package cn.limpu.hita.data.source.web.atrust
 import android.content.Context
 import cn.limpu.hita.BuildConfig
 import cn.limpu.hita.utils.LogUtils
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withTimeoutOrNull
-import java.util.concurrent.atomic.AtomicReference
 import javax.inject.Singleton
 
 /**
@@ -29,50 +28,54 @@ class ShenzhenATrustTunnelManager internal constructor(
     applicationContext: Context?,
     private val sdk: ShenzhenATrustSdk,
     private val preferences: ShenzhenATrustPreferences,
+    private val sdkEnabled: Boolean = BuildConfig.ATRUST_SDK_ENABLED,
 ) {
 
     // 生产环境由 Hilt 注入 Application；仅 JVM 单测允许为 null（此时不会触碰真实 SDK 初始化）。
     private val applicationContext: Context? = applicationContext?.applicationContext
 
+    private class Attempt(val interactive: Boolean) {
+        // CAS 回调与 SDK 上线可能在不同时间发生；业务调用只等待最终结果。
+        val authenticated = CompletableDeferred<Boolean>()
+        val result = CompletableDeferred<Boolean>()
+    }
+
+    private var pending: Attempt? = null
+    private var restoreAttempted = false
+
     private val authCallback = object : ShenzhenATrustSdk.AuthCallback {
         override fun onSuccess() {
-            LogUtils.i("Shenzhen aTrust authentication succeeded")
-            // 成功即持久化用户意图；connect() 本身可能由"未开启"状态发起。
-            markConnected()
-            completeAuthAttempt(true)
+            synchronized(this@ShenzhenATrustTunnelManager) {
+                pending?.authenticated?.complete(true)
+            }
         }
 
         override fun onFailure(code: Int, message: String?) {
-            LogUtils.w(
-                "Shenzhen aTrust authentication failed: code=$code " +
-                    "messageLength=${message?.length ?: 0}"
-            )
-            ShenzhenATrustDebugLog.write(
-                "auth failure code=$code messageLength=${message?.length ?: 0}"
-            )
-            completeAuthAttempt(false)
-            updateState(ShenzhenATrustState.FAILED)
-        }
-    }
-
-    private val logoutCallback: (code: Int, message: String?) -> Unit = { code, message ->
-        LogUtils.w(
-            "Shenzhen aTrust session logged out: code=$code " +
-                "messageLength=${message?.length ?: 0}"
-        )
-        completeAuthAttempt(false)
-        if (preferences.enabled) {
-            updateState(
-                if (code == LOGOUT_CODE_USER_ACTIVE) {
-                    ShenzhenATrustState.DISCONNECTED
-                } else {
-                    ShenzhenATrustState.FAILED
+            ShenzhenATrustDebugLog.write("auth failure sdkError=$code")
+            synchronized(this@ShenzhenATrustTunnelManager) {
+                val attempt = pending
+                if (attempt != null) failAttempt(attempt)
+                else if (isEnabled && _state.value == ShenzhenATrustState.CONNECTED) {
+                    updateState(ShenzhenATrustState.ONLINE_FAILED)
                 }
-            )
+            }
         }
     }
 
-    private val pendingAuth = AtomicReference<CompletableDeferred<Boolean>?>(null)
+    private val logoutCallback: (Int, String?) -> Unit = { type, _ ->
+        synchronized(this) {
+            val attempt = pending
+            if (attempt != null) {
+                failAttempt(attempt)
+            } else if (isEnabled && _state.value != ShenzhenATrustState.ONLINE_FAILED) {
+                updateState(
+                    if (type == LOGOUT_CODE_USER_ACTIVE) ShenzhenATrustState.DISCONNECTED
+                    else ShenzhenATrustState.FAILED
+                )
+            }
+        }
+    }
+
     private val initializationLock = Any()
 
     @Volatile
@@ -93,10 +96,10 @@ class ShenzhenATrustTunnelManager internal constructor(
     }
 
     val isConnected: Boolean
-        get() = _state.value == ShenzhenATrustState.CONNECTED
+        get() = _state.value == ShenzhenATrustState.CONNECTED && sdk.isAuthOk()
 
     val isEnabled: Boolean
-        get() = BuildConfig.ATRUST_SDK_ENABLED && sdk.isAvailable && preferences.enabled
+        get() = sdkEnabled && sdk.isAvailable && preferences.enabled
 
     /** 最近一次认证成功时间（毫秒）；0 表示从未成功。 */
     val lastConnectedAt: Long
@@ -107,7 +110,7 @@ class ShenzhenATrustTunnelManager internal constructor(
      * [ShenzhenATrustState.UNSUPPORTED]，不抛异常。
      */
     fun initializeIfNeeded() {
-        if (!BuildConfig.ATRUST_SDK_ENABLED) {
+        if (!sdkEnabled) {
             updateState(ShenzhenATrustState.DISABLED)
             return
         }
@@ -120,161 +123,117 @@ class ShenzhenATrustTunnelManager internal constructor(
     }
 
     /** 用户切换内置通道开关。关闭会注销 SDK 会话，但保留最近连接时间。 */
+    @Synchronized
     fun setEnabled(enabled: Boolean) {
-        preferences.enabled = enabled
         if (!enabled) {
-            completeAuthAttempt(false)
-            runCatching { sdk.cancelAuth() }
-            runCatching { sdk.logout() }
-            updateState(
-                when {
-                    !BuildConfig.ATRUST_SDK_ENABLED -> ShenzhenATrustState.DISABLED
-                    !sdk.isAvailable -> ShenzhenATrustState.UNSUPPORTED
-                    else -> ShenzhenATrustState.DISABLED
-                }
-            )
+            disconnect()
             return
         }
-        when {
-            !BuildConfig.ATRUST_SDK_ENABLED -> updateState(ShenzhenATrustState.DISABLED)
-            !sdk.isAvailable -> updateState(ShenzhenATrustState.UNSUPPORTED)
-            else -> {
-                ensureInitialized()
-                when {
-                    initializationFailed -> updateState(ShenzhenATrustState.UNSUPPORTED)
-                    sdk.isAuthOk() -> markConnected()
-                    else -> updateState(ShenzhenATrustState.DISCONNECTED)
-                }
-            }
+        preferences.enabled = true
+        if (pending != null) return
+        initializeIfNeeded()
+        if (sdkEnabled && sdk.isAvailable && !initializationFailed) {
+            if (sdk.isAuthOk()) markConnected() else updateState(ShenzhenATrustState.DISCONNECTED)
         }
     }
 
-    /**
-     * 请求前确认通道可用：未启用或 SDK 不可用返回 false；已认证返回 true；否则只尝试
-     * 一次 [ShenzhenATrustSdk.startAutoTicket]，失败即返回 false，绝不弹窗或抛异常。
-     */
-    suspend fun ensureConnected(timeoutMs: Long = DEFAULT_ENSURE_TIMEOUT_MS): Boolean {
-        if (!isEnabled) return false
-        ensureInitialized()
-        if (initializationFailed) return false
-        if (_state.value == ShenzhenATrustState.CONNECTED) return true
-        if (sdk.isAuthOk()) {
-            markConnected()
-            return true
-        }
-        val started = withTimeoutOrNull(timeoutMs) {
-            runCatching { sdk.startAutoTicket() }.getOrDefault(false)
-        } ?: false
-        if (!started) {
-            updateState(ShenzhenATrustState.DISCONNECTED)
-            return false
-        }
-        markConnected()
-        return true
-    }
+    suspend fun ensureConnected(timeoutMs: Long = DEFAULT_ENSURE_TIMEOUT_MS): Boolean =
+        connectOrRestore(null, timeoutMs)
 
-    /**
-     * 用 WebView 捕获的 CAS 载荷发起认证，等待回调或超时。
-     *
-     * @return true 表示认证成功；false 表示失败、超时或通道未启用。
-     */
     suspend fun connect(
         payload: ShenzhenATrustPayload,
         timeoutMs: Long = DEFAULT_CONNECT_TIMEOUT_MS,
-    ): Boolean {
-        if (!BuildConfig.ATRUST_SDK_ENABLED || !sdk.isAvailable) return false
+    ): Boolean = connectOrRestore(payload, timeoutMs)
+
+    private suspend fun connectOrRestore(payload: ShenzhenATrustPayload?, timeoutMs: Long): Boolean {
+        if (!sdkEnabled || !sdk.isAvailable || (payload == null && !preferences.enabled)) return false
         ensureInitialized()
         if (initializationFailed) return false
-        if (sdk.isAuthOk()) {
-            markConnected()
-            return true
+
+        val attempt = Attempt(interactive = payload != null)
+        val existing = synchronized(this) {
+            if (payload == null && !preferences.enabled) return false
+            val active = pending
+            if (active == null) {
+                val previous = _state.value
+                val rejected = previous == ShenzhenATrustState.FAILED ||
+                    previous == ShenzhenATrustState.ONLINE_FAILED
+                if (!rejected && sdk.isAuthOk()) {
+                    markConnected()
+                    return true
+                }
+                if (payload == null && (rejected || restoreAttempted)) {
+                    if (previous == ShenzhenATrustState.CONNECTED) {
+                        updateState(ShenzhenATrustState.DISCONNECTED)
+                    }
+                    return false
+                }
+                pending = attempt
+                if (payload == null) restoreAttempted = true
+                updateState(ShenzhenATrustState.CONNECTING)
+                try {
+                    if (payload != null) {
+                        sdk.startCasAuth(CAS_SERVER_URL, payload.netscapeCookies, payload.unityData)
+                    } else if (sdk.startAutoTicket()) {
+                        attempt.authenticated.complete(true)
+                    } else {
+                        failAttempt(attempt)
+                    }
+                } catch (e: Exception) {
+                    LogUtils.e("Shenzhen aTrust connection could not start", e)
+                    failAttempt(attempt)
+                }
+            }
+            active
+        }
+        if (existing != null) {
+            val ready = withTimeoutOrNull(timeoutMs) { existing.result.await() } ?: return false
+            if (!ready && payload != null && !existing.interactive &&
+                _state.value == ShenzhenATrustState.DISCONNECTED) {
+                return connect(payload, timeoutMs)
+            }
+            return ready && isConnected
         }
 
-        val attempt = beginAuthAttempt()
-        updateState(ShenzhenATrustState.CONNECTING)
-        ShenzhenATrustDebugLog.write(
-            "connect start unityDataLength=${payload.unityData.length} " +
-                "cookieLength=${payload.netscapeCookies.length}"
-        )
-        LogUtils.d(
-            "Shenzhen aTrust CAS authentication started: " +
-                "unityDataLength=${payload.unityData.length} " +
-                "cookieLength=${payload.netscapeCookies.length}"
-        )
-        val started = runCatching {
-            sdk.startCasAuth(CAS_SERVER_URL, payload.netscapeCookies, payload.unityData)
-            true
-        }.getOrElse { throwable ->
-            LogUtils.e("Shenzhen aTrust CAS authentication could not start", throwable)
-            false
+        try {
+            return withTimeoutOrNull(timeoutMs) {
+                if (attempt.authenticated.await()) {
+                    while (!attempt.result.isCompleted) {
+                        synchronized(this@ShenzhenATrustTunnelManager) {
+                            if (pending === attempt && sdk.isAuthOk()) {
+                                finishAttempt(attempt, ShenzhenATrustState.CONNECTED)
+                            }
+                        }
+                        if (!attempt.result.isCompleted) delay(ONLINE_POLL_MS)
+                    }
+                }
+                attempt.result.await() && isConnected
+            } ?: false
+        } finally {
+            synchronized(this) {
+                if (pending === attempt) {
+                    failAttempt(attempt)
+                    runCatching { sdk.cancelAuth() }
+                }
+            }
         }
-        if (!started) {
-            completeAuthAttempt(false)
-            updateState(ShenzhenATrustState.FAILED)
-            return false
-        }
-
-        val authenticated = try {
-            withTimeoutOrNull(timeoutMs) { attempt.await() } ?: false
-        } catch (cancellation: CancellationException) {
-            completeAuthAttempt(false)
-            throw cancellation
-        }
-        if (!authenticated) {
-            runCatching { sdk.cancelAuth() }
-            completeAuthAttempt(false)
-            updateState(ShenzhenATrustState.FAILED)
-            ShenzhenATrustDebugLog.write("connect timeout or rejected")
-            LogUtils.w("Shenzhen aTrust CAS authentication did not complete in time")
-        } else {
-            ShenzhenATrustDebugLog.write("connect success")
-        }
-        return authenticated
     }
 
-    /** 主动断开并注销 SDK 会话；同时清掉用户开关，避免下一次请求又静默重连。 */
+    @Synchronized
     fun disconnect() {
         preferences.enabled = false
-        completeAuthAttempt(false)
+        val attempt = pending
+        val state = if (sdkEnabled && (!sdk.isAvailable || initializationFailed)) {
+            ShenzhenATrustState.UNSUPPORTED
+        } else ShenzhenATrustState.DISABLED
+        if (attempt != null) finishAttempt(attempt, state) else updateState(state)
+        restoreAttempted = false
         runCatching { sdk.cancelAuth() }
         runCatching { sdk.logout() }
-        updateState(
-            when {
-                !BuildConfig.ATRUST_SDK_ENABLED -> ShenzhenATrustState.DISABLED
-                !sdk.isAvailable -> ShenzhenATrustState.UNSUPPORTED
-                initializationFailed -> ShenzhenATrustState.UNSUPPORTED
-                else -> ShenzhenATrustState.DISABLED
-            }
-        )
     }
 
-    /** 应用回到前台时校正状态；已开启时会尝试重新挂载本地票据。 */
-    fun onForeground() {
-        if (!BuildConfig.ATRUST_SDK_ENABLED) {
-            updateState(ShenzhenATrustState.DISABLED)
-            return
-        }
-        if (!sdk.isAvailable) {
-            updateState(ShenzhenATrustState.UNSUPPORTED)
-            return
-        }
-        if (!preferences.enabled) return
-        ensureInitialized()
-        if (initializationFailed) {
-            updateState(ShenzhenATrustState.UNSUPPORTED)
-            return
-        }
-        if (sdk.isAuthOk()) {
-            markConnected()
-            return
-        }
-        if (_state.value == ShenzhenATrustState.CONNECTING) return
-        val rearmed = runCatching { sdk.startAutoTicket() }.getOrDefault(false)
-        if (rearmed) {
-            markConnected()
-        } else if (_state.value == ShenzhenATrustState.CONNECTED) {
-            updateState(ShenzhenATrustState.DISCONNECTED)
-        }
+    suspend fun onForeground() {
+        if (isEnabled) ensureConnected()
     }
 
     fun currentSdkVersion(): String =
@@ -283,7 +242,7 @@ class ShenzhenATrustTunnelManager internal constructor(
     fun currentState(): ShenzhenATrustState = _state.value
 
     private fun ensureInitialized() {
-        if (!BuildConfig.ATRUST_SDK_ENABLED || !sdk.isAvailable) return
+        if (!sdkEnabled || !sdk.isAvailable) return
         if (initialized || initializationFailed) return
         synchronized(initializationLock) {
             if (initialized || initializationFailed) return
@@ -308,23 +267,32 @@ class ShenzhenATrustTunnelManager internal constructor(
     }
 
     private fun markConnected() {
+        if (_state.value == ShenzhenATrustState.CONNECTED) return
         preferences.enabled = true
         preferences.lastConnectedAt = System.currentTimeMillis()
         updateState(ShenzhenATrustState.CONNECTED)
     }
 
-    private fun beginAuthAttempt(): CompletableDeferred<Boolean> {
-        val attempt = CompletableDeferred<Boolean>()
-        pendingAuth.getAndSet(attempt)?.complete(false)
-        return attempt
+    // 均在持有 manager 锁时调用。先更新状态，再唤醒等待同一次连接的调用方。
+    private fun failAttempt(attempt: Attempt) {
+        val state = when {
+            attempt.authenticated.isCompleted -> ShenzhenATrustState.ONLINE_FAILED
+            attempt.interactive -> ShenzhenATrustState.FAILED
+            else -> ShenzhenATrustState.DISCONNECTED
+        }
+        finishAttempt(attempt, state)
     }
 
-    private fun completeAuthAttempt(success: Boolean) {
-        pendingAuth.getAndSet(null)?.complete(success)
+    private fun finishAttempt(attempt: Attempt, state: ShenzhenATrustState) {
+        if (pending !== attempt) return
+        pending = null
+        if (state == ShenzhenATrustState.CONNECTED) markConnected() else updateState(state)
+        attempt.authenticated.complete(false)
+        attempt.result.complete(state == ShenzhenATrustState.CONNECTED)
     }
 
     private fun initialState(): ShenzhenATrustState = when {
-        !BuildConfig.ATRUST_SDK_ENABLED -> ShenzhenATrustState.DISABLED
+        !sdkEnabled -> ShenzhenATrustState.DISABLED
         !sdk.isAvailable -> ShenzhenATrustState.UNSUPPORTED
         !preferences.enabled -> ShenzhenATrustState.DISABLED
         sdk.isAuthOk() -> ShenzhenATrustState.CONNECTED
@@ -350,6 +318,7 @@ class ShenzhenATrustTunnelManager internal constructor(
         const val DIRECT_CAS_LOGIN_URL =
             "https://trust.hitsz.edu.cn/passport/v1/public/casLogin?sfDomain=hitcas"
 
+        private const val ONLINE_POLL_MS = 100L
         private const val DEFAULT_ENSURE_TIMEOUT_MS = 4_000L
         private const val DEFAULT_CONNECT_TIMEOUT_MS = 25_000L
         private const val LOGOUT_CODE_USER_ACTIVE = 0

@@ -17,4 +17,5 @@ enum class ShenzhenATrustState {
     CONNECTING,
     CONNECTED,
     FAILED,
+    ONLINE_FAILED,
 }

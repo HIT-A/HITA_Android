@@ -25,18 +25,16 @@ import cn.limpu.hita.data.source.web.atrust.ShenzhenATrustAccess
 import cn.limpu.hita.data.source.web.atrust.ShenzhenATrustCASPayloadParser
 import cn.limpu.hita.data.source.web.atrust.ShenzhenATrustDebugLog
 import cn.limpu.hita.data.source.web.atrust.ShenzhenATrustPayload
+import cn.limpu.hita.data.source.web.atrust.ShenzhenATrustState
 import cn.limpu.hita.data.source.web.atrust.ShenzhenATrustTunnelManager
 import cn.limpu.hita.ui.design.HitaComposeTheme
 import cn.limpu.hita.utils.LogUtils
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
-import java.net.HttpURLConnection
-import java.net.URL
 
 /**
  * 深圳校区内置 aTrust 通道的交互式登录页。
@@ -378,7 +376,6 @@ class ShenzhenATrustLoginActivity : AppCompatActivity() {
                 "cookiesLength=${payload.netscapeCookies.length}"
         )
         logPayloadDiagnostics(payload)
-        probeCapturedSession(cookieHeaders)
         connect(payload)
     }
 
@@ -394,35 +391,6 @@ class ShenzhenATrustLoginActivity : AppCompatActivity() {
         ShenzhenATrustDebugLog.write(
             "payload unityKeys=$keys ticketLength=$ticketLength cookies=$cookieSummary"
         )
-    }
-
-    /**
-     * 调试探针：直接用 WebView 抓到的 Cookie 查一次 aTrust 在线态，确认
-     * “session not found” 是 cookie 本身失效，还是 SDK 没把 cookie 存进去。
-     */
-    private fun probeCapturedSession(cookieHeaders: Map<String, String>) {
-        val cookie = cookieHeaders[PROBE_COOKIE_ORIGIN].orEmpty()
-        if (cookie.isBlank()) return
-        lifecycleScope.launch(Dispatchers.IO) {
-            runCatching {
-                val connection = (URL(PROBE_URL).openConnection() as HttpURLConnection).apply {
-                    connectTimeout = 5_000
-                    readTimeout = 5_000
-                    setRequestProperty("Cookie", cookie)
-                }
-                val code = connection.responseCode
-                val stream = if (code in 200..299) connection.inputStream else connection.errorStream
-                val body = stream?.bufferedReader()?.use { it.readText() }
-                    ?.replace('\n', ' ')
-                    ?.take(200)
-                    .orEmpty()
-                ShenzhenATrustDebugLog.write("onlineInfo probe code=$code body=$body")
-            }.onFailure { error ->
-                ShenzhenATrustDebugLog.write(
-                    "onlineInfo probe failed ${error.javaClass.simpleName}:${error.message}"
-                )
-            }
-        }
     }
 
     private fun connect(payload: ShenzhenATrustPayload) {
@@ -453,7 +421,9 @@ class ShenzhenATrustLoginActivity : AppCompatActivity() {
                     errorRes = R.string.atrust_login_error_timeout
                 }
                 else -> {
-                    errorRes = R.string.atrust_login_error_failed
+                    errorRes = if (manager.currentState() == ShenzhenATrustState.ONLINE_FAILED) {
+                        R.string.atrust_state_description_online_failed
+                    } else R.string.atrust_login_error_failed
                 }
             }
         }
@@ -521,11 +491,6 @@ class ShenzhenATrustLoginActivity : AppCompatActivity() {
         /** 先取认证配置，aTrust 会在这里下发会话 Cookie / CSRF，后续 CAS 回调才不会被 400。 */
         private const val AUTH_CONFIG_URL =
             "https://trust.hitsz.edu.cn/passport/v1/public/authConfig?needTicket=1"
-
-        /** 调试探针：用 trust 域的 Cookie 查在线态，验证抓到的会话是否真的有效。 */
-        private const val PROBE_COOKIE_ORIGIN = "https://trust.hitsz.edu.cn/"
-        private const val PROBE_URL =
-            "https://trust.hitsz.edu.cn/passport/v1/user/onlineInfo"
 
         /** CAS 链路涉及的 origin；带路径的条目用来取 path 限定 Cookie（CASTGC/JSESSIONID/route）。 */
         private val COOKIE_ORIGINS = listOf(
