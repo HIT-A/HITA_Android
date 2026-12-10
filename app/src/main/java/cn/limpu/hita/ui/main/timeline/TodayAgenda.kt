@@ -83,7 +83,7 @@ internal fun TodayEventCard(event: EventItem, state: TodayUiState, conflict: Boo
                 TodayLocation(event.place, accent, Modifier.align(Alignment.End))
             } else Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Column(Modifier.weight(1f)) { EventBody(event, state, phase, conflict, accent, day) }
-                TodayLocation(event.place, accent, Modifier.widthIn(min = 72.dp, max = 104.dp))
+                TodayLocation(event.place, accent, Modifier.width(96.dp))
             }
         }
     }
@@ -109,13 +109,19 @@ private fun EventBody(event: EventItem, state: TodayUiState, phase: EventTimePol
             fontWeight = FontWeight.Bold, color = if (ended) secondary else MaterialTheme.colorScheme.onSurface,
             maxLines = 1, overflow = TextOverflow.Ellipsis)
         val time = todayEventTime(event, state.window, day)
-        val periods = if (event.type == EventItem.TYPE.CLASS && event.fromNumber > 0 && event.lastNumber >= event.fromNumber)
-            stringResource(R.string.today_periods, event.fromNumber, event.lastNumber) else null
-        Text(if (periods != null) stringResource(R.string.today_pair, time, periods) else time,
-            style = todayMeta(), fontWeight = FontWeight.Medium, color = secondary)
-        if (phase == EventTimePolicy.Phase.INVALID) Text(stringResource(R.string.today_invalid), style = todayLabel(), color = MaterialTheme.colorScheme.error)
-        else if (ended) Text(stringResource(R.string.today_ended), style = todayLabel(), color = secondary)
-        else event.teacher?.takeIf { it.isNotBlank() }?.let { Text(it, style = todayLabel(), color = secondary) }
+        Text(time, style = todayMeta(), fontWeight = FontWeight.Medium, color = secondary)
+        if (phase == EventTimePolicy.Phase.INVALID) {
+            Text(stringResource(R.string.today_invalid), style = todayLabel(), color = MaterialTheme.colorScheme.error)
+        } else {
+            val periods = if (event.type == EventItem.TYPE.CLASS) {
+                if (event.fromNumber > 0 && event.lastNumber >= event.fromNumber) {
+                    stringResource(R.string.today_periods, event.fromNumber, event.lastNumber)
+                } else stringResource(R.string.today_periods_unknown)
+            } else null
+            val detail = if (ended) stringResource(R.string.today_ended) else event.teacher?.takeIf { it.isNotBlank() }
+            val metadata = listOfNotNull(periods, detail).joinToString(" · ")
+            if (metadata.isNotEmpty()) Text(metadata, style = todayLabel(), color = secondary)
+        }
         if (conflict) Text(stringResource(R.string.today_conflict), style = todayLabel(), color = MaterialTheme.colorScheme.error)
         if (active) {
             LinearProgressIndicator(progress = { EventTimePolicy.progress(event.from.time, event.to.time, state.now) },

@@ -43,6 +43,7 @@ import cn.limpu.hita.ui.timetable.friend.FriendDetailState
 import cn.limpu.hita.ui.timetable.friend.FriendTimetableDetailScreen
 import com.limpu.component.data.DataState
 import org.junit.Assert.*
+import kotlinx.coroutines.runBlocking
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.sql.Timestamp
@@ -66,7 +67,7 @@ class TimetableComponentInstrumentedTest {
     @Test fun cachedWeekRendersLateCardsAfterScrolling() = host { scenario ->
         val events = listOf(event("early", "Morning class", 8), event("late", "Late class", 22))
         val cacheKey = TimetableLocalCacheKey(DisplayScope.Single("test"), listOf("test"), "test")
-        val cachedWeek = TimetableLocalWeeks(cacheKey, events).week(monday, zone)
+        val cachedWeek = runBlocking { TimetableLocalWeeks(cacheKey, events).week(monday, zone) }
         val scroll = ScrollState(0)
         val atEnd = mutableStateOf(false)
         scenario.onActivity { activity ->

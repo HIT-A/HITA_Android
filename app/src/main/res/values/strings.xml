@@ -1379,7 +1379,7 @@
     <string name="notice_optional_tabs_body">知道大家不看更新说明，特此发公告说明：待办已默认在底栏显示；资讯和助手仍默认收起，可在更多-设置-更多功能中分别开启。不需要待办的也可以在同一个地方关掉。</string>
     <string name="more_features_title">更多功能</string>
     <string name="more_features_group_tabs">底部导航</string>
-    <string name="more_features_homework_hint">关闭后隐藏待办页</string>
+    <string name="more_features_homework_hint">关闭后隐藏底栏待办入口和今日页待办卡片</string>
     <string name="more_features_info_hint">开启后，登录教务才显示资讯页</string>
     <string name="more_features_agent_hint">开启后显示助手页</string>
     <string name="more_features_subtitle_separator">、</string>
@@ -2187,7 +2187,7 @@
     <string name="today_account">账号与设置</string>
     <string name="today_exam_urgent">今天还有 %1$d 场考试</string>
     <string name="today_homework_urgent">今天有 %1$d 项作业待截止</string>
-    <string name="today_pair">%1$s %2$s</string>
+    <string name="today_periods_unknown">节次未提供</string>
     <string name="today_periods">第%1$d–%2$d节</string>
     <string name="today_place_pending">地点待确认</string>
     <string name="today_exam_card">课表考试</string>
@@ -2195,6 +2195,7 @@
     <string name="today_exam_time_unknown">时间待确认</string>
     <string name="today_exam_untitled">未命名考试</string>
     <string name="today_homework_card">待办</string>
+    <string name="today_homework_visibility">显示待办</string>
     <string name="today_homework_none">暂无待办</string>
     <string name="today_homework_local_short">待办</string>
     <string name="today_homework_grader_short">Grader</string>

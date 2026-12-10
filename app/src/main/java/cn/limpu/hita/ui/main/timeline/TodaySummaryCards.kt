@@ -26,9 +26,9 @@ private data class SummaryCardModel(
 )
 
 @Composable
-internal fun TodaySummaryCards(state: TodayUiState, action: (TodayAction) -> Unit, fixed: Boolean = false, compact: Boolean = false) {
+internal fun TodaySummaryCards(state: TodayUiState, action: (TodayAction) -> Unit, showHomework: Boolean, fixed: Boolean = false, compact: Boolean = false) {
     val exam = if (state.status != TodayPageStatus.NO_TARGET) examCard(state) else null
-    val homework = homeworkCard(state)
+    val homework = if (showHomework) homeworkCard(state) else null
     val cards = listOfNotNull(exam, homework)
     val fontScale = LocalDensity.current.fontScale
     // 两张卡上下排列各占整行，考试的时间与科目才有完整宽度。

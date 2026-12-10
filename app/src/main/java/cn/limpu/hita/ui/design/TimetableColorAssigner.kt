@@ -29,28 +29,31 @@ object TimetableColorAssigner {
         paletteArgb: IntArray,
     ): Map<String, Int> {
         if (courseKeys.isEmpty() || paletteArgb.isEmpty()) return emptyMap()
+        val paletteHues = FloatArray(paletteArgb.size) { hueAndSaturation(paletteArgb[it]).first }
         val sorted = courseKeys.toSet().sorted()
         val result = LinkedHashMap<String, Int>(sorted.size)
         val used = HashSet<Int>(sorted.size)
         for (key in sorted) {
-            val preferred = preferredSlot(key, storedColors[key] ?: 0, paletteArgb)
-            val slot = if (preferred in used) nearestFreeSlot(preferred, used, paletteArgb.size) else preferred
+            val preferred = preferredSlot(key, storedColors[key] ?: 0, paletteHues)
+            val slot = if (used.size < paletteHues.size && preferred in used) {
+                nearestFreeSlot(preferred, used, paletteHues.size)
+            } else preferred
             result[key] = slot
             used += slot
         }
         return result
     }
 
-    private fun preferredSlot(courseKey: String, storedColor: Int, paletteArgb: IntArray): Int {
+    private fun preferredSlot(courseKey: String, storedColor: Int, paletteHues: FloatArray): Int {
         if (storedColor != 0) {
             val (hue, saturation) = hueAndSaturation(storedColor)
             if (saturation >= 0.08f) {
-                return paletteArgb.indices.minByOrNull { index ->
-                    hueDistance(hue, hueAndSaturation(paletteArgb[index]).first)
+                return paletteHues.indices.minByOrNull { index ->
+                    hueDistance(hue, paletteHues[index])
                 } ?: 0
             }
         }
-        return Math.floorMod(courseKey.hashCode(), paletteArgb.size)
+        return Math.floorMod(courseKey.hashCode(), paletteHues.size)
     }
 
     private fun nearestFreeSlot(preferred: Int, used: Set<Int>, size: Int): Int {

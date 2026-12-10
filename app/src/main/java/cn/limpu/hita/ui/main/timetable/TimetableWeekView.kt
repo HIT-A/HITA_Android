@@ -143,7 +143,7 @@ internal fun TimetableWeekContent(
     // 晚间课程提示：当前周有 ≥18:30 开始的课程，且晚间课程尚未滚入视野时显示；
     // 滚到底部附近自动隐藏，避免遮挡正常课表内容；可在课表显示设置中关闭
     val eveningHintHideThresholdPx = with(density) { 64.dp.toPx() }
-    val hasEveningEvents = remember(events, displayTimeZone) {
+    val hasEveningEvents = cachedWeek?.hasEveningEvents ?: remember(events, displayTimeZone) {
         events.any { eventMinutes(it.from.time, displayTimeZone) >= EVENING_HINT_START_MINUTES }
     }
     val showEveningHint by remember(hasEveningEvents, eveningHintEnabled, scrollState, eveningHintHideThresholdPx) {
@@ -347,7 +347,7 @@ private fun weekSwipeModifier(
 }
 
 /** 晚间课程提示的开始阈值：18:30（含） */
-private const val EVENING_HINT_START_MINUTES = 18 * 60 + 30
+internal const val EVENING_HINT_START_MINUTES = 18 * 60 + 30
 
 /**
  * "还有更多课程"悬浮提示 pill：配色全部走 colorScheme 令牌，

@@ -105,6 +105,9 @@ internal fun TimetableRoute(
         resolvedScope != null && snapshot.key == cacheKey && snapshot.key.scope == resolvedScope.scope &&
             snapshot.key.ids == resolvedScope.timetableIds
     }
+    LaunchedEffect(localWeeks, currentPageStart, today.zone) {
+        localWeeks?.prepareAround(currentPageStart, today.zone)
+    }
     val windowStyle by viewModel.timetableStyleLiveData.observeAsState()
 
     LaunchedEffect(currentPageStart, resolvedScope, calendarPeriods) {
@@ -144,6 +147,9 @@ internal fun TimetableRoute(
     }
     val colorAssignerEnabled = HitaTheme.preferenceStyle != ThemeTools.STYLE.P5 &&
         HitaTheme.preferenceStyle != ThemeTools.STYLE.SUMI
+    val colorAssignments = rememberTimetableCourseColors(
+        localWeeks?.unlinkedCourseColors.orEmpty(), scopeCourseColors, currentPaletteArgb, colorAssignerEnabled,
+    )
     val showTodayFab = todayColumn(currentPageStart, today) == null
 
     val allChangeState by viewModel.changeStateLiveData.observeAsState()
@@ -172,13 +178,17 @@ internal fun TimetableRoute(
                     }
                 },
             ) { date, scroll, selected, canInteract ->
-                val cachedWeek = remember(localWeeks, date, today.zone) { localWeeks?.week(date, today.zone) }
+                var cachedWeek by remember(localWeeks, date, today.zone) {
+                    mutableStateOf(localWeeks?.cachedWeek(date, today.zone))
+                }
+                LaunchedEffect(localWeeks, date, today.zone) {
+                    if (cachedWeek == null) cachedWeek = localWeeks?.week(date, today.zone)
+                }
                 val events = cachedWeek?.events.orEmpty()
                 val schedule = remember(resolvedScope.timetables, date) {
                     TimetableTargetPolicy.scheduleTimetable(resolvedScope.timetables, date)?.scheduleStructure
                         ?: Timetable().scheduleStructure
                 }
-                val colorAssignments = rememberTimetableCourseColors(events, scopeCourseColors, currentPaletteArgb, colorAssignerEnabled)
                 val canEdit = remember(date, cacheKey, canInteract, viewModel) {
                     {
                         canInteract() && date == viewModel.currentPageStartDate.value &&
@@ -343,19 +353,11 @@ private fun TimetableScreen(
 
 @Composable
 private fun rememberTimetableCourseColors(
-    events: List<EventItem>,
+    unlinkedCourseColors: Map<String, Int>,
     scopeCourseColors: Map<String, Int>,
     currentPaletteArgb: IntArray,
     colorAssignerEnabled: Boolean,
 ): Map<String, Int>? {
-    val unlinkedCourseColors = remember(events, colorAssignerEnabled) {
-        if (!colorAssignerEnabled) emptyMap()
-        else buildMap {
-            events.forEach { event ->
-                if (event.subjectId.isBlank()) putIfAbsent(event.name, event.color)
-            }
-        }
-    }
     return remember(unlinkedCourseColors, scopeCourseColors, currentPaletteArgb, colorAssignerEnabled) {
         if (!colorAssignerEnabled) {
             null

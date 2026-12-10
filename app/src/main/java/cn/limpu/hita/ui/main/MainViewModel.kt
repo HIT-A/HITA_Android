@@ -149,6 +149,11 @@ internal class MainViewModel @Inject constructor(
         )
     }
 
+    fun setHomeworkVisible(visible: Boolean) {
+        OptionalTabStore(application).setHomework(visible)
+        refreshVisibleTabs()
+    }
+
     private fun visibleTabs() = MainTab.visibleFor(eas.getEasToken(), OptionalTabStore(application).features())
 
     fun refreshUser() {

@@ -30,6 +30,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconToggleButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -90,6 +91,8 @@ internal fun MainTopBar(
     onWallpaperLongPress: () -> Unit,
     onTimetableSetting: () -> Unit,
     onTimetableSocial: () -> Unit,
+    homeworkVisible: Boolean,
+    onHomeworkVisibilityChange: (Boolean) -> Unit,
     onTimetableHistory: () -> Unit = {},
     onTimetableVersions: () -> Unit = {},
     onAddEvent: () -> Unit,
@@ -147,6 +150,8 @@ internal fun MainTopBar(
                 onWallpaperLongPress = onWallpaperLongPress,
                 onTimetableSetting = onTimetableSetting,
                 onTimetableSocial = onTimetableSocial,
+                homeworkVisible = homeworkVisible,
+                onHomeworkVisibilityChange = onHomeworkVisibilityChange,
                 onTimetableHistory = onTimetableHistory,
                 onTimetableVersions = onTimetableVersions,
                 onAddEvent = onAddEvent
@@ -246,6 +251,8 @@ private fun TimetableToolbarTitle(
     onWallpaperLongPress: () -> Unit,
     onTimetableSetting: () -> Unit,
     onTimetableSocial: () -> Unit,
+    homeworkVisible: Boolean,
+    onHomeworkVisibilityChange: (Boolean) -> Unit,
     onTimetableHistory: () -> Unit,
     onTimetableVersions: () -> Unit,
     onAddEvent: () -> Unit,
@@ -303,14 +310,23 @@ private fun TimetableToolbarTitle(
                     }
                 }
             }
-            if (!compact) {
-                ToolbarIcon(R.drawable.ic_baseline_share_24, R.string.timetable_social_title, onTimetableSocial, buttonSize = 48.dp)
+            IconToggleButton(
+                checked = homeworkVisible,
+                onCheckedChange = onHomeworkVisibilityChange,
+                modifier = Modifier.size(48.dp),
+            ) {
+                Icon(
+                    painter = painterResource(MainTab.HOMEWORK.iconRes),
+                    contentDescription = stringResource(R.string.today_homework_visibility),
+                    tint = if (homeworkVisible) MaterialTheme.colorScheme.primary
+                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(24.dp),
+                )
             }
+            ToolbarIcon(R.drawable.ic_baseline_share_24, R.string.timetable_social_title, onTimetableSocial, buttonSize = 48.dp)
             Box {
                 ToolbarIcon(R.drawable.ic_theme, R.string.timetable_settings_action, { menu = TimetableToolbarMenu.Settings }, buttonSize = 48.dp)
                 DropdownMenu(expanded = menu == TimetableToolbarMenu.Settings, onDismissRequest = { menu = null }) {
-                    if (compact) DropdownMenuItem(text = { Text(stringResource(R.string.timetable_social_title)) },
-                        onClick = { menu = null; onTimetableSocial() })
                     if (showTeachingVersions) DropdownMenuItem(text = { Text(stringResource(R.string.timetable_versions_title)) },
                         onClick = { menu = null; onTimetableVersions() })
                     if (showDeletionHistory) DropdownMenuItem(text = { Text(stringResource(R.string.timetable_deletion_history)) },

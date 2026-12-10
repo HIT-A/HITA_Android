@@ -78,8 +78,6 @@ import cn.limpu.hita.ui.design.hitaIsSoraCloud
 import cn.limpu.hita.ui.design.hitaStyleCardShape
 import cn.limpu.hita.ui.design.soraCloudCourseContentColor
 import cn.limpu.hita.ui.main.timetable.views.TimetableCardTextScale
-import cn.limpu.hita.ui.main.timetable.views.TimetableOverlapLayout
-import cn.limpu.hita.ui.main.timetable.views.TimetableOverlapLayout.PositionedEvent
 import java.time.ZoneId
 import kotlin.math.roundToInt
 
@@ -101,9 +99,8 @@ internal fun TimetableEventLayer(
     displayTimeZone: ZoneId? = null,
 ) {
     if (gridWidth <= 0.dp) return
-    val renderList = cachedWeek?.cardGroups ?: remember(events, displayTimeZone) {
-        val dayOfWeek: (EventItem) -> Int = { TimetableDisplayTime.dayOfWeek(it.from.time, displayTimeZone) }
-        TimetableOverlapLayout.conflictCards(TimetableOverlapLayout.arrange(events, dayOfWeek), dayOfWeek)
+    val renderList = cachedWeek?.cards ?: remember(events, displayTimeZone) {
+        prepareTimetableCards(events, displayTimeZone)
     }
 
     // A sheet belongs to this data/week; invalidate synchronously before rendering.
@@ -113,20 +110,13 @@ internal fun TimetableEventLayer(
     val baseMinutes = startHour * 60
     Box(Modifier.fillMaxSize()) {
         val sectionWidth = gridWidth / 7f
-        val cardPlacements = remember(renderList, displayTimeZone, sectionWidth, baseMinutes, dpPerMinute) {
-            renderList.map { (positioned, clusterEvents) ->
-                val event = positioned.event
-                val first = clusterEvents?.minOf { it.from.time } ?: event.from.time
-                val last = clusterEvents?.maxOf { it.to.time } ?: event.to.time
+        val cardPlacements = remember(renderList, sectionWidth, startHour, dpPerMinute) {
+            renderList.map { card ->
                 val coordinates = TimetableGridGeometry.card(
-                    TimetableDisplayTime.dayOfWeek(event.from.time, displayTimeZone),
-                    eventMinutes(first, displayTimeZone), ((last - first) / 60000L).toInt(),
+                    card.day, card.startMinute, card.durationMinutes,
                     startHour, sectionWidth.value, dpPerMinute.value,
                 )
-                TimetableCardPlacement(
-                    positioned, clusterEvents, coordinates.x.dp, coordinates.y.dp,
-                    coordinates.width.dp, coordinates.height.dp,
-                )
+                TimetableCardPlacement(card, coordinates.x.dp, coordinates.y.dp, coordinates.width.dp, coordinates.height.dp)
             }
         }
 
@@ -138,10 +128,10 @@ internal fun TimetableEventLayer(
             }
         }
         visiblePlacements.forEach { placement ->
-            val event = placement.positioned.event
-            val clusterEvents = placement.clusterEvents
+            val event = placement.card.event
+            val clusterEvents = placement.card.cluster
             if (clusterEvents != null) {
-                key("conflict_" + clusterEvents.joinToString("_") { it.id }) {
+                key(placement.card.key) {
                     ConflictCascadeStack(
                         clusterEvents = clusterEvents,
                         dayLeft = placement.xOffset - 2.dp,
@@ -157,7 +147,7 @@ internal fun TimetableEventLayer(
                     )
                 }
             } else {
-                key(event.id) {
+                key(placement.card.key) {
                     TimetableEventCard(
                         event = event,
                         style = style,
@@ -512,15 +502,14 @@ private fun TimetableConflictCard(
 
 
 private data class TimetableCardPlacement(
-    val positioned: PositionedEvent,
-    val clusterEvents: List<EventItem>?,
+    val card: TimetablePreparedCard,
     val xOffset: Dp,
     val yOffset: Dp,
     val width: Dp,
     val height: Dp,
 ) {
     val conflictOverflow: Dp
-        get() = clusterEvents?.let { 8.dp + 6.dp * (it.size - 1) } ?: 0.dp
+        get() = card.cluster?.let { 8.dp + 6.dp * (it.size - 1) } ?: 0.dp
 }
 
 private class TimetableCardCoordinates {
