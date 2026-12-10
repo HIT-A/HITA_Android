@@ -6,9 +6,14 @@ import android.appwidget.AppWidgetManager
 import android.content.ComponentName
 import cn.limpu.hita.ui.widgets.today.normal.TodayWidget
 import cn.limpu.hita.ui.widgets.today.slim.TodayWidgetSlim
+import cn.limpu.hita.ui.widgets.today.tomorrow.TodayTomorrowWidget
 
 object WidgetUtils {
-    val widgets = listOf(TodayWidget::class.java, TodayWidgetSlim::class.java)
+    val widgets = listOf(
+        TodayWidget::class.java,
+        TodayWidgetSlim::class.java,
+        TodayTomorrowWidget::class.java,
+    )
     const val EVENT_REFRESH = "cn.limpu.hita.WIDGET_EVENT_REFRESH"
 
     fun hasAnyWidget(context: Context): Boolean {

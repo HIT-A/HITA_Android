@@ -135,6 +135,23 @@
                 android:resource="@xml/today_slim_widget_info" />
         </receiver>
 
+        <receiver
+            android:name=".ui.widgets.today.tomorrow.TodayTomorrowWidget"
+            android:exported="true"
+            android:label="@string/widget_today_tomorrow_title">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="android.intent.action.CONFIGURATION_CHANGED" />
+                <action android:name="cn.limpu.hita.WIDGET_EVENT_REFRESH" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/today_tomorrow_widget_info" />
+        </receiver>
+        <service
+            android:name=".ui.widgets.today.tomorrow.TodayTomorrowWidgetService"
+            android:permission="android.permission.BIND_REMOTEVIEWS" />
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"
