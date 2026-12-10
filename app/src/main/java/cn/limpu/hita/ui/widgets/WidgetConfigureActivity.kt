@@ -35,6 +35,7 @@ import cn.limpu.hita.R
 import cn.limpu.hita.data.repository.DisplayScopeResolver
 import cn.limpu.hita.ui.design.HitaComposeTheme
 import cn.limpu.hita.ui.design.HitaTheme
+import cn.limpu.hita.ui.widgets.today.tomorrow.TodayTomorrowWidget
 
 /**
  * 小组件配置页。
@@ -61,12 +62,24 @@ class WidgetConfigureActivity : AppCompatActivity() {
         val prefs = WidgetPrefs(this)
         val existing = prefs.read(appWidgetId)
         val options = DisplayScopeResolver(application).options
+        val providerClassName = runCatching {
+            AppWidgetManager.getInstance(this)
+                .getAppWidgetInfo(appWidgetId)
+                ?.provider
+                ?.className
+        }.getOrNull()
+        val titleRes = if (providerClassName == TodayTomorrowWidget::class.java.name) {
+            R.string.widget_today_tomorrow_title
+        } else {
+            R.string.widget_today_title
+        }
         setContent {
             HitaComposeTheme {
                 val scopes by options.observeAsState(emptyList())
                 WidgetConfigureScreen(
                     initial = existing,
                     scopes = scopes,
+                    titleRes = titleRes,
                     onCancel = { finish() },
                     onConfirm = { config ->
                         prefs.write(appWidgetId, config)
@@ -87,6 +100,7 @@ class WidgetConfigureActivity : AppCompatActivity() {
 private fun WidgetConfigureScreen(
     initial: WidgetConfigCodec.Config,
     scopes: List<DisplayScopeResolver.ScopeOption>,
+    titleRes: Int,
     onCancel: () -> Unit,
     onConfirm: (WidgetConfigCodec.Config) -> Unit,
 ) {
@@ -104,7 +118,7 @@ private fun WidgetConfigureScreen(
             verticalArrangement = Arrangement.spacedBy(tokens.spacing.lg),
         ) {
             Text(
-                text = stringResource(R.string.widget_today_title),
+                text = stringResource(titleRes),
                 color = MaterialTheme.colorScheme.onSurface,
                 fontSize = 18.sp,
             )
