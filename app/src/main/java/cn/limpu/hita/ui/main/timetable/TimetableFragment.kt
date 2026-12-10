@@ -254,7 +254,7 @@ class TimetableFragment : HiltBaseFragment<ComposeViewBinding>() {
             if (!viewModel.batches.owns(selection) || anchor !== target || target.parent == null) return@Runnable
             menu = PopupMenu(requireContext(), target, Gravity.NO_GRAVITY).apply {
                 if (event.isTeachingCourse()) {
-                    menu.add(0, R.id.menu_edit_event, 0, R.string.teaching_copy_as_personal)
+                    menu.add(0, R.id.menu_edit_event, 0, R.string.menu_edit)
                     menu.add(0, R.id.menu_delete_event, 1, R.string.teaching_hide)
                 } else {
                     menu.add(0, R.id.menu_edit_event, 0, R.string.menu_edit)
@@ -262,10 +262,13 @@ class TimetableFragment : HiltBaseFragment<ComposeViewBinding>() {
                 }
                 setOnMenuItemClickListener { item ->
                     if (viewModel.batches.owns(selection)) {
-                        if (event.isTeachingCourse() && item.itemId == R.id.menu_edit_event) viewModel.copyTeachingAsPersonal(event) { result ->
-                            if (viewOwner == owner) Toast.makeText(context, if (result.isSuccess) R.string.teaching_copied else R.string.fail, Toast.LENGTH_SHORT).show()
-                        }
-                        else showBatchScopePicker(owner, event, item.itemId == R.id.menu_edit_event)
+                        val editing = item.itemId == R.id.menu_edit_event
+                        if (editing && (event.isTeachingCourse() || event.subjectId.isBlank())) {
+                            val manager = parentFragmentManager
+                            if (manager.findFragmentByTag("edit_event") == null) {
+                                PopupAddEvent().setEditEvent(event).show(manager, "edit_event")
+                            }
+                        } else showBatchScopePicker(owner, event, editing)
                     }
                     true
                 }

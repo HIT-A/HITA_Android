@@ -173,7 +173,7 @@ class TimetableComponentInstrumentedTest {
             }
         }
         waitUntil { findText("Course 32") != null }
-        scenario.onActivity { view.getGlobalVisibleRect(bounds) }
+        scenario.onActivity { assertTrue(view.getGlobalVisibleRect(bounds)) }
         val from = bounds.left + bounds.width() * .85f
         val y = bounds.top + bounds.height() * .4f
         fun cardX(): Float? = findText("Course 32")?.let { node ->
@@ -182,20 +182,35 @@ class TimetableComponentInstrumentedTest {
         val originalX = requireNotNull(cardX())
         val down = SystemClock.uptimeMillis()
         touch(down, down, MotionEvent.ACTION_DOWN, from, y)
-        fun dragTo(progress: Float) {
-            touch(down, SystemClock.uptimeMillis(), MotionEvent.ACTION_MOVE, from - progress * bounds.width(), y)
+        var progress = 0f
+        fun dragTo(target: Float) {
+            val first = progress
+            repeat(6) { index ->
+                SystemClock.sleep(16)
+                progress = first + (target - first) * (index + 1) / 6
+                touch(down, SystemClock.uptimeMillis(), MotionEvent.ACTION_MOVE, from - progress * bounds.width(), y)
+            }
         }
+        var currentX: Float? = originalX
         try {
             dragTo(.22f)
-            waitUntil { cardX()?.let { originalX - it > bounds.width() * .1f } == true }
-            val early = requireNotNull(cardX())
+            waitUntil({ "First drag: card started at $originalX, last x=$currentX" }) {
+                currentX = cardX()
+                currentX?.let { originalX - it > bounds.width() * .1f } == true
+            }
+            val early = requireNotNull(currentX)
             dragTo(.42f)
-            // Accessibility bounds are published after the next frame even when the UI thread is idle.
-            waitUntil { cardX()?.let { early - it > bounds.width() * .12f } == true }
+            waitUntil({ "Second drag: card was at $early, last x=$currentX" }) {
+                currentX = cardX()
+                currentX?.let { early - it > bounds.width() * .12f } == true
+            }
         } finally {
-            touch(down, SystemClock.uptimeMillis(), MotionEvent.ACTION_CANCEL, from - .42f * bounds.width(), y)
+            touch(down, SystemClock.uptimeMillis(), MotionEvent.ACTION_CANCEL, from - progress * bounds.width(), y)
         }
-        waitUntil { findText("Course 32") != null }
+        waitUntil({ "After cancel: card started at $originalX, last x=$currentX" }) {
+            currentX = cardX()
+            currentX?.let { kotlin.math.abs(it - originalX) <= 2f } == true
+        }
         assertEquals(monday, week.longValue)
 
         val reportFrames = InstrumentationRegistry.getArguments().getString("reportWeekFrames") == "true"
@@ -388,13 +403,16 @@ class TimetableComponentInstrumentedTest {
         try { assertTrue(instrumentation.uiAutomation.injectInputEvent(event, true)) } finally { event.recycle() }
     }
 
-    private fun waitUntil(condition: () -> Boolean) {
+    private fun waitUntil(
+        failureMessage: () -> String = { "Expected real timetable component state was not rendered" },
+        condition: () -> Boolean,
+    ) {
         val deadline = SystemClock.uptimeMillis() + 10_000
         while (SystemClock.uptimeMillis() < deadline) {
             instrumentation.waitForIdleSync()
             if (condition()) return
             SystemClock.sleep(25)
         }
-        fail("Expected real timetable component state was not rendered")
+        fail(failureMessage())
     }
 }

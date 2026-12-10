@@ -59,6 +59,7 @@ import com.limpu.hitauser.data.repository.LocalUserRepository
 import com.limpu.style.ThemeTools
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -250,6 +251,12 @@ class MainActivity : HiltBaseActivity<MainViewBinding>(),
         timetableStyleRepository.wallpaperLabelColorLiveData.observe(this) { wallpaper = wallpaper.copy(labelColor = it) }
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                launch {
+                    while (true) {
+                        viewModel.refreshAutomaticTimetable()
+                        delay(viewModel.nextAutomaticTimetableCheckDelay())
+                    }
+                }
                 openPendingEventTarget()
                 viewModel.effects.collect { effect ->
                     if (viewModel.accepts(effect, hostId) && !isFinishing && !isDestroyed) {

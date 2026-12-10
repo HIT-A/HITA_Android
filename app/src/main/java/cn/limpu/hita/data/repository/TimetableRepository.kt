@@ -1316,6 +1316,40 @@ class TimetableRepository @Inject internal constructor(
             eventItemDao.addEvents(listOf(copy))
             true
         }
+        is TimetableWriteOperation.ReplaceTeachingOccurrence -> {
+            val (expected, edited) = operation
+            require(edited.id == expected.id && edited.timetableId == expected.timetableId)
+            val original = eventItemDao.getEventsInIdsIncludingHiddenSync(listOf(expected.id)).singleOrNull()
+                ?: throw TeachingOccurrenceChangedException()
+            requireWritableEvent(original)
+            if (!original.isTeachingCourse() || original.hidden != 0 ||
+                original.timetableId != expected.timetableId || original.subjectId != expected.subjectId ||
+                original.from != expected.from || original.to != expected.to ||
+                original.fromNumber != expected.fromNumber || original.lastNumber != expected.lastNumber ||
+                original.name != expected.name || original.place.orEmpty() != expected.place.orEmpty() ||
+                original.teacher.orEmpty() != expected.teacher.orEmpty()
+            ) throw TeachingOccurrenceChangedException()
+            require(edited.name.isNotBlank() && edited.from.before(edited.to))
+            val personal = EventEditHistoryStore.eventCodec().let {
+                it.fromJson(it.toJson(original), EventItem::class.java)
+            }.apply {
+                id = java.util.UUID.randomUUID().toString()
+                source = EventItem.SOURCE_MANUAL
+                type = EventItem.TYPE.OTHER
+                subjectId = ""
+                name = edited.name
+                teacher = edited.teacher
+                place = edited.place
+                from = edited.from
+                to = edited.to
+                fromNumber = edited.fromNumber
+                lastNumber = edited.lastNumber
+                createdAt = java.sql.Timestamp(System.currentTimeMillis())
+            }
+            eventItemDao.addEvents(listOf(personal))
+            TeachingVisibilityStore(database).set(listOf(original), true)
+            true
+        }
         is TimetableWriteOperation.RestoreVersion -> TimetableVersionStore.forApplication(application, database)
             .restore(operation.timetableId, operation.versionId, operation.expectedRevision)
         is TimetableWriteOperation.RestoreDeleted -> {

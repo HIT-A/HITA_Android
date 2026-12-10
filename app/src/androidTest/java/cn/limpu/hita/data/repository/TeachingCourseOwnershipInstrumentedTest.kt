@@ -108,6 +108,46 @@ class TeachingCourseOwnershipInstrumentedTest {
         assertEquals("", current().place)
     }
 
+    @Test fun replacingOneTeachingOccurrenceWithClockTimeIsAtomicAndSurvivesRefresh() {
+        val edited = lesson().apply {
+            from = Timestamp(from.time + 17 * 60_000)
+            to = Timestamp(to.time + 12 * 60_000)
+            fromNumber = 0
+            lastNumber = 0
+            place = "个人地点"
+        }
+        assertTrue(repo.writeSync(TimetableWriteOperation.ReplaceTeachingOccurrence(lesson(), edited)))
+        assertEquals(1, current().hidden)
+        assertEquals(1, current().fromNumber)
+        val personal = db.eventItemDao().getEventsOfTimetableSync("table").single { it.source == EventItem.SOURCE_MANUAL }
+        assertEquals(edited.from, personal.from)
+        assertEquals(edited.to, personal.to)
+        assertEquals(0, personal.fromNumber)
+        assertEquals(0, personal.lastNumber)
+        assertEquals("个人地点", personal.place)
+        assertEquals(1, versions.list("table").size)
+        assertThrows(IllegalArgumentException::class.java) {
+            repo.writeSync(TimetableWriteOperation.ReplaceTeachingOccurrence(lesson(), edited))
+        }
+        source(lesson().apply { place = "教务更新" })
+        assertEquals(1, current().hidden)
+        assertEquals(personal.id, db.eventItemDao().getEventsOfTimetableSync("table").single {
+            it.source == EventItem.SOURCE_MANUAL
+        }.id)
+    }
+
+    @Test fun staleEditorCannotReplaceARefreshedOccurrence() {
+        val expected = lesson()
+        val edited = lesson().apply { name = "我的调整" }
+        source(lesson().apply { place = "教务新教室" })
+        assertThrows(TeachingOccurrenceChangedException::class.java) {
+            repo.writeSync(TimetableWriteOperation.ReplaceTeachingOccurrence(expected, edited))
+        }
+        assertEquals("教务新教室", current().place)
+        assertEquals(0, current().hidden)
+        assertTrue(db.eventItemDao().getEventsOfTimetableSync("table").none { it.source == EventItem.SOURCE_MANUAL })
+    }
+
     @Test fun visibilitySurvivesSourceMovesRemovalAndRestoreAndCanBeShownAgain() {
         val first = versions.list("table").single()
         repo.writeSync(TimetableWriteOperation.Delete(listOf("lesson")))

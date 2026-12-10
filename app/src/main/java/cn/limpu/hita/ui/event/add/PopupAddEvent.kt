@@ -92,7 +92,8 @@ class PopupAddEvent(private val addSubjectMode: Boolean = false) :
     var initTimetable: Timetable? = null
     var initSubject: TermSubject? = null
     var initCourseTime: CourseTime? = null
-    var editEvent: EventItem? = null
+    private val editEvent: EventItem?
+        @Suppress("DEPRECATION") get() = arguments?.getSerializable("editing_event") as? EventItem
     private lateinit var viewModel: AddEventViewModel
     private var discardRequested by mutableStateOf(false)
 
@@ -132,18 +133,7 @@ class PopupAddEvent(private val addSubjectMode: Boolean = false) :
     }
 
     fun setEditEvent(event: EventItem): PopupAddEvent {
-        editEvent = event
-        val ct = CourseTime()
-        ct.dow = event.getDow()
-        event.fromNumber.takeIf { it > 0 }?.let { from ->
-            val to = from + event.lastNumber - 1
-            initTimetable?.let { timetable ->
-                ct.period = timetable.transformTimePeriod(from, to)
-            }
-        } ?: run {
-            ct.period = TimePeriodInDay(TimeInDay(event.from), TimeInDay(event.to))
-        }
-        initCourseTime = ct
+        arguments = Bundle().apply { putSerializable("editing_event", event) }
         return this
     }
 
@@ -350,12 +340,18 @@ private fun PopupAddEventScreen(
         bottomBar = {
             Surface {
                 Column(Modifier.fillMaxWidth().imePadding().padding(horizontal = tokens.spacing.lg, vertical = tokens.spacing.sm)) {
-                    if (saveState == AddEventViewModel.SaveState.FAILED) {
-                        Text(stringResource(R.string.ade_save_failed), color = MaterialTheme.colorScheme.error)
+                    val saveError = when (saveState) {
+                        AddEventViewModel.SaveState.FAILED -> R.string.ade_save_failed
+                        AddEventViewModel.SaveState.OCCURRENCE_CHANGED -> R.string.ade_occurrence_changed
+                        else -> null
                     }
+                    if (saveError != null) Text(stringResource(saveError), color = MaterialTheme.colorScheme.error)
                     Row(Modifier.align(Alignment.End), verticalAlignment = Alignment.CenterVertically) {
                         TextButton(onClick = onRequestClose, enabled = !frozen) { Text(stringResource(R.string.ade_close)) }
-                        Button(onClick = viewModel::createEvent, enabled = doneLiveData == true && !frozen) {
+                        Button(
+                            onClick = viewModel::createEvent,
+                            enabled = doneLiveData == true && !frozen && saveState != AddEventViewModel.SaveState.OCCURRENCE_CHANGED,
+                        ) {
                             Text(stringResource(if (saving) R.string.ade_saving else R.string.ade_save))
                         }
                     }
