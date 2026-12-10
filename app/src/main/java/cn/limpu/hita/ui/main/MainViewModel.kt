@@ -174,6 +174,12 @@ internal class MainViewModel @Inject constructor(
         }
     )
 
+    fun refreshAutomaticTimetable() {
+        startup.nextImport()?.let { execute(listOf(it)) }
+    }
+
+    fun nextAutomaticTimetableCheckDelay(): Long = startup.nextImportCheckDelay()
+
     private fun execute(actions: List<MainStartupAction>) {
         actions.forEach { action ->
             when (action) {

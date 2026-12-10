@@ -19,6 +19,8 @@ internal data class MainSession(val key: String?, val generation: Long, val unde
     }
 }
 
+internal const val AUTO_IMPORT_INTERVAL_MS = 10 * 60 * 1000L
+
 internal interface MainStartupSettings {
     fun autoImportEnabled(): Boolean
     fun lastSuccessfulImport(): Long
@@ -37,7 +39,7 @@ internal class MainStartupCoordinator(
     private val now: () -> Long,
 ) {
     private var session = MainSession(null, 0, true)
-    private var attempted = false
+    private var lastImportAttempt: Long? = null
     private var importAfterRelogin = false
     private var importSequence = 0L
     private var activeImport: MainStartupAction.Import? = null
@@ -53,7 +55,7 @@ internal class MainStartupCoordinator(
         if (closed) return emptyList()
         if (next.key == null) importAfterRelogin = false
         if (next.key != session.key) {
-            attempted = false
+            lastImportAttempt = null
             expiredPromptShown = false
         }
         if (next.key != session.key || next.generation != session.generation) activeImport = null
@@ -79,19 +81,40 @@ internal class MainStartupCoordinator(
     }
 
     private fun initialActions(): List<MainStartupAction> = buildList {
-        if (settings.autoImportEnabled() && session.key != null && !attempted &&
-            (importAfterRelogin || now() - settings.lastSuccessfulImport() >= 10 * 60 * 1000L)
-        ) {
-            importAfterRelogin = false
-            attempted = true
-            val request = MainStartupAction.Import(session, ++importSequence)
-            activeImport = request
-            add(request)
-        }
+        nextImport()?.let(::add)
         if (blogVisible && !blogAttempted) {
             blogAttempted = true
             add(MainStartupAction.SyncBlog)
         }
+    }
+
+    fun nextImport(): MainStartupAction.Import? {
+        if (closed || !settings.autoImportEnabled() || session.key == null || activeImport != null || expiredPromptShown) {
+            return null
+        }
+        val time = now()
+        if (!importAfterRelogin && importCooldownRemaining(time) > 0) return null
+        importAfterRelogin = false
+        lastImportAttempt = time
+        return MainStartupAction.Import(session, ++importSequence).also { activeImport = it }
+    }
+
+    fun nextImportCheckDelay(): Long {
+        val remaining = importCooldownRemaining(now())
+        // A request may finish between checks. Recheck within a minute to account for its completion time.
+        return if (remaining > 0) remaining.coerceAtMost(60_000L) else 60_000L
+    }
+
+    private fun importCooldownRemaining(time: Long): Long {
+        fun remaining(since: Long): Long {
+            val elapsed = time - since
+            return if (elapsed in 0 until AUTO_IMPORT_INTERVAL_MS) AUTO_IMPORT_INTERVAL_MS - elapsed else 0
+        }
+        val lastSuccess = settings.lastSuccessfulImport()
+        return maxOf(
+            lastImportAttempt?.let(::remaining) ?: 0,
+            if (lastSuccess > 0) remaining(lastSuccess) else 0,
+        )
     }
 
     /**
@@ -129,7 +152,7 @@ internal class MainStartupCoordinator(
     fun reloginSucceeded() {
         importAfterRelogin = true
         expiredPromptShown = false
-        attempted = false
+        lastImportAttempt = null
         activeImport = null
     }
     fun retryInterruptedUpdate() { checkedUpdate = false }

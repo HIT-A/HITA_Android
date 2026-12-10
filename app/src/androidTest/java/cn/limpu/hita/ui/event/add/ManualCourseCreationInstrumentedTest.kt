@@ -62,6 +62,58 @@ class ManualCourseCreationInstrumentedTest {
         }
     }
 
+    @Test fun copiedPersonalOccurrenceWithExistingPeriodsCanUseCustomClockTime() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val application = instrumentation.targetContext.applicationContext as Application
+        val db = Room.inMemoryDatabaseBuilder(application, AppDatabase::class.java).build()
+        try {
+            val timetable = Timetable().apply { name = "Test" }
+            val personal = EventItem().apply {
+                timetableId = timetable.id
+                name = "个人日程"
+                source = EventItem.SOURCE_MANUAL
+                type = EventItem.TYPE.OTHER
+                from = Timestamp(1_800_000_000_000L)
+                to = Timestamp(from.time + 3_600_000)
+                fromNumber = 3
+                lastNumber = 4
+            }
+            db.timetableDao().saveTimetableSync(timetable)
+            db.eventItemDao().addEvents(listOf(personal))
+            lateinit var model: AddEventViewModel
+            instrumentation.runOnMainSync {
+                val repository = TimetableRepository(application, db, DisplayScopeSelector {
+                    error("An edit must not change the active timetable")
+                })
+                model = AddEventViewModel(repository, TimetableWriteUseCaseFactory(application))
+                model.init(false, null, null, null, personal)
+                assertEquals(AddEventViewModel.TimeMode.CLOCK, model.timeModeLiveData.value)
+            }
+            val ready = java.util.concurrent.CountDownLatch(1)
+            instrumentation.runOnMainSync {
+                model.timetableLiveData.observeForever { if (it.state == DataState.STATE.SUCCESS) ready.countDown() }
+            }
+            assertTrue(ready.await(5, java.util.concurrent.TimeUnit.SECONDS))
+            val saved = java.util.concurrent.CountDownLatch(1)
+            instrumentation.runOnMainSync {
+                model.saveState.observeForever { if (it == AddEventViewModel.SaveState.SAVED) saved.countDown() }
+                model.setCustomTimePeriod(TimeInDay(13, 17), TimeInDay(14, 29))
+                model.createEvent()
+            }
+            assertTrue(saved.await(5, java.util.concurrent.TimeUnit.SECONDS))
+            val edited = db.eventItemDao().getEventsOfTimetableSync(timetable.id).single()
+            assertEquals(personal.id, edited.id)
+            assertEquals(0, edited.fromNumber)
+            assertEquals(0, edited.lastNumber)
+            assertEquals(13, TimeInDay(edited.from).hour)
+            assertEquals(17, TimeInDay(edited.from).minute)
+            assertEquals(14, TimeInDay(edited.to).hour)
+            assertEquals(29, TimeInDay(edited.to).minute)
+        } finally {
+            db.close()
+        }
+    }
+
     private fun awaitSubjects(db: AppDatabase): List<cn.limpu.hita.data.model.timetable.TermSubject> {
         repeat(100) {
             db.subjectDao().getAllSubjectsSync().takeIf { it.isNotEmpty() }?.let { return it }

@@ -5,6 +5,7 @@ import androidx.lifecycle.MediatorLiveData
 import androidx.lifecycle.MutableLiveData
 import androidx.lifecycle.Observer
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
 import com.limpu.component.data.DataState
 import cn.limpu.hita.data.model.timetable.EventItem
 import cn.limpu.hita.data.model.timetable.TermSubject
@@ -13,12 +14,16 @@ import cn.limpu.hita.data.model.timetable.TimePeriodInDay
 import cn.limpu.hita.data.model.timetable.Timetable
 import cn.limpu.hita.data.repository.ScheduleEventCreator
 import cn.limpu.hita.data.repository.TimetableRepository
+import cn.limpu.hita.data.repository.TeachingOccurrenceChangedException
 import cn.limpu.hita.data.repository.TimetableEventAccess
 import cn.limpu.hita.data.repository.TimetableVersionStore
 import cn.limpu.hita.data.repository.EventEditHistoryStore
 import cn.limpu.hita.feature.timetable.write.TimetableWriteUseCaseFactory
 import cn.limpu.hita.utils.ColorTools
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.sql.Timestamp
 import java.util.Calendar
 import javax.inject.Inject
@@ -60,7 +65,7 @@ class AddEventViewModel @Inject constructor(
     val teacherLiveData = MediatorLiveData<DataState<String>>()
 
     val doneLiveData = MediatorLiveData<Boolean>()
-    enum class SaveState { EDITING, SAVING, SAVED, FAILED }
+    enum class SaveState { EDITING, SAVING, SAVED, FAILED, OCCURRENCE_CHANGED }
     val saveState = MutableLiveData(SaveState.EDITING)
     var dirty = false
         private set
@@ -214,7 +219,7 @@ class AddEventViewModel @Inject constructor(
             dateReady &&
             timeReady &&
             timetableLiveData.value?.data?.let { !TimetableVersionStore.isProjection(it) } == true &&
-            (editingEvent?.let { TimetableEventAccess.forEvent(it) == TimetableEventAccess.PERSONAL } ?: true)
+            (editingEvent?.let { TimetableEventAccess.forEvent(it) != TimetableEventAccess.READ_ONLY } ?: true)
     }
 
     fun selectedPeriod(): TimePeriodInDay? = when (timeModeLiveData.value) {
@@ -238,7 +243,25 @@ class AddEventViewModel @Inject constructor(
         initSubject = subject
         this.addSubject = addSubject
 
-        if (timetable == null) {
+        if (eventToEdit != null) {
+            viewModelScope.launch {
+                val target = withContext(Dispatchers.IO) { eventRepo.getTimetableByIdSync(eventToEdit.timetableId) }
+                if (target == null) {
+                    timetableLiveData.value = DataState(DataState.STATE.FETCH_FAILED)
+                } else {
+                    timetableLiveData.value = DataState(target)
+                    if (eventToEdit.fromNumber in 1..target.scheduleStructure.size &&
+                        eventToEdit.lastNumber in eventToEdit.fromNumber..target.scheduleStructure.size
+                    ) {
+                        val period = target.transformTimePeriod(eventToEdit.fromNumber, eventToEdit.lastNumber)
+                        if (isValidPeriod(period)) timeRangeLiveDate.value = DataState(CourseTime().apply {
+                            dow = eventToEdit.getDow()
+                            this.period = period
+                        })
+                    }
+                }
+            }
+        } else if (timetable == null) {
             val timetables = eventRepo.getTimetables()
             val observer = object : Observer<List<Timetable>> {
                 override fun onChanged(value: List<Timetable>) {
@@ -286,11 +309,7 @@ class AddEventViewModel @Inject constructor(
         eventToEdit?.let {
             setContentMode(ContentMode.CUSTOM)
             dateModeLiveData.value = DateMode.SINGLE
-            timeModeLiveData.value = if (it.fromNumber > 0 && it.lastNumber > 0) {
-                TimeMode.PERIOD
-            } else {
-                TimeMode.CLOCK
-            }
+            timeModeLiveData.value = TimeMode.CLOCK
             nameLiveData.value = it.name
             customDateLiveData.value = DataState(startOfDay(it.from.time))
             customTimePeriodLiveData.value = DataState(TimePeriodInDay(TimeInDay(it.from), TimeInDay(it.to)))
@@ -313,12 +332,16 @@ class AddEventViewModel @Inject constructor(
     }
 
     fun createEvent() {
-        if (saveState.value == SaveState.SAVING || saveState.value == SaveState.SAVED) return
+        if (saveState.value !in setOf(SaveState.EDITING, SaveState.FAILED)) return
         checkDone()
         if (doneLiveData.value != true) return
         saveState.value = SaveState.SAVING
         fun completed(result: Result<Unit>) {
-            saveState.value = if (result.isSuccess) SaveState.SAVED else SaveState.FAILED
+            saveState.value = when {
+                result.isSuccess -> SaveState.SAVED
+                result.exceptionOrNull() is TeachingOccurrenceChangedException -> SaveState.OCCURRENCE_CHANGED
+                else -> SaveState.FAILED
+            }
         }
         timetableLiveData.value?.data?.let { timetable ->
             if (editingEvent != null) {
@@ -409,10 +432,12 @@ class AddEventViewModel @Inject constructor(
             timetableId = timetable.id
             from = Timestamp(range.fromMs)
             to = Timestamp(range.toMs)
-            fromNumber = range.fromNumber
-            lastNumber = range.lastNumber
+            val unchangedClockTime = timeMode == TimeMode.CLOCK && range.fromMs == original.from.time && range.toMs == original.to.time
+            fromNumber = if (unchangedClockTime) original.fromNumber else range.fromNumber
+            lastNumber = if (unchangedClockTime) original.lastNumber else range.lastNumber
         }
-        timetableWrites.update(listOf(edited), completed)
+        if (original.isTeachingCourse()) timetableWrites.replaceTeachingOccurrence(original, edited, completed)
+        else timetableWrites.update(listOf(edited), completed)
     }
 
     private fun buildResult(

@@ -1,18 +1,22 @@
 package cn.limpu.hita.ui.event
 
 import android.annotation.SuppressLint
+import android.content.res.ColorStateList
 import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.viewinterop.AndroidView
 import com.google.android.material.bottomsheet.BottomSheetDialogFragment
@@ -20,7 +24,6 @@ import com.google.android.material.tabs.TabLayout
 import cn.limpu.hita.R
 import cn.limpu.hita.data.model.timetable.EventItem
 import cn.limpu.hita.ui.design.HitaComposeTheme
-import cn.limpu.hita.ui.design.HitaTheme
 
 @SuppressLint("ValidFragment")
 class FragmentTimeInfoSheet : BottomSheetDialogFragment(), EventItemFragment.EventParent {
@@ -46,7 +49,13 @@ class FragmentTimeInfoSheet : BottomSheetDialogFragment(), EventItemFragment.Eve
     ): View {
         return ComposeView(requireContext()).apply {
             setContent {
-                HitaComposeTheme() {
+                HitaComposeTheme {
+                    val surface = MaterialTheme.colorScheme.surface.toArgb()
+                    SideEffect {
+                        // Keep the native sheet's rounded shape while matching HITA's palette.
+                        dialog?.findViewById<View>(com.google.android.material.R.id.design_bottom_sheet)
+                            ?.backgroundTintList = ColorStateList.valueOf(surface)
+                    }
                     TimeInfoSheetContent(
                         events = events,
                         fragmentManager = childFragmentManager,
@@ -84,14 +93,18 @@ private fun TimeInfoSheetContent(
     eventParent: EventItemFragment.EventParent,
     initialPosition: Int
 ) {
-    val tokens = HitaTheme.tokens
     var currentPosition by remember { mutableIntStateOf(initialPosition) }
     val showTabs = events.size > 1
 
     Column(modifier = Modifier.fillMaxWidth()) {
         if (showTabs) {
+            val colors = MaterialTheme.colorScheme
             AndroidView(
                 modifier = Modifier.fillMaxWidth(),
+                update = { tabs ->
+                    tabs.setTabTextColors(colors.onSurfaceVariant.toArgb(), colors.primary.toArgb())
+                    tabs.setSelectedTabIndicatorColor(colors.primary.toArgb())
+                },
                 factory = { context ->
                     TabLayout(context).apply {
                         setBackgroundColor(android.graphics.Color.TRANSPARENT)

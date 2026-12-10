@@ -47,6 +47,9 @@ class TimetableWriteUseCase internal constructor(
     fun copyAsPersonal(event: EventItem, onResult: ((Result<Unit>) -> Unit)? = null) =
         submit(TimetableWriteOperation.CopyAsPersonal(event.id), onResult)
 
+    fun replaceTeachingOccurrence(expected: EventItem, edited: EventItem, onResult: (Result<Unit>) -> Unit) =
+        submit(TimetableWriteOperation.ReplaceTeachingOccurrence(expected, edited), onResult)
+
     fun restoreVersion(timetableId: String, versionId: String, revision: Long, onResult: (Result<Unit>) -> Unit) =
         submit(TimetableWriteOperation.RestoreVersion(timetableId, versionId, revision), onResult)
 
@@ -118,6 +121,7 @@ class TimetableWriteUseCase internal constructor(
         is TimetableWriteOperation.Add -> result.events.isEmpty()
         is TimetableWriteOperation.SetTeachingVisibility -> eventIds.isEmpty()
         is TimetableWriteOperation.CopyAsPersonal -> eventId.isBlank()
+        is TimetableWriteOperation.ReplaceTeachingOccurrence -> false
         is TimetableWriteOperation.Update -> events.isEmpty()
         is TimetableWriteOperation.Delete -> eventIds.isEmpty()
         is TimetableWriteOperation.DeleteSubjects -> subjects.isEmpty()

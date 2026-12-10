@@ -19,10 +19,12 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.livedata.observeAsState
 import androidx.compose.runtime.mutableStateOf
@@ -41,6 +43,8 @@ import androidx.compose.ui.unit.sp
 import androidx.fragment.app.Fragment
 import androidx.fragment.app.viewModels
 import cn.limpu.hita.R
+import cn.limpu.hita.data.repository.TimetableEventAccess
+import cn.limpu.hita.ui.event.add.PopupAddEvent
 import cn.limpu.hita.data.model.timetable.EventItem
 import cn.limpu.hita.data.model.timetable.TimeInDay
 import cn.limpu.hita.data.repository.EASRepository
@@ -78,41 +82,50 @@ class EventItemFragment : Fragment() {
     ): View {
         return ComposeView(requireContext()).apply {
             setContent {
-                HitaComposeTheme() {
-                    EventItemScreen(
-                        viewModel = viewModel,
-                        onSubjectClick = { event, subject ->
-                            if (requireContext() !is SubjectActivity) {
-                                ActivityUtils.startSubjectActivity(requireContext(), event.subjectId)
+                HitaComposeTheme {
+                    CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
+                        EventItemScreen(
+                            viewModel = viewModel,
+                            onSubjectClick = { event, subject ->
+                                if (requireContext() !is SubjectActivity) {
+                                    ActivityUtils.startSubjectActivity(requireContext(), event.subjectId)
+                                }
+                            },
+                            onSubjectLongClick = { subject ->
+                                CourseResourceLinker.openReadme(
+                                    context = requireContext(),
+                                    owner = viewLifecycleOwner,
+                                    courseCodeRaw = subject.code,
+                                    courseNameRaw = subject.name,
+                                    campus = hoaCampus,
+                                )
+                            },
+                            onColorPick = { _, color ->
+                                viewModel.changeSubjectColor(color)
+                            },
+                            onEdit = { event ->
+                                val manager = requireActivity().supportFragmentManager
+                                if (manager.findFragmentByTag("edit_event") == null) {
+                                    PopupAddEvent().setEditEvent(event).show(manager, "edit_event")
+                                    eventParent?.callDismiss()
+                                }
+                            },
+                            onDelete = {
+                                viewModel.delete()
+                                eventParent?.callDismiss()
+                            },
+                            onTeacherClick = { name ->
+                                ActivityUtils.startCourseResourceSearchActivity(
+                                    requireContext(),
+                                    query = name,
+                                    mode = ActivityUtils.CourseResourceMode.VIEW,
+                                )
+                            },
+                            onTeacherLongClick = { name ->
+                                ActivityUtils.startTeacherHomepageSearch(requireContext(), name)
                             }
-                        },
-                        onSubjectLongClick = { subject ->
-                            CourseResourceLinker.openReadme(
-                                context = requireContext(),
-                                owner = viewLifecycleOwner,
-                                courseCodeRaw = subject.code,
-                                courseNameRaw = subject.name,
-                                campus = hoaCampus,
-                            )
-                        },
-                        onColorPick = { _, color ->
-                            viewModel.changeSubjectColor(color)
-                        },
-                        onDelete = {
-                            viewModel.delete()
-                            eventParent?.callDismiss()
-                        },
-                        onTeacherClick = { name ->
-                            ActivityUtils.startCourseResourceSearchActivity(
-                                requireContext(),
-                                query = name,
-                                mode = ActivityUtils.CourseResourceMode.VIEW,
-                            )
-                        },
-                        onTeacherLongClick = { name ->
-                            ActivityUtils.startTeacherHomepageSearch(requireContext(), name)
-                        }
-                    )
+                        )
+                    }
                 }
             }
         }
@@ -144,6 +157,7 @@ private fun EventItemScreen(
     onSubjectClick: (EventItem, cn.limpu.hita.data.model.timetable.TermSubject) -> Unit,
     onSubjectLongClick: (cn.limpu.hita.data.model.timetable.TermSubject) -> Unit,
     onColorPick: (cn.limpu.hita.data.model.timetable.TermSubject, Int) -> Unit,
+    onEdit: (EventItem) -> Unit,
     onDelete: () -> Unit,
     onTeacherClick: (String) -> Unit,
     onTeacherLongClick: (String) -> Unit
@@ -319,13 +333,15 @@ private fun EventItemScreen(
             }
         }
 
-        if (event.isTeachingCourse()) {
-            Text(stringResource(R.string.teaching_read_only), modifier = Modifier.padding(horizontal = tokens.spacing.lg),
-                style = MaterialTheme.typography.labelMedium)
-            TextButton(onClick = { viewModel.copyAsPersonal { result ->
-                android.widget.Toast.makeText(context, if (result.isSuccess) R.string.teaching_copied else R.string.fail,
-                    android.widget.Toast.LENGTH_SHORT).show()
-            } }) { Text(stringResource(R.string.teaching_copy_as_personal)) }
+        if (TimetableEventAccess.forEvent(event) != TimetableEventAccess.READ_ONLY) {
+            if (event.isTeachingCourse()) {
+                Text(
+                    stringResource(R.string.teaching_edit_local_hint),
+                    modifier = Modifier.padding(horizontal = tokens.spacing.lg),
+                    style = MaterialTheme.typography.labelMedium,
+                )
+            }
+            TextButton(onClick = { onEdit(event) }) { Text(stringResource(R.string.menu_edit)) }
         }
         // Action buttons
         Row(
