@@ -62,7 +62,7 @@ internal object ShenzhenTrustPortalAutoLogin {
     private fun isLoginRoute(url: String): Boolean {
         val uri = runCatching { java.net.URI(url) }.getOrNull() ?: return false
         val route = uri.rawFragment.orEmpty().lowercase().removePrefix("!")
-        return route.startsWith("/login")
+        return route.substringBefore('?').trimEnd('/') == "/login"
     }
 
     /**
@@ -80,6 +80,19 @@ internal object ShenzhenTrustPortalAutoLogin {
           }
           function labelOf(element) {
             return String(element.innerText || element.textContent || '').replace(/\s+/g, '').trim();
+          }
+          var route = location.hash.slice(1).replace(/^!/, '').split('?')[0].replace(/\/$/, '');
+          if (route !== '/login') return JSON.stringify({requiresInteraction:true});
+          var challengeInputs = document.querySelectorAll(
+            'input[autocomplete="one-time-code"], input[name*="captcha" i], ' +
+              'input[name*="verify" i], input[name*="sms" i], input[name*="otp" i], ' +
+              'input[type="password"]'
+          );
+          for (var k = 0; k < challengeInputs.length; k++) {
+            var rect = challengeInputs[k].getBoundingClientRect();
+            if (rect.width > 0 && rect.height > 0) {
+              return JSON.stringify({requiresInteraction:true});
+            }
           }
           var agreement = false;
           function boxLabel(box) {

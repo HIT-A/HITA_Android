@@ -633,6 +633,7 @@ class WebViewLoginActivity : AppCompatActivity() {
                     super.onPageStarted(view, url, favicon)
                     credentialPageState.navigated()
                     shenzhenAutoAdvanceGeneration++
+                    trustPortalAutoLoginPage = null
                     if (isWeihaiUndergraduate) {
                         stopCookiePolling()
                         weihaiUndergraduateExchange?.cancel()
@@ -661,6 +662,15 @@ class WebViewLoginActivity : AppCompatActivity() {
                     logWebViewRenderMarker("page-started", view, url)
                 }
 
+                override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
+                    super.doUpdateVisitedHistory(view, url, isReload)
+                    if (config.campus != EASToken.Campus.SHENZHEN ||
+                        !WebLoginSuccessPolicy.isShenzhenTrustPortalConnected(url)
+                    ) return
+                    // The portal can change its hash route without another page-finished callback.
+                    view.post { resumeAcademicLoginAfterVpn(view, url) }
+                }
+
                 override fun onPageCommitVisible(view: WebView, url: String) {
                     super.onPageCommitVisible(view, url)
                     logWebViewRenderMarker("page-commit-visible", view, url)
@@ -679,6 +689,8 @@ class WebViewLoginActivity : AppCompatActivity() {
                 override fun onPageFinished(view: WebView, url: String) {
                     super.onPageFinished(view, url)
                     if (shenzhenDirectEntryFailed && url == CampusUrls.SHENZHEN_DIRECT_JWTS) return
+                    // A delayed callback for the previous portal can otherwise reload it over MFA.
+                    if (config.campus == EASToken.Campus.SHENZHEN && url != view.url) return
                     progressVisible = false
 
                     if (finished) {
@@ -1975,7 +1987,7 @@ class WebViewLoginActivity : AppCompatActivity() {
         // Silent renewal must walk the same VPN/portal hop; it only gives up on pages that
         // actually demand credentials (checked by the callers). The one-shot guard below keeps
         // portal <-> entry bouncing bounded.
-        if (finished || isSuccessPage(url)) return false
+        if (finished || view.url != url || isSuccessPage(url)) return false
         if (isAuthenticationPage(url) || isMfaPage(url)) return false
         // 已经在教务页时不再续跳，避免 aTrust 与教务入口来回打转。
         if (config.campus == EASToken.Campus.SHENZHEN &&
@@ -2036,15 +2048,10 @@ class WebViewLoginActivity : AppCompatActivity() {
             return false
         }
 
-        val uri = Uri.parse(url)
-        if (
-            !uri.host.equals("trust.hitsz.edu.cn", ignoreCase = true) ||
-            !uri.path.orEmpty().equals("/portal/shortcut.html", ignoreCase = true)
-        ) {
-            return false
-        }
+        if (view.url != url || !ShenzhenTrustPortalAutoLogin.shouldForceWebMode(url)) return false
 
         shenzhenForceWebModeApplied = true
+        val generation = shenzhenAutoAdvanceGeneration
         val script = """
             (function() {
               try {
@@ -2073,7 +2080,9 @@ class WebViewLoginActivity : AppCompatActivity() {
             })();
         """.trimIndent()
         view.evaluateJavascript(script) { result ->
-            if (finished) return@evaluateJavascript
+            if (finished || view.url != url || generation != shenzhenAutoAdvanceGeneration) {
+                return@evaluateJavascript
+            }
             if (result == "true") {
                 LogUtils.success("enabled aTrust force-web mode; reloading shortcut")
             } else {
@@ -2105,7 +2114,9 @@ class WebViewLoginActivity : AppCompatActivity() {
     }
 
     private fun redirectExpiredShenzhenSession(view: WebView, url: String): Boolean {
-        if (config.campus != EASToken.Campus.SHENZHEN || shenzhenReauthenticationStarted) {
+        if (config.campus != EASToken.Campus.SHENZHEN || view.url != url ||
+            shenzhenReauthenticationStarted
+        ) {
             return false
         }
         val destination = ShenzhenWebAutoLogin.reauthenticationUrl(
@@ -3095,27 +3106,30 @@ class WebViewLoginActivity : AppCompatActivity() {
     private fun autoAdvanceTrustPortalLogin(view: WebView, url: String) {
         // 直连模式走内置 SDK，不再代为推进 aTrust 门户的浏览器认证流程。
         if (shenzhenDirectMode) return
-        if (!ShenzhenTrustPortalAutoLogin.shouldAutoLogin(url)) return
-        val pageKey = url.substringBefore('#')
-        if (trustPortalAutoLoginPage == pageKey) return
-        trustPortalAutoLoginPage = pageKey
+        if (view.url != url || !ShenzhenTrustPortalAutoLogin.shouldAutoLogin(url)) return
+        if (trustPortalAutoLoginPage == url) return
+        trustPortalAutoLoginPage = url
         // 勾选协议后按钮的 disabled 是在下一个 tick 才解除的，单次注入必然撞上
         // 「按钮仍禁用」而放弃。给一个有界重试窗口，成功推进后自然离开本页。
-        advanceTrustPortalLoginAttempt(view, pageKey, attempt = 0)
+        advanceTrustPortalLoginAttempt(view, url, shenzhenAutoAdvanceGeneration, attempt = 0)
     }
 
-    private fun advanceTrustPortalLoginAttempt(view: WebView, pageKey: String, attempt: Int) {
+    private fun advanceTrustPortalLoginAttempt(view: WebView, url: String, generation: Int, attempt: Int) {
+        fun stillCurrent() = !finished && view.url == url && generation == shenzhenAutoAdvanceGeneration
+
         view.postDelayed({
-            if (finished || view.url.orEmpty().substringBefore('#') != pageKey) return@postDelayed
+            if (!stillCurrent()) return@postDelayed
             if (attempt >= TRUST_PORTAL_AUTO_LOGIN_ATTEMPTS) {
                 LogUtils.d("aTrust portal auto login gave up after $attempt attempts")
                 return@postDelayed
             }
             view.evaluateJavascript(ShenzhenTrustPortalAutoLogin.buildLoginScript()) { raw ->
-                LogUtils.d("aTrust portal auto login result: ${raw?.take(120) ?: "null"}")
-                val clicked = raw.orEmpty().contains("\"clicked\":true")
-                if (!clicked) {
-                    advanceTrustPortalLoginAttempt(view, pageKey, attempt + 1)
+                if (!stillCurrent()) return@evaluateJavascript
+                val result = runCatching { parseJavascriptJson(raw.orEmpty()) }.getOrNull()
+                if (result?.optBoolean("requiresInteraction") == true) {
+                    if (silentMode) finishWithCancelledResult()
+                } else if (result?.optBoolean("clicked") != true) {
+                    advanceTrustPortalLoginAttempt(view, url, generation, attempt + 1)
                 }
             }
         }, TRUST_PORTAL_AUTO_LOGIN_DELAY_MS)

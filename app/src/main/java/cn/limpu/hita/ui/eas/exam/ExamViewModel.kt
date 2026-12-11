@@ -22,6 +22,7 @@ import cn.limpu.hita.data.source.preference.ExamMemoStore
 import cn.limpu.hita.ui.eas.EASViewModel
 import cn.limpu.hita.ui.eas.TermQueryLiveData
 import cn.limpu.hita.ui.eas.TermSelectionDisplaySource
+import cn.limpu.hita.ui.eas.requiresAcademicLogin
 import cn.limpu.hita.ui.eas.sameTermKey
 import cn.limpu.hita.utils.LogUtils
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -188,11 +189,12 @@ class ExamViewModel internal constructor(
                     }
                     rawExamLiveData.value = mergeExamDataState(lastRemoteExams, examMemoStore.getAll(), result)
                 }
-                DataState.STATE.FETCH_FAILED, DataState.STATE.NOT_LOGGED_IN -> {
+                DataState.STATE.FETCH_FAILED, DataState.STATE.NOT_LOGGED_IN, DataState.STATE.TOKEN_INVALID -> {
                     rawExamLiveData.value = mergeExamDataState(lastRemoteExams, examMemoStore.getAll(), result).apply {
                         // 还有旧数据可看时只标记「数据是旧的」，页面提示刷新失败但仍展示列表。
-                        if (state == DataState.STATE.SUCCESS && lastRemoteExams.isNotEmpty()) {
-                            setStale(lastRemoteFetchedAtMillis, result.message)
+                        setRetryState(result.state)
+                        if (lastRemoteFetchedAtMillis != null) {
+                            setFromCache(true).setStale(lastRemoteFetchedAtMillis, result.message)
                         }
                     }
                 }
@@ -259,14 +261,27 @@ class ExamViewModel internal constructor(
             memoUpdatePosted = false
             // Memo edits remain independent of remote cancellation. Compute at delivery so an
             // earlier queued query cannot be overwritten by an old remote-list snapshot.
-            rawExamLiveData.value = mergeExamDataState(lastRemoteExams, examMemoStore.getAll(), null)
+            val current = rawExamLiveData.value
+            rawExamLiveData.value = DataState(
+                ExamMemoCodec.merge(lastRemoteExams, examMemoStore.getAll()),
+                current?.state?.takeUnless { it == DataState.STATE.LOADING }
+                    ?: DataState.STATE.SUCCESS,
+            ).apply {
+                message = current?.message
+                if (current != null) {
+                    fromCache = current.fromCache
+                    cachedAtMillis = current.cachedAtMillis
+                    refreshFailed = current.refreshFailed
+                    stateRetried = current.stateRetried
+                }
+            }
         }
     }
 
     private fun publishFilteredExamState() {
         val state = rawExamLiveData.value ?: return
         val data = state.data
-        if (state.state != DataState.STATE.SUCCESS || data.isNullOrEmpty()) {
+        if (data.isNullOrEmpty()) {
             examInfoLiveData.value = state
             return
         }
@@ -388,8 +403,8 @@ internal fun mergeExamDataState(
     remoteState: DataState<List<ExamItem>>?
 ): DataState<List<ExamItem>> {
     val merged = ExamMemoCodec.merge(remoteExams, memoExams)
-    if (remoteState?.state == DataState.STATE.NOT_LOGGED_IN) {
-        return DataState(merged, DataState.STATE.NOT_LOGGED_IN).apply {
+    if (remoteState?.requiresAcademicLogin() == true) {
+        return DataState(merged, remoteState.state).apply {
             message = remoteState.message
         }
     }

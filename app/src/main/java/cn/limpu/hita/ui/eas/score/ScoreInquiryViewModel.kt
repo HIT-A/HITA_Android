@@ -21,6 +21,7 @@ import cn.limpu.hita.data.repository.EASRepository
 import cn.limpu.hita.data.source.web.service.EASService
 import cn.limpu.hita.ui.eas.EASViewModel
 import cn.limpu.hita.ui.eas.TermQueryLiveData
+import cn.limpu.hita.ui.eas.academicRefreshFailure
 import cn.limpu.hita.ui.eas.mapTerms
 import cn.limpu.hita.ui.eas.TermSelectionDisplay
 import cn.limpu.hita.ui.eas.TermSelectionDisplaySource
@@ -48,6 +49,8 @@ class ScoreInquiryViewModel @Inject constructor(
     /**
      * LiveData区
      */
+    private var termScope = easRepo.querySessions.value
+    private var refreshScoresAfterTermLoad = false
     private val termQueries = TermQueryLiveData(viewModelScope, easRepo.querySessions,
         createRequest = { easRepo.createTermQueryRequest() },
         transform = { session, state -> state.mapTerms {
@@ -60,18 +63,31 @@ class ScoreInquiryViewModel @Inject constructor(
             }
         } },
         onSessionChanged = {
-            savedStateHandle.remove<String>(STATE_SELECTED_TERM_ID)
-            savedStateHandle.remove<String>(STATE_SELECTED_TERM_YEAR)
-            savedStateHandle.remove<String>(STATE_SELECTED_TERM_CODE)
+            val current = easRepo.querySessions.value
+            if (current.campus != termScope.campus || current.ownerKey != termScope.ownerKey ||
+                current.studentType != termScope.studentType
+            ) {
+                savedStateHandle.remove<String>(STATE_SELECTED_TERM_ID)
+                savedStateHandle.remove<String>(STATE_SELECTED_TERM_YEAR)
+                savedStateHandle.remove<String>(STATE_SELECTED_TERM_CODE)
+                savedStateHandle.remove<String>(STATE_START_YEAR)
+                savedStateHandle.remove<String>(STATE_START_CODE)
+            }
+            termScope = current
             selectedTermLiveData.value = null
-            savedStateHandle.remove<String>(STATE_START_YEAR)
-            savedStateHandle.remove<String>(STATE_START_CODE)
             scoreTermOptions = emptyList()
             selectedTermDisplay.updateOptions(emptyList())
             selectedStartTermDisplay.value = null
             selectedTerms.value = emptyList()
         },
-        onResult = { _, state -> if (state.state == DataState.STATE.SUCCESS) reconcileTerms(state.data.orEmpty()) },
+        onResult = { _, state ->
+            if (state.state == DataState.STATE.SUCCESS) {
+                val previous = selectedTerms.value
+                reconcileTerms(state.data.orEmpty())
+                if (refreshScoresAfterTermLoad && selectedTerms.value === previous) retryCurrentQuery()
+                refreshScoresAfterTermLoad = false
+            }
+        },
     )
     val termsLiveData: LiveData<DataState<List<TermItem>>> = termQueries
 
@@ -145,6 +161,13 @@ class ScoreInquiryViewModel @Inject constructor(
      */
     fun startRefresh() {
         termQueries.refresh()
+    }
+
+    fun refreshGrades() {
+        if (academicRefreshFailure(termsLiveData.value) != null || !retryCurrentQuery()) {
+            refreshScoresAfterTermLoad = true
+            startRefresh()
+        }
     }
 
     fun reconcileTerms(terms: List<TermItem>) {

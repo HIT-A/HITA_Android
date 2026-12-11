@@ -42,12 +42,10 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.livedata.observeAsState
 import androidx.compose.runtime.mutableStateOf
@@ -73,13 +71,13 @@ import cn.limpu.hita.R
 import cn.limpu.hita.data.analytics.UsageAnalyticsClient
 import cn.limpu.hita.data.analytics.UsageAnalyticsEvent
 import cn.limpu.hita.data.model.eas.ExamItem
-import cn.limpu.hita.data.model.eas.EASToken
 import cn.limpu.hita.data.model.eas.TermItem
 import cn.limpu.hita.ui.base.ComposeViewBinding
 import cn.limpu.hita.ui.design.HitaComposeTheme
 import cn.limpu.hita.ui.design.HitaTheme
-import cn.limpu.hita.ui.design.StaleDataBanner
+import cn.limpu.hita.ui.eas.AcademicRefreshFeedback
 import cn.limpu.hita.ui.eas.EASActivity
+import cn.limpu.hita.ui.eas.academicRefreshFailure
 import cn.limpu.hita.utils.TermNameFormatter
 import cn.limpu.hita.utils.TermUtils
 import com.limpu.style.widgets.PopUpCheckableList
@@ -134,19 +132,8 @@ class ExamActivity : EASActivity<ExamViewModel, ComposeViewBinding>() {
                 "ExamActivity"
             )
             isRefreshing = it.state == DataState.STATE.LOADING
-            if (it.state == DataState.STATE.SUCCESS) {
-                showEmpty = it.data.isNullOrEmpty()
-                resetSessionRetryState()
-            } else if (it.state == DataState.STATE.NOT_LOGGED_IN) {
-                if (!handleSessionExpired {
-                        refresh()
-                        true
-                    }) {
-                    showEmpty = true
-                }
-            } else {
-                showEmpty = true
-            }
+            showEmpty = it.data.isNullOrEmpty()
+            recoverAcademicSession(it)
         }
     }
 
@@ -160,7 +147,6 @@ class ExamActivity : EASActivity<ExamViewModel, ComposeViewBinding>() {
         bindLiveData()
         viewModel.selectedExamTypeLiveData.value = ExamViewModel.ExamType.ALL
         (binding.root as ComposeView).setContent {
-            val session by easRepository.querySessions.collectAsState()
             HitaComposeTheme() {
                 ExamScreen(
                     viewModel = viewModel,
@@ -171,7 +157,7 @@ class ExamActivity : EASActivity<ExamViewModel, ComposeViewBinding>() {
                     getDisplayTermName = ::getDisplayTermName,
                     onBack = { onBackPressedDispatcher.onBackPressed() },
                     onRefresh = { refresh() },
-                    onRelogin = if (session.campus == EASToken.Campus.BENBU) ::launchCurrentWebLogin else null,
+                    onRelogin = ::launchCurrentWebLogin,
                     onPickTerm = { pickTerm() },
                     onPickExamType = { pickExamType() },
                     onImportAll = { pickExamImportTarget { importAllExams(it) } },
@@ -431,7 +417,7 @@ private fun ExamScreen(
     getDisplayTermName: (TermItem) -> String,
     onBack: () -> Unit,
     onRefresh: () -> Unit,
-    onRelogin: (() -> Unit)?,
+    onRelogin: () -> Unit,
     onPickTerm: () -> Unit,
     onPickExamType: () -> Unit,
     onImportAll: () -> Unit,
@@ -444,7 +430,7 @@ private fun ExamScreen(
     val selectedTerm = selectedTermDisplay?.toTermItem()
     val selectedExamType by viewModel.selectedExamTypeLiveData.observeAsState()
     val examState by viewModel.examInfoLiveData.observeAsState()
-    val remoteRefreshFailed by viewModel.remoteRefreshFailed.observeAsState(false)
+    val refreshFailure = academicRefreshFailure(examState)
     val exams = examState?.data.orEmpty()
 
     Column(
@@ -518,9 +504,8 @@ private fun ExamScreen(
             onPickExamType = onPickExamType,
             onImportAll = onImportAll
         )
-        if (examState?.refreshFailed == true && exams.isNotEmpty() && !isRefreshing) {
-            // 刷新失败但还有上次的考试可看：只加一条提示，不挡住列表。
-            StaleDataBanner(cachedAtMillis = examState?.cachedAtMillis, onRetry = onRefresh)
+        if (refreshFailure != null && !isRefreshing) {
+            AcademicRefreshFeedback(refreshFailure, onRefresh, onRelogin)
         } else {
             examState?.message?.takeIf { it.isNotBlank() }?.let { message ->
                 Text(
@@ -530,16 +515,10 @@ private fun ExamScreen(
                 )
             }
         }
-        if (!isRefreshing && onRelogin != null &&
-            (remoteRefreshFailed || examState?.state == DataState.STATE.FETCH_FAILED ||
-                examState?.state == DataState.STATE.NOT_LOGGED_IN)
-        ) {
-            TextButton(modifier = Modifier.padding(horizontal = tokens.spacing.lg), onClick = onRelogin) {
-                Text(stringResource(R.string.eas_relogin_entry))
-            }
-        }
         Box(modifier = Modifier.fillMaxSize()) {
-            if (showEmpty && exams.isEmpty() && !isRefreshing && examState?.state == DataState.STATE.SUCCESS) {
+            if (showEmpty && exams.isEmpty() && !isRefreshing && refreshFailure == null &&
+                examState?.state == DataState.STATE.SUCCESS
+            ) {
                 EmptyExamView(modifier = Modifier.align(Alignment.TopCenter))
             }
             if (exams.isNotEmpty()) {

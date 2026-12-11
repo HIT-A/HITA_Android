@@ -2,6 +2,7 @@ package cn.limpu.hita.ui.eas
 
 import android.app.Activity
 import android.content.Intent
+import android.os.Bundle
 import androidx.viewbinding.ViewBinding
 import com.limpu.component.data.DataState
 import cn.limpu.hita.data.model.eas.EASToken
@@ -22,6 +23,8 @@ abstract class EASActivity<T : EASViewModel, V : ViewBinding> : HiltBaseActivity
     companion object {
         private const val REQUEST_CODE_SILENT_RELOGIN = 10001
         private const val REQUEST_CODE_DIRECT_WEB_LOGIN = 10002
+        private const val STATE_WAITING_FOR_WEB_LOGIN = "eas.waitingForWebLogin"
+        private const val STATE_SILENT_LOGIN_ATTEMPTED = "eas.silentLoginAttempted"
     }
 
     @Inject
@@ -29,6 +32,21 @@ abstract class EASActivity<T : EASViewModel, V : ViewBinding> : HiltBaseActivity
 
     protected abstract val viewModel: T
     private val sessionRecovery = EasSessionRecoveryState()
+    private var waitingForWebLogin = false
+    private var verifyingWebSession = false
+    private var silentLoginAttempted = false
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        waitingForWebLogin = savedInstanceState?.getBoolean(STATE_WAITING_FOR_WEB_LOGIN) == true
+        silentLoginAttempted = savedInstanceState?.getBoolean(STATE_SILENT_LOGIN_ATTEMPTED) == true
+        super.onCreate(savedInstanceState)
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBoolean(STATE_WAITING_FOR_WEB_LOGIN, waitingForWebLogin)
+        outState.putBoolean(STATE_SILENT_LOGIN_ATTEMPTED, silentLoginAttempted)
+    }
 
     protected open fun shouldRefreshOnStart(): Boolean = true
 
@@ -41,7 +59,9 @@ abstract class EASActivity<T : EASViewModel, V : ViewBinding> : HiltBaseActivity
         val recoveringOnEntry = sessionRecovery.isRecovering
         super.onStart()
         // The login result owns the retry when returning from the authentication WebView.
-        if (recoveringOnEntry || sessionRecovery.isRecovering) return
+        if (recoveringOnEntry || sessionRecovery.isRecovering ||
+            waitingForWebLogin || verifyingWebSession
+        ) return
         if (shouldRefreshOnStart()) {
             refresh()
         }
@@ -96,6 +116,21 @@ abstract class EASActivity<T : EASViewModel, V : ViewBinding> : HiltBaseActivity
         sessionRecovery.querySucceeded()
     }
 
+    protected fun recoverAcademicSession(state: DataState<*>) {
+        if (!state.requiresAcademicLogin()) return
+        easRepository.markSessionExpired()
+        if (silentLoginAttempted || waitingForWebLogin || verifyingWebSession ||
+            easRepository.cacheOwnerKey() == null ||
+            !getSharedPreferences("user_agreement", MODE_PRIVATE).getBoolean("accepted", false)
+        ) return
+
+        // A silent attempt can restore an existing session. Interactive verification stays
+        // on the explicit relogin path, so cancelling never opens a second login window.
+        silentLoginAttempted = true
+        val token = easRepository.getEasToken()
+        launchDirectWebLogin(token.campus, token.stutype, silent = true)
+    }
+
     /**
      * 直接打开教务网页登录，不经过账号/校区选择弹窗。
      *
@@ -103,8 +138,15 @@ abstract class EASActivity<T : EASViewModel, V : ViewBinding> : HiltBaseActivity
      * 弹一个让用户再选一次校区的 BottomSheet 纯属多余。校区与学历取自已登录身份，
      * 登录成功后再把 cookie 交给 `PopUpLoginEAS.startCookieLogin` 同一套落库逻辑。
      */
-    protected fun launchDirectWebLogin(campus: EASToken.Campus, studentType: EASToken.TYPE) {
+    protected fun launchDirectWebLogin(
+        campus: EASToken.Campus,
+        studentType: EASToken.TYPE,
+        silent: Boolean = false,
+    ) {
+        if (waitingForWebLogin || verifyingWebSession || sessionRecovery.isRecovering) return
+        waitingForWebLogin = true
         val intent = Intent(this, WebViewLoginActivity::class.java).apply {
+            putExtra(WebViewLoginActivity.EXTRA_SILENT_MODE, silent)
             putExtra(WebViewLoginActivity.EXTRA_CAMPUS, campus.name)
             putExtra(
                 WebViewLoginActivity.EXTRA_STUDENT_TYPE,
@@ -133,6 +175,7 @@ abstract class EASActivity<T : EASViewModel, V : ViewBinding> : HiltBaseActivity
         }
 
         if (requestCode == REQUEST_CODE_DIRECT_WEB_LOGIN) {
+            waitingForWebLogin = false
             if (resultCode != Activity.RESULT_OK || data == null) return
             // 网页登录已把 cookie 交回来；落库交给宿主页面自己的 refresh 触发校验，
             // 这里只负责把 Web 会话写进 token，失败时下一次 refresh 会再次提示。
@@ -144,21 +187,25 @@ abstract class EASActivity<T : EASViewModel, V : ViewBinding> : HiltBaseActivity
                 data.getStringExtra(WebViewLoginActivity.EXTRA_STUDENT_TYPE) ==
                 ShenzhenWebAutoLogin.POSTGRAD
             ) EASToken.TYPE.GRAD else EASToken.TYPE.UNDERGRAD
-            easRepository.loginWithWebSession(
+            verifyingWebSession = true
+            val loginResult = easRepository.loginWithWebSession(
                 cookiesJson = cookiesJson,
                 webBaseUrl = data.getStringExtra("web_base_url"),
                 electronicExpToken = data.getStringExtra("electronic_exp_token"),
                 campus = campus,
                 studentType = studentType,
-            ).observe(this) { state ->
-                if (state.state == DataState.STATE.NOTHING) return@observe
+            )
+            loginResult.observe(this) { state ->
+                if (state.state == DataState.STATE.NOTHING || state.state == DataState.STATE.LOADING) {
+                    return@observe
+                }
+                loginResult.removeObservers(this)
+                verifyingWebSession = false
                 if (state.state == DataState.STATE.SUCCESS && state.data == true) {
                     easRepository.clearSessionExpired()
-                    sessionRecovery.loginSucceeded()
                     refresh()
                 } else {
-                    LogUtils.e("direct web login failed: ${state.message}")
-                    sessionRecovery.cancel()
+                    LogUtils.w("direct web login failed: state=${state.state}")
                 }
             }
         }

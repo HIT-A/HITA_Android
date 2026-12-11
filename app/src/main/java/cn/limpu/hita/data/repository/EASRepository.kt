@@ -839,6 +839,9 @@ class EASRepository @Inject internal constructor(
                 ensureTicket()
                 emit(DataState(cached, DataState.STATE.SUCCESS).setFromCache(true).apply {
                     this.cachedAtMillis = cachedAt
+                    if (!session.loggedIn) {
+                        setStale(cachedAt, null).setRetryState(DataState.STATE.NOT_LOGGED_IN)
+                    }
                 })
             }
 
@@ -881,7 +884,7 @@ class EASRepository @Inject internal constructor(
                         ensureTicket()
                         emit(DataState(cached, DataState.STATE.SUCCESS).setFromCache(true).apply {
                             this.cachedAtMillis = cachedAt
-                            setStale(cachedAt, state.message)
+                            setStale(cachedAt, state.message).setRetryState(state.state)
                         })
                     } else if (cached == null && !emittedRemote) {
                         ensureTicket()

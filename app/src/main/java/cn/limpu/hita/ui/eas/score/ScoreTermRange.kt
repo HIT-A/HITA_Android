@@ -5,6 +5,7 @@ import cn.limpu.hita.data.model.eas.ScoreQueryResult
 import cn.limpu.hita.data.model.eas.ScoreSummary
 import cn.limpu.hita.data.model.eas.ScoreSummaryScope
 import cn.limpu.hita.data.model.eas.TermItem
+import cn.limpu.hita.ui.eas.requiresAcademicLogin
 import cn.limpu.hita.ui.eas.sameTermKey
 import com.google.gson.Gson
 import com.limpu.component.data.DataState
@@ -58,6 +59,7 @@ internal fun queryScoreTerms(
         val seenInOtherResponses = mutableSetOf<String>()
         var officialSummary: ScoreSummary? = null
         var stale: DataState<ScoreQueryResult>? = null
+        var requiresLogin = false
 
         // Each call retains the existing per-term cache and session checks.
         for (term in terms) {
@@ -68,7 +70,8 @@ internal fun queryScoreTerms(
             if (result.state != DataState.STATE.SUCCESS || data == null) {
                 val failure = result.state.takeUnless { it == DataState.STATE.SUCCESS }
                     ?: DataState.STATE.FETCH_FAILED
-                emit(DataState(failure, result.message))
+                val reason = if (requiresLogin) DataState.STATE.NOT_LOGGED_IN else failure
+                emit(DataState(reason, result.message))
                 return@flow
             }
             // Some teaching systems return the same dated record for more than one query.
@@ -84,6 +87,9 @@ internal fun queryScoreTerms(
             if (officialSummary == null && data.summary?.scope == ScoreSummaryScope.CUMULATIVE) {
                 officialSummary = data.summary
             }
+            if (result.requiresAcademicLogin()) {
+                requiresLogin = true
+            }
             if (result.refreshFailed && (stale == null ||
                     (result.cachedAtMillis ?: Long.MAX_VALUE) < (stale.cachedAtMillis ?: Long.MAX_VALUE))
             ) {
@@ -91,7 +97,10 @@ internal fun queryScoreTerms(
             }
         }
         emit(DataState(ScoreQueryResult(rows, officialSummary)).apply {
-            stale?.let { setFromCache(true).setStale(it.cachedAtMillis, it.message) }
+            stale?.let {
+                setFromCache(true).setStale(it.cachedAtMillis, it.message)
+            }
+            if (requiresLogin) setRetryState(DataState.STATE.NOT_LOGGED_IN)
         })
     }
 }

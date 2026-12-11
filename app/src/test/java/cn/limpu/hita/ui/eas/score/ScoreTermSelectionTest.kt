@@ -6,10 +6,14 @@ import cn.limpu.hita.data.model.eas.ScoreSummary
 import cn.limpu.hita.data.model.eas.ScoreSummaryScope
 import cn.limpu.hita.data.model.eas.TermItem
 import com.limpu.component.data.DataState
+import cn.limpu.hita.ui.eas.academicRefreshFailure
+import cn.limpu.hita.ui.eas.requiresAcademicLogin
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ScoreTermSelectionTest {
@@ -80,6 +84,28 @@ class ScoreTermSelectionTest {
 
         assertEquals(listOf(DataState.STATE.LOADING, DataState.STATE.NOT_LOGGED_IN), states.map { it.state })
         assertEquals(null, states.last().data)
+    }
+
+    @Test
+    fun `range keeps the oldest cache time and prioritizes reauthentication`() = runBlocking {
+        val spring = term("2025-2026", "2")
+        val autumn = term("2025-2026", "1")
+        val results = queryScoreTerms(listOf(spring, autumn)) { selected ->
+            val state = DataState(ScoreQueryResult(listOf(score(selected.id))))
+            flowOf(if (selected == spring) {
+                state.setStale(200L).setRetryState(DataState.STATE.TOKEN_INVALID)
+            } else {
+                state.setStale(100L).setRetryState(DataState.STATE.FETCH_FAILED)
+            })
+        }.toList()
+
+        val cached = results.last()
+        assertEquals(2, cached.data?.items?.size)
+        assertEquals(100L, cached.cachedAtMillis)
+        assertTrue(cached.requiresAcademicLogin())
+        val networkError = DataState<String>(DataState.STATE.FETCH_FAILED, "offline")
+        assertFalse(networkError.requiresAcademicLogin())
+        assertEquals(cached, academicRefreshFailure(networkError, cached))
     }
 
     private fun score(term: String) = CourseScoreItem().apply {

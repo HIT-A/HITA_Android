@@ -85,7 +85,7 @@ class ShenzhenExamQueryContractTest : ExamQueryContractHarness() {
     }
 
     @Test
-    fun apiExpiredResponsesReturnNotLoggedInWithoutReloginOrWebFallback() {
+    fun apiExpiredResponsesWithoutWebSessionReturnNotLoggedIn() {
         val replies = listOf(
             { json("{}", 401) },
             { json("{}", 403) },
@@ -94,7 +94,7 @@ class ShenzhenExamQueryContractTest : ExamQueryContractHarness() {
         )
         replies.forEach { reply ->
             apiResponse = { reply() }
-            val state = awaitState { source.getExamItems(apiToken().apply { webCookies["SESSION"] = "local-web-session" }, term) }
+            val state = awaitState { source.getExamItems(apiToken(), term) }
             assertEquals(DataState.STATE.NOT_LOGGED_IN, state.state)
             assertEquals("深圳教务会话已失效", state.message)
             assertNull(state.data)
@@ -103,6 +103,22 @@ class ShenzhenExamQueryContractTest : ExamQueryContractHarness() {
         assertEquals(0, refreshCount.get())
         assertEquals(0, credentialLookups.get())
         assertTrue(webRequests.isEmpty())
+    }
+
+    @Test
+    fun expiredApiTokenReusesTheExistingWebSession() {
+        val token = apiToken().apply { webCookies["SESSION"] = "local-web-session" }
+        apiResponse = { json("{}", 401) }
+        webResponse = { json("""{"list":[{"kcmc":"课程甲","ksrq":"2026-11-03","ksjtsj":"09:00-11:00"}]}""") }
+
+        val state = awaitState { source.getExamItems(token, term) }
+
+        assertEquals(DataState.STATE.SUCCESS, state.state)
+        assertEquals(listOf("课程甲"), state.data.orEmpty().map { it.courseName })
+        assertEquals(1, apiRequests.size)
+        assertEquals(1, webRequests.size)
+        assertEquals(null, webRequests.single().getHeader("authorization"))
+        assertEquals(0, credentialLookups.get())
     }
 
     @Test

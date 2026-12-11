@@ -305,17 +305,26 @@ internal class EASShenzhenRepository(
         cacheKey: String,
         payloadType: Type,
         canRefreshRemotely: Boolean,
+        acceptGradeUpdate: Boolean = false,
         remote: () -> LiveData<DataState<T>>,
     ): LiveData<DataState<T>> {
         val result = MediatorLiveData<DataState<T>>()
+        val cacheRevision = AtomicLong()
+        fun isCurrent(): Boolean {
+            val current = querySessionState.current()
+            return (scope == current || acceptGradeUpdate && scope.copy(grade = current.grade) == current) &&
+                !queryCoordinator.hasPendingCleanup(ownerKey)
+        }
+
         var cachedState: DataState<T>? = null
         thread(name = "eas-page-cache-load") {
-            val canRead = queryCoordinator.cleanOwnerSync(ownerKey, scoreCacheDao) && scope == querySessionState.current()
+            val canRead = queryCoordinator.cleanOwnerSync(ownerKey, scoreCacheDao) && isCurrent()
             val entity = if (canRead) scoreCacheDao.getDetailSync(ownerKey, cacheKey) else null
             val cached = entity?.let { row ->
                 runCatching { gson.fromJson<T>(row.payloadJson, payloadType) }.getOrNull()
                     ?.let { payload -> payload to row.cachedAt }
             }
+            if (!isCurrent()) return@thread
             cached?.let { (payload, cachedAt) ->
                 val state = DataState(payload, DataState.STATE.SUCCESS)
                     .setFromCache(true)
@@ -344,16 +353,17 @@ internal class EASShenzhenRepository(
             }
 
             Handler(Looper.getMainLooper()).post {
-                if (scope != querySessionState.current()) return@post
+                if (!isCurrent()) return@post
                 val remoteSource = remote()
                 result.addSource(remoteSource) { state ->
-                    if (scope != querySessionState.current()) return@addSource
+                    if (!isCurrent()) return@addSource
                     if (state.state == DataState.STATE.SUCCESS && state.data != null) {
                         result.value = state
+                        val revision = cacheRevision.incrementAndGet()
                         thread(name = "score-detail-cache-save") {
                             if (queryCoordinator.cleanOwnerSync(ownerKey, scoreCacheDao)) {
                                 saveScoreDetailCache(ownerKey, cacheKey, state.data!!) {
-                                    scope == querySessionState.current() && !queryCoordinator.hasPendingCleanup(ownerKey)
+                                    isCurrent() && cacheRevision.get() == revision
                                 }
                             }
                         }
@@ -440,6 +450,7 @@ internal class EASShenzhenRepository(
             cacheKey = "credit-progress:${term?.id ?: "current"}",
             payloadType = ShenzhenCreditProgress::class.java,
             canRefreshRemotely = token.isLogin(),
+            acceptGradeUpdate = true,
             remote = {
                 shenzhenService.getShenzhenCreditProgress(
                     token,

@@ -49,6 +49,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 
 internal object ShenzhenSelectedCourseIdentityParser {
@@ -1733,23 +1734,7 @@ internal class ShenzhenAcademicWebSource(
     ): Flow<DataState<ScoreQueryResult>> = flow {
         try {
             if (token.accessToken.isNullOrBlank() && token.hasShenzhenWebSession()) {
-                val itemsState = getPersonalScoresOnce(term, token, testType)
-                if (itemsState.state != DataState.STATE.SUCCESS || itemsState.data == null) {
-                    emit(DataState<ScoreQueryResult>(itemsState.state, itemsState.message))
-                    return@flow
-                }
-                val items = itemsState.data.orEmpty()
-                var latest = ScoreQueryResult(items)
-                emit(DataState(latest, DataState.STATE.SUCCESS))
-                currentCoroutineContext().ensureActive()
-                when (val official = withContext(Dispatchers.IO) { fetchOfficialWebScoreSummary(term, token) }) {
-                    is OfficialWebScoreSummaryResult.Available -> {
-                        latest = ScoreQueryResult(items, official.summary)
-                        emit(DataState(latest, DataState.STATE.SUCCESS))
-                    }
-                    OfficialWebScoreSummaryResult.AuthExpired -> emit(ScoreQueryStatePolicy.sessionExpired(latest))
-                    OfficialWebScoreSummaryResult.Unavailable -> Unit
-                }
+                emitAll(webScoreStates(term, token, testType))
                 return@flow
             }
 
@@ -1765,7 +1750,11 @@ internal class ShenzhenAcademicWebSource(
         }
         val json = JsonUtils.getJsonObject(response.body())
         if (isAuthExpiredResponse(response) || isAuthExpiredJson(json)) {
-            emit(DataState(DataState.STATE.NOT_LOGGED_IN))
+            if (token.hasShenzhenWebSession()) {
+                emitAll(webScoreStates(term, token, testType))
+            } else {
+                emit(DataState(DataState.STATE.NOT_LOGGED_IN))
+            }
             return@flow
         }
         if (response.statusCode() != 200) {
@@ -1815,6 +1804,27 @@ internal class ShenzhenAcademicWebSource(
             throw cancelled
         } catch (error: Exception) {
             emit(DataState(DataState.STATE.FETCH_FAILED, error.message))
+        }
+    }
+
+    private fun webScoreStates(
+        term: TermItem,
+        token: EASToken,
+        testType: EASService.TestType,
+    ): Flow<DataState<ScoreQueryResult>> = flow {
+        val fetched = withContext(Dispatchers.IO) { fetchShenzhenWebScoreItems(term, token, testType) }
+        if (fetched.authExpired) {
+            emit(DataState(DataState.STATE.NOT_LOGGED_IN, "深圳 Web 会话已失效"))
+            return@flow
+        }
+        val scores = ScoreQueryResult(fetched.items)
+        emit(DataState(scores))
+        when (val official = withContext(Dispatchers.IO) { fetchOfficialWebScoreSummary(term, token) }) {
+            is OfficialWebScoreSummaryResult.Available ->
+                emit(DataState(scores.copy(summary = official.summary)))
+            OfficialWebScoreSummaryResult.AuthExpired ->
+                emit(ScoreQueryStatePolicy.sessionExpired(scores))
+            OfficialWebScoreSummaryResult.Unavailable -> Unit
         }
     }
 

@@ -121,6 +121,8 @@ class PopUpLoginEAS : BottomSheetDialogFragment() {
         super.onSaveInstanceState(outState)
         outState.putString("selected_student_type", selectedStudentType.name)
         outState.putString("pending_web_campus", pendingWebViewCampus?.name)
+        outState.putBoolean("auto_web_triggered", autoLaunchTriggered)
+        outState.putBoolean("silent_web_tried", silentWebLoginTried)
     }
 
     override fun onCreateView(
@@ -132,6 +134,10 @@ class PopUpLoginEAS : BottomSheetDialogFragment() {
             selectedStudentType = savedInstanceState?.getString("selected_student_type")
                 ?.let { runCatching { EASToken.TYPE.valueOf(it) }.getOrNull() }
                 ?: viewModel.easRepo.getEasToken().stutype
+            if (savedInstanceState != null) {
+                autoLaunchTriggered = savedInstanceState.getBoolean("auto_web_triggered")
+                silentWebLoginTried = savedInstanceState.getBoolean("silent_web_tried")
+            }
             if (pendingWebViewCampus == null) {
                 pendingWebViewCampus = savedInstanceState?.getString("pending_web_campus")
                     ?.let { runCatching { EASToken.Campus.valueOf(it) }.getOrNull() }
@@ -172,7 +178,7 @@ class PopUpLoginEAS : BottomSheetDialogFragment() {
                             launchCampusWebLogin(campus, silentMode = false, webViewLauncher)
                         },
                         onAutoLaunch = { campus ->
-                            if (!autoLaunchTriggered && autoLaunchWebLogin &&
+                            if (!autoLaunchTriggered && pendingWebViewCampus == null && autoLaunchWebLogin &&
                                 campus in setOf(
                                     EASToken.Campus.BENBU,
                                     EASToken.Campus.WEIHAI,
@@ -224,6 +230,7 @@ class PopUpLoginEAS : BottomSheetDialogFragment() {
         silentMode: Boolean,
         launcher: androidx.activity.result.ActivityResultLauncher<Intent>
     ) {
+        if (pendingWebViewCampus != null) return
         pendingWebViewCampus = campus
         loginInProgress = true
         launcher.launch(

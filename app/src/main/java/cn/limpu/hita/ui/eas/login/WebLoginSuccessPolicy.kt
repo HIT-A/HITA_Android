@@ -127,12 +127,21 @@ internal object WebLoginSuccessPolicy {
         val route = uri.rawFragment.orEmpty().lowercase().removePrefix("!")
         return route.startsWith("/login") ||
             route.startsWith("/down_client") ||
-            route.startsWith("/app_center/auth")
+            route.startsWith("/app_center/auth") ||
+            route.split('/', '?').any { it in setOf(
+                "auth", "authenticate", "captcha", "mfa", "reauth", "reauthcheck",
+                "secondauth", "sms", "verify", "verification", "otp",
+            ) }
     }
 
-    /** 门户页且已不在认证/下载引导上：aTrust 已放行，可以续跳教务。 */
-    fun isShenzhenTrustPortalConnected(url: String): Boolean =
-        isShenzhenTrustPortal(url) && !isShenzhenTrustPortalAuthPage(url)
+    /** 只有已知的门户首页可作为继续访问教务的信号。 */
+    fun isShenzhenTrustPortalConnected(url: String): Boolean {
+        if (!isShenzhenTrustPortal(url) || isShenzhenTrustPortalAuthPage(url)) return false
+        val uri = runCatching { URI(url) }.getOrNull() ?: return false
+        val route = uri.rawFragment.orEmpty().substringBefore('?').removePrefix("!").trimEnd('/').lowercase()
+        return route in setOf("/service", "/user_info") ||
+            (route.isEmpty() && uri.path.orEmpty().trimEnd('/').lowercase() == "/portal/index")
+    }
 
     /**
      * 深圳教务代理的"会话失活"页面：`/session/invalid`、`/authentication/require`。

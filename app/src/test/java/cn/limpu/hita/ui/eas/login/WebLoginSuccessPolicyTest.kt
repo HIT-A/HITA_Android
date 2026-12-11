@@ -170,6 +170,9 @@ class WebLoginSuccessPolicyTest {
             "https://trust.hitsz.edu.cn/portal/#!/login",
             "https://trust.hitsz.edu.cn/portal/#/down_client_mobile",
             "https://trust.hitsz.edu.cn/portal/#/app_center/auth",
+            "https://trust.hitsz.edu.cn/portal/#/login/verify",
+            "https://trust.hitsz.edu.cn/portal/#/mfa?method=sms",
+            "https://trust.hitsz.edu.cn/portal/#!/verify",
         )) {
             assertTrue("portal: $url", WebLoginSuccessPolicy.isShenzhenTrustPortal(url))
             assertTrue("auth page: $url", WebLoginSuccessPolicy.isShenzhenTrustPortalAuthPage(url))
@@ -188,6 +191,15 @@ class WebLoginSuccessPolicyTest {
         }
     }
 
+    @Test fun `unrecognized portal routes do not restart academic login`() {
+        for (url in listOf(
+            "https://trust.hitsz.edu.cn/portal/",
+            "https://trust.hitsz.edu.cn/portal/#/waiting_for_verification",
+        )) {
+            assertFalse(url, WebLoginSuccessPolicy.isShenzhenTrustPortalConnected(url))
+        }
+    }
+
     @Test fun `aTrust portal auto login only fires on the login route`() {
         assertTrue(
             ShenzhenTrustPortalAutoLogin.shouldAutoLogin(
@@ -196,6 +208,8 @@ class WebLoginSuccessPolicyTest {
         )
         for (url in listOf(
             "https://trust.hitsz.edu.cn/portal/shortcut.html?dest=%23%21%2Flogin",
+            "https://trust.hitsz.edu.cn/portal/#/login/verify",
+            "https://trust.hitsz.edu.cn/portal/#/mfa?method=sms",
             "https://trust.hitsz.edu.cn/portal/#/service",
             "https://jw-hitsz-edu-cn.hitsz.edu.cn/authentication/main",
         )) {
