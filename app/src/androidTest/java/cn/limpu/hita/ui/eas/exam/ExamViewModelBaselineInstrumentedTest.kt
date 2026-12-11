@@ -120,6 +120,40 @@ class ExamViewModelBaselineInstrumentedTest {
         assertEquals(1, h.exams.size)
     }
 
+    @Test fun restoredWebSessionRefreshesTheSameTermInsideTheThrottleWindow() {
+        val h = create()
+        h.start()
+        h.selectAndRefresh()
+        h.complete(0, DataState(DataState.STATE.NOT_LOGGED_IN, "expired"))
+
+        h.main {
+            h.model.refreshAfterWebLogin()
+            assertEquals(listOf(term("1"), term("1")), h.requestedTerms)
+        }
+        h.complete(1, DataState(listOf(exam("restored"))))
+        h.main { assertEquals(listOf("restored"), names(h)) }
+    }
+
+    @Test fun anotherTermFailureDoesNotReuseThePreviousTermCacheTime() {
+        val h = create()
+        h.start()
+        h.selectAndRefresh()
+        h.complete(0, DataState(listOf(exam("first term"))))
+        h.main {
+            h.model.selectedTermLiveData.value = term("2")
+            h.model.startRefresh()
+        }
+        h.complete(1, DataState(DataState.STATE.FETCH_FAILED, "offline"))
+
+        h.main {
+            val result = requireNotNull(h.model.examInfoLiveData.value)
+            assertEquals(DataState.STATE.FETCH_FAILED, result.state)
+            assertNull(result.cachedAtMillis)
+            assertFalse(result.refreshFailed)
+            assertTrue(result.data.isNullOrEmpty())
+        }
+    }
+
     @Test fun sameTermThrottleKeepsCurrentRequestWhileChangedTermBypassesIt() {
         val h = create()
         h.start()

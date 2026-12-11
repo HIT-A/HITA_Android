@@ -141,6 +141,10 @@ class ExamActivity : EASActivity<ExamViewModel, ComposeViewBinding>() {
         viewModel.startRefresh()
     }
 
+    override fun onWebSessionRestored() {
+        viewModel.refreshAfterWebLogin()
+    }
+
     override fun initViews() {
         super.initViews()
         UsageAnalyticsClient.record(UsageAnalyticsEvent.EXAMS_VIEWED)

@@ -116,6 +116,8 @@ class ExamViewModel internal constructor(
     }
     fun startRefresh() = refresh(refreshTerms = true)
 
+    fun refreshAfterWebLogin() = refresh(refreshTerms = true, bypassThrottle = true)
+
     fun filterTermOptions(terms: List<TermItem>): List<TermItem> =
         if (termSession.campus == EASToken.Campus.WEIHAI &&
             termSession.studentType == EASToken.TYPE.GRAD
@@ -127,7 +129,7 @@ class ExamViewModel internal constructor(
             )
         }
 
-    private fun refresh(refreshTerms: Boolean) {
+    private fun refresh(refreshTerms: Boolean, bypassThrottle: Boolean = false) {
         LogUtils.d("=== 🔄 startRefresh called ===", "ExamViewModel")
 
         val currentTime = inputs.nowMillis()
@@ -137,11 +139,15 @@ class ExamViewModel internal constructor(
         LogUtils.d("🌐 current selected term: ${selectedTerm?.name}, previous term: ${previousTerm?.name}, termJustChanged: $termJustChanged", "ExamViewModel")
 
         // 防止重复调用，但如果学期刚变化了则允许刷新
-        if (!termJustChanged && currentTime - lastRefreshTime < 1000) {
+        if (!bypassThrottle && !termJustChanged && currentTime - lastRefreshTime < 1000) {
             LogUtils.d("⚠️ Refresh called too frequently, skipping", "ExamViewModel")
             return
         }
         lastRefreshTime = currentTime
+        if (!sameTermKey(selectedTerm, previousTerm)) {
+            lastRemoteExams = emptyList()
+            lastRemoteFetchedAtMillis = null
+        }
         previousTerm = selectedTerm
         val refreshGeneration = examQueries.cancel()
         remoteRefreshFailure.value = false
@@ -203,7 +209,7 @@ class ExamViewModel internal constructor(
         }
     }
 
-    /** 先用上次成功的快照填上，避免进页面只看得到加载圈；没有快照时保留内存里的数据。 */
+    /** 先显示这个学期的快照；没有落盘快照时保留同一学期的内存结果。 */
     private fun seedFromCache(term: TermItem) {
         val ownerKey = easRepo.cacheOwnerKey() ?: return
         val cached = examCacheStore.read(ownerKey, term.id) ?: return
