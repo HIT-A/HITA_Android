@@ -40,8 +40,12 @@ class HomeworkActivity : AppCompatActivity() {
         window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
         val container = FragmentContainerView(this).apply { id = R.id.today_homework_container }
         setContentView(container)
-        if (savedInstanceState == null) supportFragmentManager.beginTransaction()
-            .replace(container.id, HomeworkFragment()).commit()
+        if (savedInstanceState == null) {
+            if (intent.getBooleanExtra(HomeworkFragment.OPEN_ALL_DATES, false)) {
+                supportFragmentManager.setFragmentResult(HomeworkFragment.OPEN_ALL_DATES, Bundle())
+            }
+            supportFragmentManager.beginTransaction().replace(container.id, HomeworkFragment()).commit()
+        }
     }
 
     @OptIn(ExperimentalMaterial3Api::class)

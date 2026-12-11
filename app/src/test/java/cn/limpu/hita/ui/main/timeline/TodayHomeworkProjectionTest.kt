@@ -2,6 +2,8 @@ package cn.limpu.hita.ui.main.timeline
 
 import cn.limpu.hita.data.model.grader.GraderSummaryItem
 import cn.limpu.hita.data.model.homework.HomeworkItem
+import cn.limpu.hita.data.model.homework.ImportedTodo
+import cn.limpu.hita.data.repository.geniusta.GeniusTaState
 import cn.limpu.hita.data.repository.grader.GraderError
 import cn.limpu.hita.data.repository.grader.GraderState
 import cn.limpu.hita.data.repository.homework.HomeworkState
@@ -68,5 +70,24 @@ class TodayHomeworkProjectionTest {
         assertEquals(1, result.local.dueToday)
         assertEquals(1, result.grader.dueToday)
         assertEquals("2026-11-18", Instant.ofEpochMilli(future).atZone(zone).toLocalDate().toString())
+    }
+
+    @Test fun `geniusTA pending deadlines appear in the home card only for the connected account`() {
+        val tasks = listOf(
+            ImportedTodo("pending", "实验", "操作系统", now + 1000, completed = false),
+            ImportedTodo("done", "已完成实验", "操作系统", now + 2000, completed = true),
+        )
+        val connection = GeniusTaState(accountId = "student", tasks = tasks, ready = true)
+        val connected = TodayHomeworkProjection.project(HomeworkState(), GraderState(), false, now, zone, connection)
+        val card = todayHomeworkCard(connected)
+        assertEquals(1, card.count)
+        assertEquals(TodayHomeworkSource.GENIUSTA, card.singleSource)
+        assertEquals(listOf("pending"), card.items.map { it.id })
+        assertEquals("student", card.items.single().accountId)
+
+        val disconnected = TodayHomeworkProjection.project(
+            HomeworkState(), GraderState(), false, now, zone, connection.copy(accountId = null),
+        )
+        assertTrue(todayHomeworkCard(disconnected).items.isEmpty())
     }
 }

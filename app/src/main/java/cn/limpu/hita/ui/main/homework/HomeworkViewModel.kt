@@ -9,7 +9,6 @@ import androidx.lifecycle.viewModelScope
 import cn.limpu.hita.data.model.eas.EASToken
 import cn.limpu.hita.data.repository.EASRepository
 import cn.limpu.hita.data.repository.homework.HomeworkRepository
-import cn.limpu.hita.data.repository.geniusta.GeniusTaError
 import cn.limpu.hita.data.repository.geniusta.GeniusTaRepository
 import cn.limpu.hita.data.repository.grader.GraderRepository
 import cn.limpu.hita.data.source.preference.TodoLoginCredential
@@ -69,9 +68,7 @@ class HomeworkViewModel @Inject constructor(
     init {
         reload()
         graderVisible.observeForever(graderVisibilityObserver)
-        geniusSync = viewModelScope.launch {
-            if (geniusTaRepository.reload()) restoreGeniusTa()
-        }
+        geniusSync = viewModelScope.launch { geniusTaRepository.refreshActiveAccount(credentialStore) }
     }
 
     override fun onCleared() {
@@ -142,19 +139,7 @@ class HomeworkViewModel @Inject constructor(
 
     fun refreshGeniusTa() {
         if (geniusSync?.isActive == true) return
-        geniusSync = viewModelScope.launch { restoreGeniusTa() }
-    }
-
-    private suspend fun restoreGeniusTa() {
-        // Explicit logout has no active account, even if the user's encrypted login is retained.
-        val accountId = geniusTaState.value?.accountId ?: return
-        if (geniusTaState.value?.needsLogin != true && geniusTaRepository.refresh()) return
-        val state = geniusTaState.value ?: return
-        if (state.accountId != accountId || !state.needsLogin ||
-            (state.error != null && state.error != GeniusTaError.AUTHENTICATION)
-        ) return
-        val saved = credentialStore.read(TodoLoginProvider.GENIUSTA)?.takeIf { it.accountId == accountId } ?: return
-        geniusTaRepository.reconnect(saved.username, saved.password, accountId)
+        geniusSync = viewModelScope.launch { geniusTaRepository.refreshActiveAccount(credentialStore, force = true) }
     }
 
     fun disconnectGeniusTa() {

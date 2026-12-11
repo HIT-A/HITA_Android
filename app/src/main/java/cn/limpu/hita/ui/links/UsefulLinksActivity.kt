@@ -106,6 +106,7 @@ private val usefulLinkGroups = listOf(
         titleRes = R.string.useful_links_group_affairs,
         links = listOf(
             UsefulLink(R.string.useful_link_portal, "https://www.hitsz.edu.cn/", R.drawable.ic_menu_discover),
+            UsefulLink(R.string.useful_link_sz_president_mailbox, "https://www.hitsz.edu.cn/ldxx/main.htm", R.drawable.ic_baseline_email_24),
             UsefulLink(R.string.useful_link_cist, "https://cist.hitsz.edu.cn/index.htm", R.drawable.ic_baseline_location_city_24),
             UsefulLink(R.string.useful_link_info, "http://info.hitsz.edu.cn/", R.drawable.ic_bc_news),
             UsefulLink(R.string.useful_link_yzb, "https://yzb.hitsz.edu.cn/zs", R.drawable.ic_baseline_location_city_24),

@@ -106,6 +106,44 @@ class TodayScreenInstrumentedTest {
         }
     }
 
+    @Test fun homeworkOpenedFromTodayShowsAllDatesAndStillAllowsChangingTheFilter() {
+        val title = "Future homework " + java.util.UUID.randomUUID()
+        val tomorrow = java.time.LocalDate.now().plusDays(1).toString()
+        val todayLabel = base.getString(R.string.homework_today)
+        val allDates = base.getString(R.string.homework_all_dates)
+        val launch = android.content.Intent(base, cn.limpu.hita.ui.main.homework.HomeworkActivity::class.java)
+            .putExtra(cn.limpu.hita.ui.main.homework.HomeworkFragment.OPEN_ALL_DATES, true)
+        ActivityScenario.launch<cn.limpu.hita.ui.main.homework.HomeworkActivity>(launch).use { scenario ->
+            fun withModel(action: (cn.limpu.hita.ui.main.homework.HomeworkViewModel) -> Unit) =
+                scenario.onActivity { activity ->
+                    activity.supportFragmentManager.executePendingTransactions()
+                    val fragment = checkNotNull(activity.supportFragmentManager.findFragmentById(R.id.today_homework_container))
+                    action(androidx.lifecycle.ViewModelProvider(fragment)[cn.limpu.hita.ui.main.homework.HomeworkViewModel::class.java])
+                }
+            val saved = java.util.concurrent.CountDownLatch(1)
+            withModel { it.save(null, title, tomorrow, onSaved = saved::countDown) }
+            assertTrue("Tomorrow's task was saved", saved.await(5, java.util.concurrent.TimeUnit.SECONDS))
+            try {
+                awaitText(title)
+                clickText(todayLabel)
+                instrumentation.waitForIdleSync()
+                assertFalse(hasText(title))
+                scenario.recreate()
+                awaitText(todayLabel)
+                assertFalse(hasText(title))
+                clickText(allDates)
+                awaitText(title)
+            } finally {
+                val deleted = java.util.concurrent.CountDownLatch(1)
+                withModel { model ->
+                    val task = model.state.value?.items?.singleOrNull { it.title == title }
+                    if (task != null) model.delete(task.id, onDeleted = deleted::countDown) else deleted.countDown()
+                }
+                assertTrue("Future homework fixture was cleaned up", deleted.await(5, java.util.concurrent.TimeUnit.SECONDS))
+            }
+        }
+    }
+
     @Test fun summariesUseTheExistingHomeworkRouteAndShowPendingItems() {
         val local = TodayHomeworkSourceSummary(TodayHomeworkSource.LOCAL, TodaySourceStatus.READY, dueToday = 1, overdue = 0,
             pending = listOf(TodayHomeworkDeadline(TodayHomeworkSource.LOCAL, null, "fixture-home", "实验报告", "计算机", now + 3_600_000)))

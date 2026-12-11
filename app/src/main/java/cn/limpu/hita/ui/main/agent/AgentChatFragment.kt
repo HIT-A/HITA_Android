@@ -2,6 +2,9 @@ package cn.limpu.hita.ui.main.agent
 
 import android.app.AlertDialog
 import android.content.ActivityNotFoundException
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.graphics.Rect
 import android.net.Uri
@@ -513,7 +516,7 @@ private fun AgentChatScreen(
                 IconButton(onClick = onOpenAiSettings) {
                     Icon(
                         painter = painterResource(R.drawable.ic_menu_settings),
-                        contentDescription = "AI 设置",
+                        contentDescription = stringResource(R.string.agent_chat_settings),
                         tint = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
@@ -830,6 +833,7 @@ private fun AgentMessageBubble(
     var thinkingExpanded by rememberSaveable { mutableStateOf(message.isThinkingExpanded) }
     var resourcesExpanded by rememberSaveable { mutableStateOf(message.areResourceCardsExpanded) }
     val isUser = message.role == AgentChatMessage.Role.USER
+    val context = LocalContext.current
 
     Row(
         modifier = Modifier
@@ -918,6 +922,13 @@ private fun AgentMessageBubble(
                 }
                 if (onRecoverInput != null) {
                     TextButton(onClick = onRecoverInput) { Text(stringResource(R.string.agent_chat_restore_input)) }
+                } else if (message.role == AgentChatMessage.Role.ASSISTANT && !message.isPlaceholder && message.text.isNotBlank()) {
+                    TextButton(onClick = {
+                        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                        clipboard.setPrimaryClip(ClipData.newPlainText(context.getString(R.string.agent_chat_response), message.text))
+                    }) {
+                        Text(stringResource(R.string.agent_chat_copy_response))
+                    }
                 }
             }
         }

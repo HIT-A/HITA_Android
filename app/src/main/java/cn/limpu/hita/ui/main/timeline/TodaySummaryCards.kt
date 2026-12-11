@@ -87,16 +87,16 @@ private fun homeworkCard(state: TodayUiState): SummaryCardModel {
         stringResource(R.string.today_homework_none))
     if (model == null) return base.copy(lines = listOf(stringResource(
         if (state.status == TodayPageStatus.FAILED) R.string.today_read_failed else R.string.today_loading)))
-    if (model.sources.any { it.status == TodaySourceStatus.FAILED }) {
-        return base.copy(lines = listOf(stringResource(R.string.today_read_failed)))
-    }
-    // 与待办页的「Grader 待完成」保持一致：只看未过期的作业，按截止时间从近到远，最多三条。
     val items = model.items.filter { it.dueAt >= state.now }.take(3)
-    return base.copy(lines = items.mapNotNull { item ->
+    val lines = items.mapNotNull { item ->
         val title = item.title.ifBlank { item.course }.takeIf { it.isNotBlank() } ?: return@mapNotNull null
         // 时间在前、作业名在后，与考试行同一种排列。
         "${cardTime(state, item.dueAt)} $title"
-    })
+    }
+    if (lines.isEmpty() && model.sources.any { it.status == TodaySourceStatus.FAILED }) {
+        return base.copy(lines = listOf(stringResource(R.string.today_read_failed)))
+    }
+    return base.copy(lines = lines)
 }
 
 @Composable
@@ -144,4 +144,9 @@ private fun SummaryCardTitle(model: SummaryCardModel, iconTint: Color, textColor
 
 @Composable
 private fun sourceName(source: TodayHomeworkSource): String = stringResource(
-    if (source == TodayHomeworkSource.LOCAL) R.string.today_homework_local_short else R.string.today_homework_grader_short)
+    when (source) {
+        TodayHomeworkSource.LOCAL -> R.string.today_homework_local_short
+        TodayHomeworkSource.GRADER -> R.string.today_homework_grader_short
+        TodayHomeworkSource.GENIUSTA -> R.string.geniusta_title
+    },
+)

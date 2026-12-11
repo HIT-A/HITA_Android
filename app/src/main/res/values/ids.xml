@@ -1,3 +1,4 @@
 <resources>
 <item name="today_homework_container" type="id" />
+<item name="homework_page_content" type="id" />
 </resources>

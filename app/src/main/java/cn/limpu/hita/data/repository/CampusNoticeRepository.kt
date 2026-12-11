@@ -3,7 +3,6 @@ package cn.limpu.hita.data.repository
 import android.app.Application
 import android.webkit.CookieManager
 import androidx.lifecycle.LiveData
-import androidx.lifecycle.MutableLiveData
 import cn.limpu.hita.BuildConfig
 import cn.limpu.hita.data.AppDatabase
 import cn.limpu.hita.data.model.eas.EASToken
@@ -11,6 +10,7 @@ import cn.limpu.hita.data.model.notice.CampusNotice
 import cn.limpu.hita.data.source.preference.CampusNoticePreferenceSource
 import cn.limpu.hita.data.source.web.notice.BenbuNoticeParser
 import cn.limpu.hita.data.source.web.notice.CampusNoticeParser
+import cn.limpu.hita.data.source.web.notice.CampusNoticeArticleParser
 import cn.limpu.hita.data.source.web.notice.InfoPortalLoginPolicy
 import cn.limpu.hita.data.source.web.notice.WeihaiNoticeParser
 import cn.limpu.hita.utils.LogUtils
@@ -18,12 +18,26 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.IOException
 import java.net.SocketTimeoutException
+import java.net.URI
 import java.net.UnknownHostException
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.withContext
+
+internal sealed interface CampusNoticeArticleResult {
+    data class Ready(val html: String) : CampusNoticeArticleResult
+    data object LoginRequired : CampusNoticeArticleResult
+    data object Unavailable : CampusNoticeArticleResult
+}
+
+internal data class CampusNoticeFeedState(val refreshing: Boolean = false, val error: CampusNoticeSyncError? = null)
 
 enum class CampusNoticeSyncError {
     NEED_LOGIN,
@@ -39,7 +53,7 @@ class CampusNoticeRepository @Inject constructor(application: Application) {
         EASToken.Campus.BENBU to CampusNoticePreferenceSource(application, BenbuNoticeParser.CAMPUS),
         EASToken.Campus.WEIHAI to CampusNoticePreferenceSource(application, WeihaiNoticeParser.CAMPUS),
     )
-    private val executor = Executors.newSingleThreadExecutor()
+    private val executor = Executors.newFixedThreadPool(prefsByCampus.size)
     private val httpClient by lazy {
         OkHttpClient.Builder()
             .connectTimeout(20, TimeUnit.SECONDS)
@@ -50,11 +64,11 @@ class CampusNoticeRepository @Inject constructor(application: Application) {
             .build()
     }
 
-    private val _refreshing = MutableLiveData(false)
-    val refreshing: LiveData<Boolean> = _refreshing
+    private val articleClient by lazy { httpClient.newBuilder().followRedirects(false).build() }
 
-    private val _syncError = MutableLiveData<CampusNoticeSyncError?>(null)
-    val syncError: LiveData<CampusNoticeSyncError?> = _syncError
+    private val feedStates = prefsByCampus.mapValues { MutableStateFlow(CampusNoticeFeedState()) }
+
+    internal fun observeFeed(campus: EASToken.Campus) = feedStates.getValue(campus).asStateFlow()
 
     private val noticesByCampus = ConcurrentHashMap<EASToken.Campus, LiveData<List<CampusNotice>>>()
 
@@ -65,53 +79,48 @@ class CampusNoticeRepository @Inject constructor(application: Application) {
         refresh(campus, force = false)
     }
 
+    @Synchronized
     fun refresh(campus: EASToken.Campus, force: Boolean) {
+        val state = feedStates.getValue(campus)
+        if (state.value.refreshing) return
+        state.update { it.copy(refreshing = true) }
+        executor.execute {
+            var error: CampusNoticeSyncError? = CampusNoticeSyncError.FAILED
+            try {
+                error = refreshFeed(campus, force)
+            } catch (failure: Exception) {
+                LogUtils.e("campus notice sync failed", failure)
+                error = classify(failure)
+            } finally {
+                state.value = CampusNoticeFeedState(error = error)
+            }
+        }
+    }
+
+    private fun refreshFeed(campus: EASToken.Campus, force: Boolean): CampusNoticeSyncError? {
         val source = sourceFor(campus)
         val prefs = prefsByCampus.getValue(campus)
-        executor.execute {
-            _refreshing.postValue(true)
-            var cached = emptyList<CampusNotice>()
-            try {
-                cached = dao.getLatest(campus.name)
-                val skipNetwork = !force &&
-                    !cacheIsJunk(source, cached) &&
-                    prefs.isFetchedToday() &&
-                    prefs.parserVersion >= source.parserVersion
-                if (skipNetwork) {
-                    _syncError.postValue(null)
-                    return@execute
-                }
-                val notices = fetchLatestNotices(source)
-                if (notices.isNotEmpty()) {
-                    dao.replaceAll(campus.name, notices)
-                    prefs.markFetchedToday(source.parserVersion)
-                    _syncError.postValue(null)
-                    return@execute
-                }
-                if (cacheIsJunk(source, cached)) {
-                    dao.replaceAll(campus.name, emptyList())
-                }
-                if (dao.getLatest(campus.name).isNotEmpty()) {
-                    _syncError.postValue(null)
-                    return@execute
-                }
-                _syncError.postValue(
-                    if (campus == EASToken.Campus.SHENZHEN && !hasPortalCookie()) CampusNoticeSyncError.NEED_LOGIN
-                    else CampusNoticeSyncError.FAILED
-                )
-            } catch (e: CampusNoticeLoginRequired) {
-                if (cacheIsJunk(source, cached)) dao.replaceAll(campus.name, emptyList())
-                _syncError.postValue(
-                    if (campus == EASToken.Campus.SHENZHEN) CampusNoticeSyncError.NEED_LOGIN
-                    else CampusNoticeSyncError.FAILED
-                )
-            } catch (e: Exception) {
-                LogUtils.e("campus notice sync failed: ${e.message}", e)
-                if (cacheIsJunk(source, cached)) dao.replaceAll(campus.name, emptyList())
-                _syncError.postValue(classify(e))
-            } finally {
-                _refreshing.postValue(false)
+        val cached = dao.getLatest(campus.name)
+        val invalidCache = cacheIsJunk(source, cached)
+        if (!force && !invalidCache && prefs.isFetchedToday() && prefs.parserVersion >= source.parserVersion) return null
+
+        try {
+            val notices = fetchLatestNotices(source)
+            if (notices.isNotEmpty()) {
+                dao.replaceAll(campus.name, notices)
+                prefs.markFetchedToday(source.parserVersion)
+                return null
             }
+            if (!invalidCache) return null
+            if (cached.isNotEmpty()) dao.replaceAll(campus.name, emptyList())
+            return if (campus == EASToken.Campus.SHENZHEN && !hasPortalCookie()) CampusNoticeSyncError.NEED_LOGIN
+            else CampusNoticeSyncError.FAILED
+        } catch (failure: Exception) {
+            if (invalidCache && cached.isNotEmpty()) dao.replaceAll(campus.name, emptyList())
+            if (failure is CampusNoticeLoginRequired && campus == EASToken.Campus.SHENZHEN) {
+                return CampusNoticeSyncError.NEED_LOGIN
+            }
+            throw failure
         }
     }
 
@@ -200,8 +209,45 @@ class CampusNoticeRepository @Inject constructor(application: Application) {
         }.getOrDefault("")
     }
 
-    private fun download(url: String): String {
-        val request = Request.Builder()
+    internal suspend fun readArticle(url: String): CampusNoticeArticleResult = withContext(Dispatchers.IO) {
+        if (!CampusNoticeArticleParser.isCampusArticle(url)) return@withContext CampusNoticeArticleResult.Unavailable
+        try {
+            val (html, pageUrl) = downloadArticle(url)
+            val article = CampusNoticeArticleParser.parse(html, pageUrl)
+            if (article == null) CampusNoticeArticleResult.Unavailable else CampusNoticeArticleResult.Ready(article)
+        } catch (_: CampusNoticeLoginRequired) {
+            if (InfoPortalLoginPolicy.isPortalPage(url)) CampusNoticeArticleResult.LoginRequired
+            else CampusNoticeArticleResult.Unavailable
+        } catch (_: IOException) {
+            CampusNoticeArticleResult.Unavailable
+        }
+    }
+
+    private fun downloadArticle(startUrl: String): Pair<String, String> {
+        var url = startUrl
+        repeat(4) {
+            articleClient.newCall(requestFor(url)).execute().use { response ->
+                if (response.code in 300..399) {
+                    val location = response.header("Location") ?: throw IOException("Notice redirect missing location")
+                    val next = runCatching { URI(url).resolve(location).toString() }
+                        .getOrElse { throw IOException("Invalid notice redirect") }
+                    if (InfoPortalLoginPolicy.isLoginTransitPage(next)) throw CampusNoticeLoginRequired()
+                    if (!CampusNoticeArticleParser.isCampusArticle(next)) throw IOException("Unexpected notice URL")
+                    url = next
+                } else {
+                    if (response.code in 401..403) throw CampusNoticeLoginRequired()
+                    if (!response.isSuccessful) throw IOException("HTTP ${response.code}")
+                    val body = response.body ?: throw IOException("Empty notice body")
+                    if (body.source().request(2L * 1024 * 1024 + 1)) throw IOException("Notice body too large")
+                    return body.string() to url
+                }
+            }
+        }
+        throw IOException("Too many notice redirects")
+    }
+
+    private fun requestFor(url: String): Request =
+        Request.Builder()
             .url(url)
             .get()
             .header(
@@ -216,7 +262,9 @@ class CampusNoticeRepository @Inject constructor(application: Application) {
                 }
             }
             .build()
-        httpClient.newCall(request).execute().use { response ->
+
+    private fun download(url: String): String {
+        httpClient.newCall(requestFor(url)).execute().use { response ->
             val finalUrl = response.request.url.toString()
             if (InfoPortalLoginPolicy.isLoginTransitPage(finalUrl)) {
                 throw CampusNoticeLoginRequired()
