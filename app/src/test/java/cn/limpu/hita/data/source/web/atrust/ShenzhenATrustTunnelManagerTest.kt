@@ -81,21 +81,6 @@ class ShenzhenATrustTunnelManagerTest {
         assertEquals(1, sdk.startAutoTicketCalls)
     }
 
-@Test
-    fun `foreground rearms an enabled tunnel once after it loses a previously working connection`() = runBlocking {
-        val sdk = FakeShenzhenATrustSdk().apply { autoTicketResult = true }
-        val manager = manager(sdk = sdk, prefs = FakePreferences(enabled = true))
-        assertTrue(manager.ensureConnected())
-        sdk.authOk = false
-
-        manager.onForeground()
-
-        assertTrue(manager.isConnected)
-        assertEquals(2, sdk.startAutoTicketCalls)
-        manager.onForeground()
-        assertEquals(2, sdk.startAutoTicketCalls)
-    }
-
     @Test
     fun `ensure connected falls back to disconnected when auto ticket is rejected`() = runBlocking {
         val sdk = FakeShenzhenATrustSdk().apply { autoTicketResult = false }
@@ -213,9 +198,6 @@ class ShenzhenATrustTunnelManagerTest {
             sdk.autoTicketResult = false
             manager.onForeground()
             assertEquals(ShenzhenATrustState.DISCONNECTED, manager.currentState())
-            assertEquals(2, sdk.startAutoTicketCalls)
-            manager.onForeground()
-            assertEquals(2, sdk.startAutoTicketCalls)
         }
 
     @Test

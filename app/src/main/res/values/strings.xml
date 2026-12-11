@@ -1379,7 +1379,6 @@
     <string name="notice_optional_tabs_title">更多功能设置</string>
     <string name="notice_optional_tabs_body">知道大家不看更新说明，特此发公告说明：待办已默认在底栏显示；资讯和助手仍默认收起，可在更多-设置-更多功能中分别开启。不需要待办的也可以在同一个地方关掉。</string>
     <string name="more_features_title">更多功能</string>
-    <string name="more_features_back">返回设置</string>
     <string name="more_features_group_tabs">底部导航</string>
     <string name="more_features_homework_hint">关闭后隐藏底栏待办入口和今日页待办卡片</string>
     <string name="more_features_info_hint">开启后，登录教务才显示资讯页</string>
@@ -1536,9 +1535,6 @@
     <string name="events_incoming">将要进行</string>
     <string name="lecture_title">讲座信息</string>
     <string name="agent_chat_title">智能课表助手</string>
-    <string name="agent_chat_settings">AI 设置</string>
-    <string name="agent_chat_response">助手回复</string>
-    <string name="agent_chat_copy_response">复制回复</string>
     <string name="agent_chat_ready">就绪 — 输入消息开始对话</string>
     <string name="agent_chat_hint">输入消息…</string>
     <string name="agent_welcome_message">你好，我是 HITA 助手。可以问我课表相关的问题，比如“明天有什么课”“第三周周五的课”“下一节课在哪”“军事理论什么时候上”。\n在右上角设置中填写 DeepSeek 或智谱的 API Key 后，还能回答更开放的校园问题。</string>

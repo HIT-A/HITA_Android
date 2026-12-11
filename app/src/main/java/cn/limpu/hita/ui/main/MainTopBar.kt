@@ -325,7 +325,7 @@ private fun TimetableToolbarTitle(
             }
             ToolbarIcon(R.drawable.ic_baseline_share_24, R.string.timetable_social_title, onTimetableSocial, buttonSize = 48.dp)
             Box {
-                ToolbarIcon(R.drawable.ic_timetable_settings, R.string.timetable_settings_action, { menu = TimetableToolbarMenu.Settings }, buttonSize = 48.dp)
+                ToolbarIcon(R.drawable.ic_theme, R.string.timetable_settings_action, { menu = TimetableToolbarMenu.Settings }, buttonSize = 48.dp)
                 DropdownMenu(expanded = menu == TimetableToolbarMenu.Settings, onDismissRequest = { menu = null }) {
                     if (showTeachingVersions) DropdownMenuItem(text = { Text(stringResource(R.string.timetable_versions_title)) },
                         onClick = { menu = null; onTimetableVersions() })

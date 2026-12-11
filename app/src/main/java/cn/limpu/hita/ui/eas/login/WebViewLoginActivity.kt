@@ -377,7 +377,7 @@ class WebViewLoginActivity : AppCompatActivity() {
     }
 
     /**
-     * 深圳账号的加载入口：先尝试恢复 aTrust，再探测教务直连入口。
+     * 深圳账号的加载入口：先等 [ShenzhenATrustGate] 给出通道状态。
      *
      * - 返回 true：走直连 `https://jw.hitsz.edu.cn`，登录入口、cookie 探测与成功判定一起切换，
      *   并跳过 aTrust 门户的 forceWeb 与自动推进；
@@ -386,7 +386,7 @@ class WebViewLoginActivity : AppCompatActivity() {
      * 交互登录与静默续期都经过这里，因此两条路径共用同一条分支。
      */
     private suspend fun loadShenzhenEntry() {
-        val direct = ShenzhenATrustGate.ensureDirectAccess(applicationContext, CampusUrls.SHENZHEN_DIRECT_JWTS)
+        val direct = ShenzhenATrustGate.ensureReady(applicationContext)
         if (finished) return
         if (direct) {
             shenzhenDirectMode = true
