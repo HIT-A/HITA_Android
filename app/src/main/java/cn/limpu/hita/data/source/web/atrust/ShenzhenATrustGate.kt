@@ -2,6 +2,7 @@ package cn.limpu.hita.data.source.web.atrust
 
 import android.content.Context
 import cn.limpu.hita.BuildConfig
+import cn.limpu.hita.data.source.web.eas.HttpCampusReachabilityProbe
 import cn.limpu.hita.utils.LogUtils
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withTimeoutOrNull
@@ -15,6 +16,15 @@ import kotlinx.coroutines.withTimeoutOrNull
 object ShenzhenATrustGate {
 
     private const val GATE_TIMEOUT_MS = 5_000L
+
+    private val directProbe by lazy { HttpCampusReachabilityProbe() }
+
+    internal suspend fun ensureDirectAccess(context: Context, url: String): Boolean {
+        if (!BuildConfig.ATRUST_SDK_ENABLED || !ShenzhenATrustAccess.manager(context).isEnabled) return false
+        ensureReady(context)
+        // SDK 在线与教务站点可达是两件事；校园网本身也可能已经能直连。
+        return directProbe.isReachable(url)
+    }
 
     suspend fun ensureReady(context: Context): Boolean {
         if (!BuildConfig.ATRUST_SDK_ENABLED) return false

@@ -233,7 +233,15 @@ class ShenzhenATrustTunnelManager internal constructor(
     }
 
     suspend fun onForeground() {
-        if (isEnabled) ensureConnected()
+        if (!isEnabled) return
+        synchronized(this) {
+            // 曾经在线但 SDK 已丢失连接时，允许为这一次掉线重新尝试票据。
+            if (pending == null && _state.value == ShenzhenATrustState.CONNECTED && !sdk.isAuthOk()) {
+                restoreAttempted = false
+                updateState(ShenzhenATrustState.DISCONNECTED)
+            }
+        }
+        ensureConnected()
     }
 
     fun currentSdkVersion(): String =
