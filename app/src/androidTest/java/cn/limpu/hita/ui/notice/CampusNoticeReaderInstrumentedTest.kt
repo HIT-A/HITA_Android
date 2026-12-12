@@ -11,6 +11,9 @@ import android.view.ViewGroup
 import android.widget.TextView
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontFamily
 import androidx.core.content.FileProvider
 import androidx.core.view.WindowCompat
@@ -113,9 +116,18 @@ class CampusNoticeReaderInstrumentedTest {
         try {
             ActivityScenario.launch(ComponentActivity::class.java).use { host ->
                 host.onActivity { activity ->
-                    activity.setContent { HitaComposeTheme { CampusNoticeRow(notice, FontFamily.Default) } }
+                    activity.setContent {
+                        HitaComposeTheme {
+                            // The real list has a header; this single-row host must also avoid the status bar.
+                            Box(Modifier.safeDrawingPadding()) {
+                                CampusNoticeRow(notice, FontFamily.Default)
+                            }
+                        }
+                    }
                 }
-                requireNotNull(device.wait(Until.findObject(By.text(notice.title)), 8_000)).click()
+                requireNotNull(device.wait(Until.findObject(By.text(notice.title)), 8_000)) {
+                    "The campus notice row did not become visible"
+                }.click()
                 assertTrue(device.wait(Until.hasObject(By.textContains("原生阅读测试正文")), 10_000))
                 val reader = requireNotNull(current.get())
                 for (mode in listOf(ThemeTools.MODE.LIGHT, ThemeTools.MODE.DARK)) {

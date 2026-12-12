@@ -7,8 +7,10 @@ import android.os.Build
 import android.os.Bundle
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.key
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.runtime.mutableStateOf
 import androidx.lifecycle.ViewModelProvider
@@ -179,13 +181,15 @@ class HomeworkUiInstrumentedTest {
                 activity.setContentView(ComposeView(activity).apply {
                     setContent {
                         HitaComposeTheme {
-                            TodoPlatformConnections(
-                                GraderState(accountId = "g", ready = true, needsLogin = expired.value,
-                                    error = if (expired.value) GraderError.AUTHENTICATION else GraderError.NETWORK),
-                                GeniusTaState(accountId = "t", ready = true, needsLogin = expired.value,
-                                    error = if (expired.value) GeniusTaError.AUTHENTICATION else GeniusTaError.PARTIAL),
-                                {}, {}, {}, {}, {}, {},
-                            )
+                            Column(Modifier.safeDrawingPadding()) {
+                                TodoPlatformConnections(
+                                    GraderState(accountId = "g", ready = true, needsLogin = expired.value,
+                                        error = if (expired.value) GraderError.AUTHENTICATION else GraderError.NETWORK),
+                                    GeniusTaState(accountId = "t", ready = true, needsLogin = expired.value,
+                                        error = if (expired.value) GeniusTaError.AUTHENTICATION else GeniusTaError.PARTIAL),
+                                    {}, {}, {}, {}, {}, {},
+                                )
+                            }
                         }
                     }
                 })
@@ -466,7 +470,8 @@ class HomeworkUiInstrumentedTest {
     @Composable
     private fun HomeworkHost(model: HomeworkViewModel, content: @Composable () -> Unit) {
         HitaComposeTheme {
-            Column {
+            // This bare test activity has no app bar to keep the first button below system UI.
+            Column(Modifier.safeDrawingPadding()) {
                 HomeworkActionsButton(model::showActions)
                 content()
             }
