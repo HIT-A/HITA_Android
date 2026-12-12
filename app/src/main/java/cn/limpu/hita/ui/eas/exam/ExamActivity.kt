@@ -149,7 +149,6 @@ class ExamActivity : EASActivity<ExamViewModel, ComposeViewBinding>() {
         super.initViews()
         UsageAnalyticsClient.record(UsageAnalyticsEvent.EXAMS_VIEWED)
         bindLiveData()
-        viewModel.selectedExamTypeLiveData.value = ExamViewModel.ExamType.ALL
         (binding.root as ComposeView).setContent {
             HitaComposeTheme() {
                 ExamScreen(
@@ -537,9 +536,9 @@ private fun ExamScreen(
                     LazyColumn(contentPadding = PaddingValues(vertical = tokens.spacing.xs)) {
                         itemsIndexed(
                             exams,
-                            key = { _, exam ->
+                            key = { index, exam ->
                                 exam.memoId?.takeIf { it.isNotBlank() }
-                                    ?: "${exam.termId}|${exam.courseName}|${exam.examDate}|${exam.examTime}"
+                                    ?: "remote|$index|${exam.termId}|${exam.courseName}|${exam.examDate}|${exam.examTime}"
                             },
                         ) { index, exam ->
                             ExamRow(

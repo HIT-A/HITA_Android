@@ -3,6 +3,8 @@ package cn.limpu.hita.ui.eas.exam
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import cn.limpu.hita.data.analytics.UsageAnalyticsEvent
 import cn.limpu.hita.data.model.eas.ExamItem
+import cn.limpu.hita.data.repository.BackgroundTermConsumerHarness
+import cn.limpu.hita.ui.eas.academicRefreshFailure
 import cn.limpu.hita.ui.eas.exam.ExamViewModelContractHarness.Companion.exam
 import cn.limpu.hita.ui.eas.exam.ExamViewModelContractHarness.Companion.term
 import com.limpu.component.data.DataState
@@ -79,6 +81,7 @@ class ExamViewModelBaselineInstrumentedTest {
             h.model.startRefresh()
             h.terms.last().value = DataState(emptyList())
             assertEquals(DataState.STATE.NOT_AVAILABLE, h.model.examInfoLiveData.value?.state)
+            assertTrue(academicRefreshFailure(h.model.examInfoLiveData.value) != null)
             assertFalse(h.model.examInfoLiveData.value?.message.isNullOrBlank())
             assertTrue(h.exams.isEmpty())
             h.now += 1_000
@@ -120,6 +123,33 @@ class ExamViewModelBaselineInstrumentedTest {
         assertEquals(1, h.exams.size)
     }
 
+    @Test fun restoreSelectionOnlyWhenRenewingTheSameAccount() {
+        val h = create()
+        h.start()
+        fun login(student: String, generation: Long) {
+            h.main { h.easPreferences.saveEasToken(BackgroundTermConsumerHarness.account(student, generation)) }
+            h.flush()
+        }
+        val current = term("1", current = true)
+        val previous = term("2")
+        val options = listOf(current, previous)
+        login("first", 801L)
+        h.main { h.model.startRefresh() }
+        h.main { h.terms.last().value = DataState(options) }
+        h.selectAndRefresh(previous)
+        h.flush()
+        val requests = h.requestedTerms.size
+        login("first", 802L)
+        h.main { h.terms.last().value = DataState(options) }
+        h.flush()
+        assertEquals(requests + 1, h.requestedTerms.size)
+        assertEquals(previous, h.requestedTerms.last())
+        login("second", 803L)
+        h.main { h.terms.last().value = DataState(options) }
+        h.flush()
+        assertEquals(current, h.requestedTerms.last())
+    }
+
     @Test fun restoredWebSessionRefreshesTheSameTermInsideTheThrottleWindow() {
         val h = create()
         h.start()
@@ -152,6 +182,20 @@ class ExamViewModelBaselineInstrumentedTest {
             assertFalse(result.refreshFailed)
             assertTrue(result.data.isNullOrEmpty())
         }
+    }
+
+    @Test fun immediateRetryAfterNetworkFailureIsNotThrottled() {
+        val h = create()
+        h.start()
+        h.selectAndRefresh()
+        h.complete(0, DataState(DataState.STATE.FETCH_FAILED))
+        h.main {
+            h.model.startRefresh()
+            h.model.startRefresh()
+            assertEquals(2, h.exams.size)
+        }
+        h.complete(1, DataState(listOf(exam("restored"))))
+        h.main { assertEquals(listOf("restored"), names(h)) }
     }
 
     @Test fun sameTermThrottleKeepsCurrentRequestWhileChangedTermBypassesIt() {
@@ -221,6 +265,10 @@ class ExamViewModelBaselineInstrumentedTest {
             assertEquals(DataState.STATE.SUCCESS, h.model.examInfoLiveData.value?.state)
             assertEquals("offline", h.model.examInfoLiveData.value?.message)
             assertEquals(listOf("memo"), names(h))
+            val failure = requireNotNull(academicRefreshFailure(h.model.examInfoLiveData.value))
+            assertEquals(DataState.STATE.FETCH_FAILED, failure.stateRetried)
+            assertFalse(failure.fromCache)
+            assertNull(failure.cachedAtMillis)
             assertEquals(listOf(UsageAnalyticsEvent.EXAMS_REFRESH_STARTED, UsageAnalyticsEvent.EXAMS_REFRESH_FAILED), h.analytics.map { it.event })
             assertEquals(mapOf("error_category" to "unknown"), h.analytics.last().dimensions)
         }

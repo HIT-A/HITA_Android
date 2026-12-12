@@ -108,6 +108,16 @@ class ScoreTermSelectionTest {
         assertEquals(cached, academicRefreshFailure(networkError, cached))
     }
 
+    @Test
+    fun `partial network failure offers retry and expired login still takes precedence`() {
+        val partial = DataState("partial").setRetryState(DataState.STATE.FETCH_FAILED)
+        val expired = DataState("current").setRetryState(DataState.STATE.TOKEN_INVALID)
+        assertEquals(partial, academicRefreshFailure(partial))
+        assertFalse(partial.requiresAcademicLogin())
+        assertEquals(expired, academicRefreshFailure(partial, expired))
+        assertEquals(null, academicRefreshFailure(DataState("ok"), DataState<String>(DataState.STATE.LOADING)))
+    }
+
     private fun score(term: String) = CourseScoreItem().apply {
         courseCode = "TEST101"
         courseName = "示例课程"

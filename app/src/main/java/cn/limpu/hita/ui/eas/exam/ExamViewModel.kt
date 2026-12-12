@@ -51,9 +51,14 @@ class ExamViewModel internal constructor(
     private val termLoadGate = ExamTermLoadGate()
     private val examQueries = ExamQueryCoordinator(viewModelScope)
     private var termSession = easRepo.captureQuerySession()
+    private var termToRestore: TermItem? = null
 
     private val termQueries = TermQueryLiveData(viewModelScope, easRepo.querySessions, inputs.getTerms,
         onSessionChanged = {
+            val next = easRepo.querySessions.value
+            termToRestore = if (next.ownerKey != null && next.ownerKey == termSession.ownerKey &&
+                next.campus == termSession.campus && next.studentType == termSession.studentType
+            ) selectedTermDisplay.current() ?: termToRestore else null
             examQueries.cancel()
             termLoadGate.begin()
             previousTerm = null
@@ -139,7 +144,11 @@ class ExamViewModel internal constructor(
         LogUtils.d("🌐 current selected term: ${selectedTerm?.name}, previous term: ${previousTerm?.name}, termJustChanged: $termJustChanged", "ExamViewModel")
 
         // 防止重复调用，但如果学期刚变化了则允许刷新
-        if (!bypassThrottle && !termJustChanged && currentTime - lastRefreshTime < 1000) {
+        val previous = rawExamLiveData.value
+        val canRetry = previous?.state == DataState.STATE.NOT_AVAILABLE ||
+            previous?.state == DataState.STATE.FETCH_FAILED ||
+            previous?.stateRetried == DataState.STATE.FETCH_FAILED
+        if (!bypassThrottle && !canRetry && !termJustChanged && currentTime - lastRefreshTime in 0L..999L) {
             LogUtils.d("⚠️ Refresh called too frequently, skipping", "ExamViewModel")
             return
         }
@@ -177,9 +186,12 @@ class ExamViewModel internal constructor(
         LogUtils.d("🌐 calling getExamInfo API with term: ${selectedTerm.name}", "ExamViewModel")
 
         val operation = inputs.beginOperation(UsageAnalyticsEvent.EXAMS_REFRESH_STARTED)
+        val requestScope = easRepo.querySessions.value
         val request = inputs.createExamQueryRequest(selectedTerm)
         if (!examQueries.isCurrent(refreshGeneration)) return
         examQueries.start(request) { result ->
+            // The main-thread delivery may be queued when the account changes.
+            if (requestScope != easRepo.querySessions.value) return@start
             remoteRefreshFailure.value = result.state == DataState.STATE.FETCH_FAILED
             when (result.state) {
                 DataState.STATE.SUCCESS -> inputs.finishOperation(operation, UsageAnalyticsEvent.EXAMS_REFRESH_SUCCEEDED, emptyMap())
@@ -190,7 +202,7 @@ class ExamViewModel internal constructor(
                 DataState.STATE.SUCCESS -> {
                     lastRemoteExams = result.data.orEmpty().filterNot(ExamItem::isMemo)
                     lastRemoteFetchedAtMillis = System.currentTimeMillis()
-                    easRepo.cacheOwnerKey()?.let { ownerKey ->
+                    requestScope.ownerKey?.let { ownerKey ->
                         examCacheStore.save(ownerKey, selectedTerm.id, lastRemoteExams)
                     }
                     rawExamLiveData.value = mergeExamDataState(lastRemoteExams, examMemoStore.getAll(), result)
@@ -220,7 +232,9 @@ class ExamViewModel internal constructor(
     private fun handleTermLoad(state: DataState<List<TermItem>>) {
         when (val outcome = termLoadGate.consume(state)) {
             is ExamTermLoadOutcome.Selected -> {
-                selectedTermLiveData.value = outcome.term
+                val preferred = termToRestore
+                termToRestore = null
+                selectedTermLiveData.value = state.data?.firstOrNull { sameTermKey(it, preferred) } ?: outcome.term
                 refresh(refreshTerms = false)
             }
             is ExamTermLoadOutcome.Failed -> {

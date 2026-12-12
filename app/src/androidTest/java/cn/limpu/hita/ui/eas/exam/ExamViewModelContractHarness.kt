@@ -47,6 +47,7 @@ internal class ExamViewModelContractHarness(initialMemos: List<ExamItem> = empty
     val owner = Owner()
     val store = ViewModelStore()
     val memoStore = ExamMemoStore(context)
+    val easPreferences = EasPreferenceSource(context)
     val terms = mutableListOf<MutableLiveData<DataState<List<TermItem>>>>()
     val exams = mutableListOf<MutableLiveData<DataState<List<ExamItem>>>>()
     val requestedTerms = mutableListOf<TermItem>()
@@ -63,7 +64,6 @@ internal class ExamViewModelContractHarness(initialMemos: List<ExamItem> = empty
 
     init {
         initialMemos.forEach(memoStore::upsert)
-        val easPreferences = EasPreferenceSource(context)
         val dependencies = LegacyEasRepositoryDependencies.from(app)
         val repository = EASRepository(
             app, easPreferences, EasCredentialStore(context),

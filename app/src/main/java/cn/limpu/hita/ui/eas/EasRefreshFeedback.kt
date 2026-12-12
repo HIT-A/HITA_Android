@@ -12,7 +12,10 @@ import com.limpu.component.data.DataState
 internal fun academicRefreshFailure(vararg states: DataState<*>?): DataState<*>? {
     val failures = states.filterNotNull()
     return failures.firstOrNull { it.requiresAcademicLogin() }
-        ?: failures.firstOrNull { it.refreshFailed || it.state.endsWithoutData() }
+        ?: failures.firstOrNull {
+            it.refreshFailed || it.state.endsWithoutData() || it.stateRetried.endsWithoutData() ||
+                it.state == DataState.STATE.NOT_AVAILABLE
+        }
 }
 
 @Composable
