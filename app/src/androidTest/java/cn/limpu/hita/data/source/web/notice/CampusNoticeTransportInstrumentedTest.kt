@@ -50,6 +50,8 @@ class CampusNoticeTransportInstrumentedTest {
             transport { it.response("", redirect = "https://ids.hit.edu.cn/authserver/login") },
             transport { it.response("<html>登录</html>", "text/html") },
             transport { it.response("  <!DOCTYPE html><html>登录</html>") },
+            transport { it.response("<!-- portal --><input type='password'>") },
+            transport { it.response("", redirect = "https://ids.hit.edu.cn/authserver/reAuthentication") },
         )
         for (source in sources) {
             val failure = runCatching { source.saveFile(page, file) { error("file must stay unopened") } }.exceptionOrNull()

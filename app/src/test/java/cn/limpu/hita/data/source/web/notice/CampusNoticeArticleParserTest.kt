@@ -47,6 +47,29 @@ class CampusNoticeArticleParserTest {
         assertFalse("另一个链接" in html || "站点帮助" in html || "others.example" in html)
     }
 
+    @Test fun portalFormKeepsItsStaticBodyButNotTheFormControls() {
+        val page = """
+            <form name="_newscontent_fromname" method="post">
+                <div id="vsb_content_2"><p>通知正文</p><input type="hidden" value="old" />
+                    <button>提交</button><textarea>草稿</textarea></div>
+                <ul class="attach"><li><a href="system/_content/download.jsp?wbfileid=7">材料.docx</a></li></ul>
+            </form>
+        """.trimIndent()
+        val article = "http://info.hitsz.edu.cn/content.jsp?wbtreeid=1053&wbnewsid=42"
+        val html = checkNotNull(CampusNoticeArticleParser.parse(page, article))
+        assertTrue("通知正文" in html && "材料.docx" in html && "wbfileid=7" in html)
+        assertFalse("form" in html || "old" in html || "提交" in html || "草稿" in html)
+    }
+
+    @Test fun attachmentOnlyNoticeStillHasAWorkingLink() {
+        val page = """
+            <div id="vsb_content"><br></div>
+            <ul class="attach"><li><a href="/system/_content/download.jsp?wbfileid=9">名单.xls</a></li></ul>
+        """.trimIndent()
+        val html = checkNotNull(CampusNoticeArticleParser.parse(page, "http://info.hitsz.edu.cn/content.jsp?wbnewsid=1"))
+        assertTrue("http://info.hitsz.edu.cn/system/_content/download.jsp?wbfileid=9" in html && "名单.xls" in html)
+    }
+
     @Test fun weihaiPdfUsesTheReadableTitleAndSkipsTheFileTypeIcon() {
         val page = """<div class="wp_articlecontent"><p>附件：
             <img src="/_images/icon_pdf.gif"/><a href="/_upload/article/files/abc.pdf">附件名单.pdf</a>

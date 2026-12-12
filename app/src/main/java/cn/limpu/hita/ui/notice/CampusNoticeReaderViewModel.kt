@@ -53,6 +53,7 @@ internal class CampusNoticeReaderViewModel @Inject constructor(
         attachment = AttachmentState.SAVING
         viewModelScope.launch {
             try {
+                if (destination.scheme != "content") throw IOException("Invalid document destination")
                 repository.saveAttachment(pageUrl, link) {
                     context.contentResolver.openOutputStream(destination, "w")
                         ?: throw IOException("No output stream")

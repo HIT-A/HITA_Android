@@ -81,11 +81,15 @@ internal object CampusNoticeArticleParser {
         val document = Jsoup.parse(page, pageUrl)
         // Do not let a page-supplied <base> change the destination of a relative attachment.
         document.setBaseUri(pageUrl)
-        document.select("header, footer, nav, form, script, style, iframe, object, embed").remove()
+        // VSB can wrap the entire article and its attachment list in _newscontent_fromname.
+        // Remove form controls, keeping the static content. The reader never submits a form.
+        document.select("header, footer, nav, script, style, iframe, object, embed, input, button, select, textarea").remove()
+        document.select("form").forEach { it.unwrap() }
         val content = selectors.firstNotNullOfOrNull { selector ->
             document.selectFirst(selector)?.takeIf { it.hasText() || it.selectFirst("img[src],a[href]") != null }
-        } ?: document.selectFirst(".attachments, .attachment, .field-name-field-file, .file-attachments")
-            ?: return null
+        } ?: document.selectFirst(
+            ".attach, .attachments, .attachment, .field-name-field-file, .field--name-field-file, .file-attachments"
+        )?.takeIf { it.selectFirst("a[href]") != null } ?: return null
         // VSB and Drupal often place the attachment list beside the body, not inside it.
         val seen = content.select("a[href]").mapTo(mutableSetOf()) { normalize(it.absUrl("href")) }
         document.select("a[href]").forEach { link ->

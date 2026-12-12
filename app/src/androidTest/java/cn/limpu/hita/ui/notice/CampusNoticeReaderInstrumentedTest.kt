@@ -49,8 +49,8 @@ class CampusNoticeReaderInstrumentedTest {
         val notice = CampusNotice("SHENZHEN", "fixture", "测试校内通知",
             "http://info.hitsz.edu.cn/content.jsp?wbtreeid=1053&wbnewsid=123", 0L)
         val label = "通知附件.pdf"
-        val page = """<div id="vsb_content"><p>原生阅读测试正文</p></div>
-            <ul class="attach"><li><a href="/system/_content/download.jsp?wbfileid=123">$label</a></li></ul>"""
+        val page = """<form name="_newscontent_fromname"><div id="vsb_content"><p>原生阅读测试正文</p></div>
+            <ul class="attach"><li><a href="/system/_content/download.jsp?wbfileid=123">$label</a></li></ul></form>"""
         val bytes = "%PDF-1.7\nfixture".toByteArray()
         val requests = AtomicInteger()
         val client = OkHttpClient.Builder().addInterceptor { chain ->

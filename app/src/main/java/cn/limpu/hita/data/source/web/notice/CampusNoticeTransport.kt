@@ -43,7 +43,8 @@ internal class CampusNoticeTransport(
             val prefix = source.peek().readUtf8(minOf(512L, source.buffer.size))
                 .trimStart('\uFEFF', ' ', '\n', '\r', '\t')
             if (type.contains("html", true) || prefix.startsWith("<!doctype html", true) ||
-                prefix.startsWith("<html", true) || prefix.startsWith("<form", true)) {
+                prefix.startsWith("<html", true) || prefix.startsWith("<form", true) ||
+                prefix.startsWith("<head", true) || loginField.containsMatchIn(prefix)) {
                 if (InfoPortalLoginPolicy.isPortalPage(finalUrl)) throw CampusNoticeLoginRequired()
                 throw IOException("A page was returned instead of an attachment")
             }
@@ -75,7 +76,9 @@ internal class CampusNoticeTransport(
             (!file || parent?.host == InfoPortalLoginPolicy.PORTAL_HOST)
         repeat(5) {
             val target = url.toString()
-            if (InfoPortalLoginPolicy.isLoginTransitPage(target)) throw CampusNoticeLoginRequired()
+            if (InfoPortalLoginPolicy.isLoginTransitPage(target) || InfoPortalLoginPolicy.isMultifactorPage(target)) {
+                throw CampusNoticeLoginRequired()
+            }
             val allowed = when {
                 file -> CampusNoticeArticleParser.isSchoolFileHost(target)
                 article -> url.host == start.host && CampusNoticeArticleParser.isCampusArticle(target)
