@@ -203,15 +203,11 @@ class WebViewLoginActivity : AppCompatActivity() {
 
         /** 「浏览器已过时」拦截页兜底：第 1 次退回登录入口，第 2 次明确失败收尾。 */
         private const val MAX_OUTDATED_BROWSER_FALLBACK = 1
-        private val BENBU_REQUIRED_COOKIES = setOf("JSESSIONID", "HIT")
         private val BENBU_PORTAL_HOSTS = setOf(
             "i-hit-edu-cn.vpn.hit.edu.cn",
             "i-hit-edu-cn.ivpn.hit.edu.cn"
         )
-        private val SHENZHEN_DIRECT_SESSION_COOKIES = setOf("JSESSIONID", "route")
-        private const val SHENZHEN_PROXY_SESSION_COOKIE = "SESSION"
         private const val WEIHAI_TICKET_COOKIE_PREFIX = "wengine_vpn_ticket"
-        private val WEIHAI_EAS_SESSION_COOKIE_HINTS = listOf("JSESSIONID", "HIT", "TWFID")
     }
 
     private data class CampusWebConfig(
@@ -634,6 +630,7 @@ class WebViewLoginActivity : AppCompatActivity() {
                     credentialPageState.navigated()
                     shenzhenAutoAdvanceGeneration++
                     trustPortalAutoLoginPage = null
+                    if (config.campus == EASToken.Campus.SHENZHEN) stopCookiePolling()
                     if (isWeihaiUndergraduate) {
                         stopCookiePolling()
                         weihaiUndergraduateExchange?.cancel()
@@ -668,7 +665,10 @@ class WebViewLoginActivity : AppCompatActivity() {
                         !WebLoginSuccessPolicy.isShenzhenTrustPortalConnected(url)
                     ) return
                     // The portal can change its hash route without another page-finished callback.
-                    view.post { resumeAcademicLoginAfterVpn(view, url) }
+                    val generation = shenzhenAutoAdvanceGeneration
+                    view.post {
+                        if (generation == shenzhenAutoAdvanceGeneration) resumeAcademicLoginAfterVpn(view, url)
+                    }
                 }
 
                 override fun onPageCommitVisible(view: WebView, url: String) {
@@ -725,6 +725,14 @@ class WebViewLoginActivity : AppCompatActivity() {
                     }
                     LogUtils.d("onPageFinished: host=${uri.host} path=${uri.path} autoOpeningJwts=$autoOpeningJwts")
                     logWebViewRenderMarker("page-finished", view, url)
+                    if (config.campus == EASToken.Campus.SHENZHEN &&
+                        WebLoginSuccessPolicy.isShenzhenAcademicEntry(url) &&
+                        WebLoginSuccessPolicy.isShenzhenChallenge(url)
+                    ) {
+                        stopCookiePolling()
+                        if (silentMode) finishWithCancelledResult()
+                        return
+                    }
                     if (applyShenzhenForceWebMode(view, url)) {
                         return
                     }
@@ -2164,6 +2172,7 @@ class WebViewLoginActivity : AppCompatActivity() {
                 finished ||
                 generation != shenzhenAutoAdvanceGeneration ||
                 !isShenzhenProxyJwPage(currentUrl) ||
+                WebLoginSuccessPolicy.isShenzhenChallenge(currentUrl) ||
                 // 重定向到失效页/认证页后再注入点击脚本没有任何意义，还会拖慢 CAS 跳转。
                 WebLoginSuccessPolicy.isShenzhenReauthenticationPage(currentUrl)
             ) {
@@ -2835,7 +2844,7 @@ class WebViewLoginActivity : AppCompatActivity() {
                 hasJsession && hasHit
             }
             EASToken.Campus.SHENZHEN ->
-                EASToken.hasShenzhenWebSessionCookies(cookies)
+                WebLoginSuccessPolicy.isShenzhenAuthenticatedPage(currentUrl, cookies)
             EASToken.Campus.WEIHAI -> {
                 if (isWeihaiGraduate) {
                     // 研究生两条入口的凭据不同，不能沿用本科的「VPN 票据 + JSESSIONID」。
@@ -2938,34 +2947,6 @@ class WebViewLoginActivity : AppCompatActivity() {
         }
 
         return null
-    }
-
-    private fun fingerprintSummary(cookies: Map<String, String>): String {
-        if (isWeihaiGraduate) return "[graduate session redacted]"
-        return when (config.campus) {
-            EASToken.Campus.BENBU -> {
-                BENBU_REQUIRED_COOKIES.sorted().joinToString(prefix = "[", postfix = "]") { key ->
-                    val value = cookies[key]
-                    "$key=${value?.take(8) ?: "-"}"
-                }
-            }
-            EASToken.Campus.SHENZHEN -> {
-                (SHENZHEN_DIRECT_SESSION_COOKIES + SHENZHEN_PROXY_SESSION_COOKIE)
-                    .sorted()
-                    .joinToString(prefix = "[", postfix = "]") { key ->
-                    val value = cookies[key]
-                    "$key=${value?.take(8) ?: "-"}"
-                }
-            }
-            EASToken.Campus.WEIHAI -> {
-                val ticketKey = cookies.keys.firstOrNull { it.startsWith(WEIHAI_TICKET_COOKIE_PREFIX) }
-                val ticketValue = ticketKey?.let { cookies[it] }
-                val easSummary = WEIHAI_EAS_SESSION_COOKIE_HINTS.joinToString(prefix = "[", postfix = "]") { key ->
-                    "$key=${cookies[key]?.take(8) ?: "-"}"
-                }
-                "[$WEIHAI_TICKET_COOKIE_PREFIX=${ticketValue?.take(8) ?: "-"}]$easSummary"
-            }
-        }
     }
 
     private fun finishWithCookies(cookies: Map<String, String>, eelabToken: String? = null) {

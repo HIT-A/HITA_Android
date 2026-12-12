@@ -96,6 +96,29 @@ class EasRememberMeInstrumentedTest {
         assertEquals("true", page.eval("window.submitted===true"))
     }
 
+    @Test fun shenzhenPortalLeavesOtpAndTrustDeviceControlsAlone() = Page("""
+        <input id="code" inputmode="numeric">
+        <label><input type="checkbox">设备选项</label>
+        <button onclick="window.clicked=true">登录</button>
+    """).use { page ->
+        page.eval("location.hash='/login'")
+        val script = ShenzhenTrustPortalAutoLogin.buildLoginScript()
+        assertTrue(page.eval(script).contains("requiresInteraction"))
+        page.eval("document.getElementById('code').remove(); document.querySelector('input').name='trustDevice'")
+        assertTrue(page.eval(script).contains("requiresInteraction"))
+        assertEquals("false", page.eval("document.querySelector('input').checked"))
+        assertEquals("false", page.eval("window.clicked===true"))
+    }
+
+    @Test fun shenzhenPortalDoesNotToggleTheAgreementBackOff() = Page("""
+        <label><input type="checkbox">同意 aTrust 用户协议</label>
+        <button onclick="window.clicked=document.querySelector('input').checked">登录</button>
+    """).use { page ->
+        page.eval("location.hash='/login'")
+        page.eval(ShenzhenTrustPortalAutoLogin.buildLoginScript())
+        assertEquals("true", page.eval("window.clicked"))
+    }
+
     private class Page(html: String) : AutoCloseable {
         private val instrumentation = InstrumentationRegistry.getInstrumentation()
         private lateinit var webView: WebView

@@ -83,7 +83,11 @@ internal object WebLoginSuccessPolicy {
         val uri = runCatching { URI(url) }.getOrNull() ?: return false
         val host = uri.host.orEmpty().lowercase()
         val allowedHosts = setOf("jw.hitsz.edu.cn", "jw-hitsz-edu-cn.hitsz.edu.cn")
-        if (host !in allowedHosts) return false
+        if (host !in allowedHosts || !uri.scheme.equals("https", ignoreCase = true) ||
+            uri.userInfo != null || uri.port !in setOf(-1, 443)
+        ) return false
+        // A SPA can display a challenge on top of the academic landing path.
+        if (hasChallengeSegment(uri.path.orEmpty()) || hasChallengeSegment(uri.fragment.orEmpty())) return false
 
         val path = uri.path.orEmpty().lowercase()
         if (path.contains("login") || path.contains("authserver") ||
@@ -108,7 +112,9 @@ internal object WebLoginSuccessPolicy {
         val uri = runCatching { URI(url) }.getOrNull() ?: return false
         if (uri.scheme?.lowercase() != "https") return false
         if (!uri.host.orEmpty().equals("trust.hitsz.edu.cn", ignoreCase = true)) return false
-        return uri.path.orEmpty().lowercase().startsWith("/portal")
+        val path = uri.path.orEmpty().lowercase()
+        return uri.userInfo == null && uri.port in setOf(-1, 443) &&
+            (path == "/portal" || path.startsWith("/portal/"))
     }
 
     /**
@@ -128,11 +134,24 @@ internal object WebLoginSuccessPolicy {
         return route.startsWith("/login") ||
             route.startsWith("/down_client") ||
             route.startsWith("/app_center/auth") ||
-            route.split('/', '?').any { it in setOf(
-                "auth", "authenticate", "captcha", "mfa", "reauth", "reauthcheck",
-                "secondauth", "sms", "verify", "verification", "otp",
-            ) }
+            hasChallengeSegment(uri.fragment.orEmpty()) || hasChallengeSegment(path)
     }
+
+    fun isShenzhenChallenge(url: String): Boolean {
+        val uri = runCatching { URI(url) }.getOrNull() ?: return false
+        return hasChallengeSegment(uri.path.orEmpty(), includeLogin = false) ||
+            hasChallengeSegment(uri.fragment.orEmpty(), includeLogin = false)
+    }
+
+    private val challengeSegments = setOf(
+        "auth", "authenticate", "captcha", "mfa", "reauth", "reauthcheck",
+        "secondauth", "sms", "verify", "verification", "otp",
+    )
+
+    private fun hasChallengeSegment(value: String, includeLogin: Boolean = true): Boolean =
+        value.lowercase().substringBefore('?').removePrefix("!").split('/').any {
+            (includeLogin && it == "login") || it in challengeSegments
+        }
 
     /** 只有已知的门户首页可作为继续访问教务的信号。 */
     fun isShenzhenTrustPortalConnected(url: String): Boolean {

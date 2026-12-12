@@ -228,6 +228,21 @@ class WebLoginSuccessPolicyTest {
         assertTrue(script.contains("JSON.stringify({clicked:true"))
     }
 
+    @Test fun `cookies cannot finish Shenzhen login while a challenge is still visible`() {
+        val cookies = mapOf("SESSION" to "existing")
+        for (url in listOf(
+            "https://jw.hitsz.edu.cn/#/mfa",
+            "https://jw.hitsz.edu.cn/student_index#!/verify",
+            "https://jw-hitsz-edu-cn.hitsz.edu.cn/authentication/main#/login",
+            "https://trust.hitsz.edu.cn/portal/#/service",
+            "https://jw.hitsz.edu.cn:8443/cas",
+            "http://jw.hitsz.edu.cn/cas",
+        )) assertFalse(url, WebLoginSuccessPolicy.isShenzhenAuthenticatedPage(url, cookies))
+        assertFalse(WebLoginSuccessPolicy.isShenzhenTrustPortalConnected(
+            "https://trust.hitsz.edu.cn/portal/verify#/service"
+        ))
+    }
+
     @Test fun `Shenzhen CAS callback landing completes login`() {
         // aTrust 放行后 jw 代理回跳到 /cas，页面已是教务首页，必须能被判定为已登录。
         assertTrue(
