@@ -16,7 +16,7 @@ internal data class TodayHomeworkCardModel(
 }
 
 internal fun todayHomeworkCard(summary: TodayHomeworkSummary): TodayHomeworkCardModel {
-    val sources = listOf(summary.local, summary.grader).filter { it.status != TodaySourceStatus.UNAVAILABLE }
+    val sources = listOf(summary.local, summary.grader, summary.geniusTa).filter { it.status != TodaySourceStatus.UNAVAILABLE }
     val known = sources.filter { it.dueToday != null }
     return TodayHomeworkCardModel(
         count = known.takeIf { it.isNotEmpty() }?.sumOf { it.dueToday ?: 0 },

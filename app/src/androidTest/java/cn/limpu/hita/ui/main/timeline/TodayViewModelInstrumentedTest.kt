@@ -126,6 +126,24 @@ class TodayViewModelInstrumentedTest {
         await { state.get()?.window?.zoneId == ZoneId.of("America/New_York") }
         await { source.queries.map { it.window }.distinct().size >= 3 }
     }
+    @Test fun disabledHomeworkCardSkipsAllHomeworkReadsUntilItIsEnabled() = harness { source, model, _ ->
+        main {
+            model.onVisible(now, zone, showHomework = false)
+            source.session.value = TodaySession("student", 1, graderAvailable = true)
+        }
+        instrumentation.waitForIdleSync()
+        main {
+            val before = source.loads
+            model.retry(TodayRetrySource.HOMEWORK)
+            model.retry(TodayRetrySource.GRADER)
+            model.retry(TodayRetrySource.GENIUSTA)
+            assertEquals(before, source.loads)
+            assertFalse(source.isVisible)
+            model.onVisible(now, zone, showHomework = true)
+        }
+        await { source.isVisible }
+    }
+
     @Test fun hiddenPageDoesNotStartExplicitSummaryRetries() = harness { source, model, _ ->
         main { model.onHidden() }
         Thread.sleep(100)

@@ -1,5 +1,6 @@
 package cn.limpu.hita.ui.main.timeline
 
+import cn.limpu.hita.data.repository.geniusta.GeniusTaState
 import cn.limpu.hita.data.repository.grader.GraderError
 import cn.limpu.hita.data.repository.grader.GraderState
 import cn.limpu.hita.data.repository.homework.HomeworkState
@@ -10,7 +11,7 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.ResolverStyle
 
-enum class TodayHomeworkSource { LOCAL, GRADER }
+enum class TodayHomeworkSource { LOCAL, GRADER, GENIUSTA }
 enum class TodaySourceStatus { LOADING, READY, FAILED, DISCONNECTED, UNAVAILABLE }
 
 data class TodayHomeworkDeadline(
@@ -37,13 +38,26 @@ data class TodayHomeworkSourceSummary(
     val error: GraderError? = null,
 )
 
-data class TodayHomeworkSummary(val local: TodayHomeworkSourceSummary, val grader: TodayHomeworkSourceSummary)
+data class TodayHomeworkSummary(
+    val local: TodayHomeworkSourceSummary,
+    val grader: TodayHomeworkSourceSummary,
+    val geniusTa: TodayHomeworkSourceSummary = TodayHomeworkSourceSummary(
+        TodayHomeworkSource.GENIUSTA, TodaySourceStatus.UNAVAILABLE,
+    ),
+)
 
 object TodayHomeworkProjection {
     private val graderZone = ZoneId.of("Asia/Shanghai")
     private val localTime = DateTimeFormatter.ofPattern("HH:mm").withResolverStyle(ResolverStyle.STRICT)
 
-    fun project(local: HomeworkState, grader: GraderState, graderAvailable: Boolean, now: Long, zone: ZoneId): TodayHomeworkSummary {
+    fun project(
+        local: HomeworkState,
+        grader: GraderState,
+        graderAvailable: Boolean,
+        now: Long,
+        zone: ZoneId,
+        geniusTa: GeniusTaState = GeniusTaState(),
+    ): TodayHomeworkSummary {
         val localStatus = when {
             local.failed -> TodaySourceStatus.FAILED
             !local.ready -> TodaySourceStatus.LOADING
@@ -77,7 +91,20 @@ object TodayHomeworkProjection {
         val graderSummary = summarize(TodayHomeworkSource.GRADER, graderStatus, grader.accountId.takeIf { graderAvailable },
             deadlines, published.count { it.dueAt == null }, 0,
             graderAvailable && grader.ready && grader.accountId != null, now, graderZone).copy(error = grader.error.takeIf { graderAvailable })
-        return TodayHomeworkSummary(localSummary, graderSummary)
+        val geniusTaAccount = geniusTa.accountId
+        val geniusTaStatus = when {
+            geniusTaAccount == null -> TodaySourceStatus.UNAVAILABLE
+            geniusTa.error != null -> TodaySourceStatus.FAILED
+            !geniusTa.ready -> TodaySourceStatus.LOADING
+            geniusTa.needsLogin -> TodaySourceStatus.DISCONNECTED
+            else -> TodaySourceStatus.READY
+        }
+        val geniusTaDeadlines = if (geniusTaAccount == null) emptyList() else geniusTa.tasks
+            .filterNot { it.completed }
+            .map { TodayHomeworkDeadline(TodayHomeworkSource.GENIUSTA, geniusTaAccount, it.id, it.title, it.courseTitle, it.dueAt) }
+        val geniusTaSummary = summarize(TodayHomeworkSource.GENIUSTA, geniusTaStatus, geniusTaAccount,
+            geniusTaDeadlines, 0, 0, geniusTa.ready && geniusTaAccount != null, now, graderZone)
+        return TodayHomeworkSummary(localSummary, graderSummary, geniusTaSummary)
     }
 
     private fun summarize(source: TodayHomeworkSource, status: TodaySourceStatus, accountId: String?,

@@ -167,6 +167,7 @@
     <string name="useful_link_cslab">实验指导书仓库</string>
     <string name="useful_link_geniusta">GeniusTA</string>
     <string name="useful_link_portal">信息门户</string>
+    <string name="useful_link_sz_president_mailbox">校长信箱</string>
     <string name="useful_link_cist">信息学部</string>
     <string name="useful_link_info">校内通知</string>
     <string name="useful_link_yzb">研究生招生网</string>
@@ -1646,6 +1647,10 @@
     <string name="blog_tab_blog">博客</string>
     <string name="blog_tab_notice">校园通知</string>
     <string name="campus_notice_empty">暂无校园通知</string>
+    <string name="campus_notice_reader_title">校园通知</string>
+    <string name="campus_notice_reader_back">返回资讯</string>
+    <string name="campus_notice_reader_unavailable">暂时无法读取正文，你可以重试或查看原文</string>
+    <string name="campus_notice_reader_open_original">查看原文</string>
     <string name="campus_notice_need_login">信息门户需要网页登录后才能同步通知</string>
     <string name="campus_notice_need_campus_net">校园通知加载失败，请检查网络后重试</string>
     <string name="campus_notice_load_failed">校园通知同步失败，下拉或点重试</string>
@@ -1845,7 +1850,7 @@
     <string name="homework_format_handwritten">手写</string>
     <string name="homework_format_presentation">演示文稿</string>
     <string name="homework_undated_section">未安排日期</string>
-    <string name="homework_board_hint">所有日期的待办都在这页常驻显示，已完成默认收起。</string>
+    <string name="homework_all_dates">全部日期</string>
     <string name="homework_completed_section">已完成（%1$d 项）</string>
     <string name="homework_imported_source">来源：%1$s</string>
     <string name="homework_imported_deadline">截止：%1$s（北京时间）</string>

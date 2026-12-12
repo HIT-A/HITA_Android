@@ -5,6 +5,8 @@ import androidx.lifecycle.LiveData
 import androidx.lifecycle.MutableLiveData
 import cn.limpu.hita.data.model.homework.ImportedTodo
 import cn.limpu.hita.data.source.preference.GeniusTaPreferenceSource
+import cn.limpu.hita.data.source.preference.TodoLoginProvider
+import cn.limpu.hita.data.source.preference.TodoPlatformCredentialStore
 import cn.limpu.hita.data.source.web.atrust.ShenzhenATrustGate
 import cn.limpu.hita.data.source.web.geniusta.GeniusTaAuthenticationException
 import cn.limpu.hita.data.source.web.geniusta.GeniusTaConnection
@@ -51,6 +53,8 @@ class GeniusTaRepository internal constructor(
     )
 
     private val mutex = Mutex()
+    private val refreshMutex = Mutex()
+    private var lastRefresh: Pair<String, Long>? = null
     /** Disk and publication are serialized; network reads never hold the mutex. */
     @Volatile private var generation = 0L
     private var pendingChange: SessionChange? = null
@@ -79,6 +83,27 @@ class GeniusTaRepository internal constructor(
         synchronize(Credentials(username, password, expectedAccountId), recovering = true)
 
     suspend fun refresh(): Boolean = synchronize(null)
+
+    /** Both Today and the task board keep one active account and reuse its encrypted snapshot. */
+    internal suspend fun refreshActiveAccount(credentials: TodoPlatformCredentialStore, force: Boolean = false) {
+        refreshMutex.withLock {
+            val before = state.value
+            if ((before?.ready != true || before.error == GeniusTaError.STORAGE) && !reload()) return
+            val active = state.value ?: return
+            val accountId = active.accountId ?: return
+            if (active.syncing) return
+            val now = System.nanoTime()
+            if (!force && lastRefresh?.let { it.first == accountId && now - it.second < AUTO_REFRESH_INTERVAL_NS } == true) return
+            lastRefresh = accountId to now
+            if (!active.needsLogin && refresh()) return
+            val after = state.value ?: return
+            if (after.accountId != accountId || !after.needsLogin ||
+                (after.error != null && after.error != GeniusTaError.AUTHENTICATION)
+            ) return
+            val saved = credentials.read(TodoLoginProvider.GENIUSTA)?.takeIf { it.accountId == accountId } ?: return
+            reconnect(saved.username, saved.password, accountId)
+        }
+    }
 
     suspend fun disconnect(): Boolean = withContext(Dispatchers.IO) {
         mutex.withLock {
@@ -260,6 +285,10 @@ class GeniusTaRepository internal constructor(
     private suspend fun publish(next: GeniusTaState) {
         current = next
         withContext(NonCancellable + publicationDispatcher) { mutableState.value = next }
+    }
+
+    private companion object {
+        const val AUTO_REFRESH_INTERVAL_NS = 60_000_000_000L
     }
 
     private enum class SessionChange { DISCONNECT, REPLACE, EXPIRE }

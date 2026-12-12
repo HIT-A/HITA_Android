@@ -6,7 +6,6 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.graphics.Typeface
-import android.net.Uri
 import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
@@ -45,6 +44,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.livedata.observeAsState
@@ -87,6 +87,7 @@ import cn.limpu.hita.ui.design.hitaGlassCardColors
 import cn.limpu.hita.ui.design.hitaGlassCardModifier
 import cn.limpu.hita.ui.design.hitaStyleCardShape
 import cn.limpu.hita.ui.design.hitaUsesMainBackdrop
+import cn.limpu.hita.ui.notice.CampusNoticeReaderActivity
 import cn.limpu.hita.ui.notice.InfoPortalLoginActivity
 import cn.limpu.hita.utils.LogUtils
 import dagger.hilt.android.AndroidEntryPoint
@@ -260,8 +261,9 @@ private fun CampusNoticeScreen(
     onSilentLogin: (() -> Unit)? = null,
 ) {
     val notices by remember(campus) { viewModel.noticesFor(campus) }.observeAsState(emptyList())
-    val refreshing by viewModel.refreshing.observeAsState(false)
-    val error by viewModel.syncError.observeAsState(null)
+    val feed by remember(campus) { viewModel.feedFor(campus) }.collectAsState()
+    val refreshing = feed.refreshing
+    val error = feed.error
     val lxgw = rememberLxgwFontFamily()
     val context = LocalContext.current
     LaunchedEffect(campus) {
@@ -347,7 +349,7 @@ private fun CampusNoticeScreen(
                             CampusNoticeRow(
                                 notice = notice,
                                 fontFamily = lxgw,
-                                onOpen = { openNoticeLink(context, notice.title, notice.url) },
+                                onOpen = { CampusNoticeReaderActivity.open(context, notice) },
                                 onCopy = { copyNoticeLink(context, notice.title, notice.url) },
                             )
                         }
@@ -440,14 +442,6 @@ private fun copyNoticeLink(context: Context, label: String, url: String) {
     val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
     clipboard.setPrimaryClip(ClipData.newPlainText(label, url))
     Toast.makeText(context, R.string.useful_links_copied, Toast.LENGTH_SHORT).show()
-}
-
-private fun openNoticeLink(context: Context, label: String, url: String) {
-    runCatching {
-        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-    }.onFailure {
-        copyNoticeLink(context, label, url)
-    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

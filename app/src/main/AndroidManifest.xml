@@ -231,6 +231,7 @@
         <activity android:name=".ui.eas.exam.ExamActivity" />
         <activity android:name=".ui.about.ActivityAbout" />
         <activity android:name=".ui.notice.AppNoticesActivity" />
+        <activity android:name=".ui.notice.CampusNoticeReaderActivity" android:exported="false" />
         <activity android:name=".ui.blog.BlogReaderActivity" />
         <activity android:name=".ui.links.UsefulLinksActivity" />
         <activity android:name=".ui.main.navigation.MoreFeaturesActivity" />

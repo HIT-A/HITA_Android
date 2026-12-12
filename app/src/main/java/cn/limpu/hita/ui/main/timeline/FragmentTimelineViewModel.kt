@@ -9,9 +9,12 @@ import cn.limpu.hita.data.model.timetable.EventItem
 import cn.limpu.hita.data.repository.DisplayScopeResolver
 import cn.limpu.hita.data.repository.TimetableRepository
 import cn.limpu.hita.data.repository.EASRepository
+import cn.limpu.hita.data.repository.geniusta.GeniusTaRepository
+import cn.limpu.hita.data.repository.geniusta.GeniusTaState
 import cn.limpu.hita.data.repository.grader.GraderRepository
 import cn.limpu.hita.data.repository.homework.HomeworkRepository
 import cn.limpu.hita.data.repository.today.TodayReadState
+import cn.limpu.hita.data.source.preference.TodoPlatformCredentialStore
 import dagger.hilt.android.lifecycle.HiltViewModel
 import java.time.Clock
 import java.time.Instant
@@ -26,8 +29,9 @@ class FragmentTimelineViewModel internal constructor(
     private val clock: Clock,
 ) : ViewModel() {
     @Inject constructor(timetable: TimetableRepository, resolver: DisplayScopeResolver,
-        local: HomeworkRepository, grader: GraderRepository, eas: EASRepository,
-    ) : this(RepositoryTodaySources(timetable, resolver, local, grader, eas), Clock.systemUTC())
+        local: HomeworkRepository, grader: GraderRepository, eas: EASRepository, geniusTa: GeniusTaRepository,
+        todoCredentials: TodoPlatformCredentialStore,
+    ) : this(RepositoryTodaySources(timetable, resolver, local, grader, eas, geniusTa, todoCredentials), Clock.systemUTC())
 
     /** Existing isolated storage harnesses do not require summary repositories. */
     internal constructor(timetable: TimetableRepository, resolver: DisplayScopeResolver) :
@@ -36,6 +40,7 @@ class FragmentTimelineViewModel internal constructor(
     private data class Reading(val now: Long, val window: TodayDateWindow)
     private val reading = MutableStateFlow(reading(clock.millis(), ZoneId.systemDefault()))
     private val visible = MutableStateFlow(false)
+    private val homeworkVisible = MutableStateFlow(false)
     private val retries = MutableStateFlow(0)
     private val scopes = sources.scopes.stateIn(viewModelScope, SharingStarted.WhileSubscribed(0, 0), TodayReadState.Loading)
     private val sessions = sources.session.stateIn(viewModelScope, SharingStarted.WhileSubscribed(0, 0), sources.currentSession())
@@ -48,8 +53,8 @@ class FragmentTimelineViewModel internal constructor(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(0, 0), TodayReadState.Loading)
     private data class Summaries(val homework: cn.limpu.hita.data.repository.homework.HomeworkState,
         val grader: cn.limpu.hita.data.repository.grader.GraderState,
-        val exams: cn.limpu.hita.data.repository.ExamReadSnapshot, val session: TodaySession)
-    private val summaries = combine(sources.homework, sources.grader, sources.exams, sessions, ::Summaries)
+        val exams: cn.limpu.hita.data.repository.ExamReadSnapshot, val session: TodaySession, val geniusTa: GeniusTaState)
+    private val summaries = combine(sources.homework, sources.grader, sources.exams, sessions, sources.geniusTa, ::Summaries)
 
     val uiState: StateFlow<TodayUiState> = combine(timeline, scopes, reading, summaries, sources.scopeOptions) { data, scopeState, tick, summary, options ->
         val scope = (scopeState as? TodayReadState.Ready)?.value
@@ -72,7 +77,7 @@ class FragmentTimelineViewModel internal constructor(
         TodayUiState(tick.now, tick.window, summary.session,
             scope?.let { "${DisplayScope.typeOf(it.scope)}:${it.scope.id}" } ?: if (status == TodayPageStatus.NO_TARGET) "none" else "unresolved",
             scope?.name, status, agenda,
-            TodayHomeworkProjection.project(summary.homework, summary.grader, summary.session.graderAvailable, tick.now, tick.window.zoneId),
+            TodayHomeworkProjection.project(summary.homework, summary.grader, summary.session.graderAvailable, tick.now, tick.window.zoneId, summary.geniusTa),
             TodayExamProjection.project(tick.window, tick.now, snapshot?.events.orEmpty(), expected?.timetableIds.orEmpty().toSet(),
                 summary.exams, summary.session.ownerKey, summary.session.generation), expected?.timetableIds.orEmpty(),
             scopeOptions = options.map { TodayScopeOption(it.scope, it.name, it.memberCount, it.scope == scope?.scope) },
@@ -87,7 +92,9 @@ class FragmentTimelineViewModel internal constructor(
 
     init {
         viewModelScope.launch {
-            combine(visible, sessions) { shown, session -> (shown && session.graderAvailable) to session }
+            combine(visible, homeworkVisible, sessions) { shown, homework, session ->
+                (shown && homework && session.graderAvailable) to session
+            }
                 .distinctUntilChanged().collectLatest { (enabled, _) ->
                     sources.visible(enabled)
                     if (enabled) sources.load(TodayRetrySource.GRADER)
@@ -95,11 +102,14 @@ class FragmentTimelineViewModel internal constructor(
         }
     }
 
-    fun onVisible(now: Long = clock.millis(), zone: ZoneId = ZoneId.systemDefault()) {
+    fun onVisible(now: Long = clock.millis(), zone: ZoneId = ZoneId.systemDefault(), showHomework: Boolean = true) {
         onTimeChanged(now, zone)
-        if (!visible.value) {
-            visible.value = true
+        val loadHomework = showHomework && (!visible.value || !homeworkVisible.value)
+        homeworkVisible.value = showHomework
+        visible.value = true
+        if (loadHomework) {
             viewModelScope.launch { sources.load(TodayRetrySource.HOMEWORK) }
+            viewModelScope.launch { sources.load(TodayRetrySource.GENIUSTA) }
         }
     }
     fun onHidden() { visible.value = false; sources.visible(false) }
@@ -107,7 +117,7 @@ class FragmentTimelineViewModel internal constructor(
     fun startRefresh() = onTimeChanged()
     fun retry(source: TodayRetrySource) {
         if (source == TodayRetrySource.AGENDA) retries.value++
-        else if (visible.value) viewModelScope.launch { sources.load(source, retry = true) }
+        else if (visible.value && homeworkVisible.value) viewModelScope.launch { sources.load(source, retry = true) }
     }
     fun retryTimelineRead() = retry(TodayRetrySource.AGENDA)
     fun nextWakeDelay(state: TodayUiState = uiState.value): Long =
@@ -118,7 +128,11 @@ class FragmentTimelineViewModel internal constructor(
         return expected.session == sources.currentSession() && expected.scopeKey == currentScope && expected.window == reading.value.window && expected.memberIds == resolved?.timetableIds.orEmpty().distinct().sorted()
     }
     fun acceptsHomework(expected: TodayUiState, source: TodayHomeworkSource): Boolean = accepts(expected) &&
-        (source != TodayHomeworkSource.GRADER || expected.homework?.grader?.accountId == sources.currentGraderAccount())
+        when (source) {
+            TodayHomeworkSource.LOCAL -> true
+            TodayHomeworkSource.GRADER -> expected.homework?.grader?.accountId == sources.currentGraderAccount()
+            TodayHomeworkSource.GENIUSTA -> expected.homework?.geniusTa?.accountId == sources.currentGeniusTaAccount()
+        }
     suspend fun resolveEvent(expected: TodayUiState, id: String): EventItem? {
         if (!accepts(expected)) return null
         val scope = sources.currentScope() ?: return null

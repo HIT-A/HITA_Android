@@ -56,7 +56,7 @@ private val HOMEWORK_YEAR_WEEKDAY: DateTimeFormatter =
 private val HOMEWORK_WEEKDAY_SHORT: DateTimeFormatter =
     DateTimeFormatter.ofPattern("EEEEE", Locale.SIMPLIFIED_CHINESE)
 
-/** One chronological todo list, with date headings and one collapsible completed section. */
+/** A day planner with a complete-list view for browsing other dates and unplanned tasks. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun HomeworkScreen(
@@ -64,6 +64,8 @@ internal fun HomeworkScreen(
     graderVisibleOverride: Boolean? = null,
     graderStateOverride: GraderState? = null,
     geniusTaStateOverride: GeniusTaState? = null,
+    openAllDates: Boolean = false,
+    onOpenAllDatesHandled: () -> Unit = {},
 ) {
     val state by viewModel.state.observeAsState(HomeworkState())
     val busy by viewModel.busy.observeAsState(false)
@@ -78,6 +80,7 @@ internal fun HomeworkScreen(
     var geniusLogin by remember { mutableStateOf(false) }
     var dateOverride by rememberSaveable { mutableStateOf<String?>(null) }
     var showCompleted by rememberSaveable { mutableStateOf(false) }
+    var showAllDates by rememberSaveable { mutableStateOf(false) }
     var quickDraft by rememberSaveable { mutableStateOf("") }
     var editing by rememberSaveable { mutableStateOf(false) }
     var editingId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -104,6 +107,12 @@ internal fun HomeworkScreen(
         }
         buildHomeworkBoard(state.items, imported, deviceZone, now)
     }
+    val visibleBoard = remember(board, selectedDate, showAllDates) {
+        if (showAllDates) board else board.copy(
+            pending = board.pending.filter { it.date == selectedDate },
+            completed = board.completed.filter { it.date == selectedDate },
+        )
+    }
     val context = LocalContext.current
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
@@ -121,9 +130,17 @@ internal fun HomeworkScreen(
     val actions = remember(viewModel) { HomeworkCompletionActions(viewModel::setCompleted) }
     val receipts by actions.receipts.collectAsState()
     val listState = rememberLazyListState()
+    LaunchedEffect(openAllDates) {
+        if (openAllDates) {
+            showAllDates = true
+            listState.scrollToItem(0)
+            onOpenAllDatesHandled()
+        }
+    }
 
     fun selectDate(value: String) {
         dateOverride = value.takeUnless { it == today }
+        showAllDates = false
         draftDate = value
     }
     fun openEditor(item: HomeworkItem? = null) {
@@ -238,7 +255,9 @@ internal fun HomeworkScreen(
                         today = today,
                         selectedDate = selectedDate,
                         selectedDay = selectedDay,
-                        board = board,
+                        board = visibleBoard,
+                        showAllDates = showAllDates,
+                        onShowAllDates = { showAllDates = !showAllDates },
                         onSelectDate = ::selectDate,
                         onPickDate = { pickDate(selectedDate) },
                     )
@@ -277,7 +296,7 @@ internal fun HomeworkScreen(
                 }
                 val importing = (showGrader && (!grader.ready || grader.syncing)) ||
                     !geniusTa.ready || geniusTa.syncing
-                val emptyBoard = board.pending.isEmpty() && board.completed.isEmpty()
+                val emptyBoard = visibleBoard.pending.isEmpty() && visibleBoard.completed.isEmpty()
                 if (state.ready && !state.failed && emptyBoard) {
                     if (importing) {
                         item(key = "importing") { LinearProgressIndicator(Modifier.fillMaxWidth()) }
@@ -292,18 +311,18 @@ internal fun HomeworkScreen(
                         TodoPlatform.GENIUSTA -> geniusTa.syncing
                     }
                 }
-                todoRows(board.pending, today, ::rowBusy, ::complete, ::openEditor, receipts, ::undo, ::openGraderSubmit)
-                if (board.completed.isNotEmpty()) {
+                todoRows(visibleBoard.pending, today, ::rowBusy, ::complete, ::openEditor, receipts, ::undo, ::openGraderSubmit)
+                if (visibleBoard.completed.isNotEmpty()) {
                     item(key = "completed-toggle") {
                         CompletedSectionHeader(
-                            count = board.completed.size,
+                            count = visibleBoard.completed.size,
                             expanded = showCompleted,
                             onToggle = { showCompleted = !showCompleted },
                         )
                     }
                     if (showCompleted) {
                         todoRows(
-                            board.completed, today, ::rowBusy, ::complete, ::openEditor, receipts, ::undo, ::openGraderSubmit,
+                            visibleBoard.completed, today, ::rowBusy, ::complete, ::openEditor, receipts, ::undo, ::openGraderSubmit,
                         )
                     }
                 }
@@ -410,13 +429,15 @@ internal fun HomeworkScreen(
     }
 }
 
-/** 顶部只负责「新待办加到哪一天」，列表本身不再被日期过滤。 */
+/** 日期条决定列表和新增待办所用的日期，全部视图可查看未安排日期的任务。 */
 @Composable
 private fun HomeworkPlannerHeader(
     today: String,
     selectedDate: String,
     selectedDay: LocalDate,
     board: HomeworkBoard,
+    showAllDates: Boolean,
+    onShowAllDates: () -> Unit,
     onSelectDate: (String) -> Unit,
     onPickDate: () -> Unit,
 ) {
@@ -452,22 +473,20 @@ private fun HomeworkPlannerHeader(
             FilterChip(
                 onClick = { onSelectDate(today) },
                 label = { Text(stringResource(R.string.homework_today)) },
-                selected = selectedDate == today,
+                selected = selectedDate == today && !showAllDates,
             )
             AssistChip(
                 onClick = onPickDate,
                 label = { Text(stringResource(R.string.homework_calendar)) },
             )
-            AssistChip(
-                onClick = {},
-                enabled = false,
-                label = {
-                    Text(stringResource(R.string.homework_pending_count, board.pending.size))
-                },
+            FilterChip(
+                onClick = onShowAllDates,
+                label = { Text(stringResource(R.string.homework_all_dates)) },
+                selected = showAllDates,
             )
         }
         Text(
-            stringResource(R.string.homework_board_hint),
+            stringResource(R.string.homework_pending_count, board.pending.size),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -480,7 +499,7 @@ private fun HomeworkPlannerHeader(
     }
 }
 
-/** 一周的日期条：只用于挑选新增日期，并显示每天还有多少未完成。 */
+/** 一周的日期条显示每天的未完成数，并可进入对应日期。 */
 @Composable
 private fun HomeworkWeekStrip(
     selectedDay: LocalDate,

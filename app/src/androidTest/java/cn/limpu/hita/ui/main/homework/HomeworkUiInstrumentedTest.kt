@@ -129,11 +129,14 @@ class HomeworkUiInstrumentedTest {
                 clickText(base.getString(R.string.homework_cancel))
                 awaitText(geniusLogin)
                 assertFalse(hasText(base.getString(R.string.grader_login_title)))
-                // 所有日期的待办常驻显示：不再因为选中日期而隐藏其它日子。
                 awaitText("fixture-today")
+                assertFalse(hasText("fixture-tomorrow"))
+                clickText(base.getString(R.string.homework_all_dates))
                 awaitText("fixture-yesterday")
                 awaitText("fixture-tomorrow")
                 awaitText("fixture-undated")
+                clickText(base.getString(R.string.homework_today))
+                awaitText("fixture-today")
 
                 // 快捷添加落在当前选中日期（默认今天），并立刻出现在今天的分组里。
                 val quickInput = awaitNode { it.isEnabled && it.isVisibleToUser && it.className?.toString() == "android.widget.EditText" }
@@ -146,11 +149,12 @@ class HomeworkUiInstrumentedTest {
                 clickText(base.getString(R.string.homework_add))
                 awaitText("fixture-quick")
 
-                // 切换目标日期只改变新增落点，不影响既有列表。
                 clickText(base.getString(R.string.homework_next))
-                awaitText("fixture-today")
-                awaitText("fixture-quick")
+                awaitText("fixture-tomorrow")
+                assertFalse(hasText("fixture-today"))
+                assertFalse(hasText("fixture-quick"))
                 clickText(base.getString(R.string.homework_today))
+                awaitText("fixture-quick")
 
                 // 编辑
                 clickText("fixture-today", matchDescription = false)
@@ -286,6 +290,7 @@ class HomeworkUiInstrumentedTest {
                 awaitText(base.getString(R.string.homework_platform_refresh, base.getString(R.string.geniusta_title)))
                 assertFalse("不得为重新登录弹窗", hasText(base.getString(R.string.grader_login_title)))
 
+                clickText(base.getString(R.string.homework_all_dates))
                 awaitText("fixture-grader")
                 awaitText(base.getString(R.string.grader_submit_action))
                 awaitText(base.getString(R.string.homework_imported_source, base.getString(R.string.grader_title)))
