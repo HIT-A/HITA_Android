@@ -23,7 +23,8 @@ import com.limpu.component.data.DataState
 import java.lang.reflect.Type
 import java.util.*
 import java.util.concurrent.atomic.AtomicLong
-import kotlin.concurrent.thread
+import cn.limpu.hita.utils.LogUtils
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -309,83 +310,70 @@ internal class EASShenzhenRepository(
         remote: () -> LiveData<DataState<T>>,
     ): LiveData<DataState<T>> {
         val result = MediatorLiveData<DataState<T>>()
+        val ticket = ScoreQueryCoordinator.forSession(querySessionState).begin(ownerKey, "detail|$cacheKey")
         val cacheRevision = AtomicLong()
         fun isCurrent(): Boolean {
             val current = querySessionState.current()
-            return (scope == current || acceptGradeUpdate && scope.copy(grade = current.grade) == current) &&
-                !queryCoordinator.hasPendingCleanup(ownerKey)
+            return scope == current || acceptGradeUpdate && scope.copy(grade = current.grade) == current
         }
 
-        var cachedState: DataState<T>? = null
-        thread(name = "eas-page-cache-load") {
-            val canRead = queryCoordinator.cleanOwnerSync(ownerKey, scoreCacheDao) && isCurrent()
-            val entity = if (canRead) scoreCacheDao.getDetailSync(ownerKey, cacheKey) else null
-            val cached = entity?.let { row ->
-                runCatching { gson.fromJson<T>(row.payloadJson, payloadType) }.getOrNull()
-                    ?.let { payload -> payload to row.cachedAt }
-            }
-            if (!isCurrent()) return@thread
-            cached?.let { (payload, cachedAt) ->
-                val state = DataState(payload, DataState.STATE.SUCCESS)
-                    .setFromCache(true)
-                    .apply { cachedAtMillis = cachedAt }
-                cachedState = state
-                result.postValue(state)
-            }
-
-            if (!canRefreshRemotely) {
-                val cached = cachedState
-                if (cached == null) {
-                    result.postValue(DataState(DataState.STATE.NOT_LOGGED_IN))
-                } else {
-                    // 登录已失效但还有上次结果：继续展示，同时提示这次没能刷新。
-                    cached.data?.let { payload ->
-                        result.postValue(
-                            DataState(payload, DataState.STATE.SUCCESS)
-                                .setFromCache(true)
-                                .apply { cachedAtMillis = cached.cachedAtMillis }
-                                .setStale(cached.cachedAtMillis, "登录已失效")
-                                .setRetryState(DataState.STATE.NOT_LOGGED_IN)
-                        )
+        queryCoordinator.applicationScope.launch {
+            val cached = try {
+                if (queryCoordinator.cleanOwnerSync(ownerKey, scoreCacheDao) && isCurrent()) {
+                    scoreCacheDao.getDetailSync(ownerKey, cacheKey)?.let { row ->
+                        gson.fromJson<T>(row.payloadJson, payloadType)?.let { payload -> payload to row.cachedAt }
                     }
-                }
-                return@thread
+                } else null
+            } catch (error: Exception) {
+                LogUtils.w("EAS detail cache read failed: ${error.javaClass.simpleName}")
+                null
             }
 
             Handler(Looper.getMainLooper()).post {
                 if (!isCurrent()) return@post
+                fun fallback(failure: DataState<T>): DataState<T> {
+                    if (queryCoordinator.hasPendingCleanup(ownerKey)) return failure
+                    val (payload, fetchedAt) = cached ?: return failure
+                    val reason = if (failure.stateRetried.endsWithoutData()) failure.stateRetried else failure.state
+                    return DataState(payload).setFromCache(true)
+                        .setStale(fetchedAt, failure.message).setRetryState(reason)
+                }
+
+                if (!canRefreshRemotely) {
+                    result.value = fallback(DataState(DataState.STATE.NOT_LOGGED_IN))
+                    return@post
+                }
+                cached?.takeUnless { queryCoordinator.hasPendingCleanup(ownerKey) }?.let { (payload, fetchedAt) ->
+                    result.value = DataState(payload).setFromCache(true).apply { cachedAtMillis = fetchedAt }
+                }
+                if (!isCurrent()) return@post
                 val remoteSource = remote()
                 result.addSource(remoteSource) { state ->
                     if (!isCurrent()) return@addSource
-                    if (state.state == DataState.STATE.SUCCESS && state.data != null) {
-                        result.value = state
-                        val revision = cacheRevision.incrementAndGet()
-                        thread(name = "score-detail-cache-save") {
-                            if (queryCoordinator.cleanOwnerSync(ownerKey, scoreCacheDao)) {
-                                saveScoreDetailCache(ownerKey, cacheKey, state.data!!) {
-                                    isCurrent() && cacheRevision.get() == revision
+                    val payload = state.data
+                    when {
+                        state.state.endsWithoutData() || state.stateRetried.endsWithoutData() ->
+                            result.value = fallback(state)
+                        state.state != DataState.STATE.SUCCESS || payload == null ||
+                            (payload is ShenzhenCreditProgress && payload.loadingDetails) -> {
+                            if (cached == null) result.value = state
+                        }
+                        else -> {
+                            result.value = state
+                            val revision = cacheRevision.incrementAndGet()
+                            queryCoordinator.applicationScope.launch {
+                                try {
+                                    if (queryCoordinator.cleanOwnerSync(ownerKey, scoreCacheDao)) {
+                                        saveScoreDetailCache(ownerKey, cacheKey, payload) {
+                                            isCurrent() && !queryCoordinator.hasPendingCleanup(ownerKey) &&
+                                                ticket?.isCurrent() == true && cacheRevision.get() == revision
+                                        }
+                                    }
+                                } catch (error: Exception) {
+                                    LogUtils.w("EAS detail cache save failed: ${error.javaClass.simpleName}")
                                 }
                             }
                         }
-                    } else if (state.state.endsWithoutData()) {
-                        val cached = cachedState
-                        // 已有上次成功的结果时不清空页面，只标记「数据是旧的、本次刷新失败」。
-                        if (cached != null) {
-                            val payload = cached.data
-                            result.value = if (payload != null) {
-                                DataState(payload, DataState.STATE.SUCCESS)
-                                    .setFromCache(true)
-                                    .apply { cachedAtMillis = cached.cachedAtMillis }
-                                    .setStale(cached.cachedAtMillis, state.message)
-                                    .setRetryState(state.state)
-                            } else {
-                                state
-                            }
-                        } else {
-                            result.value = state
-                        }
-                    } else if (cachedState == null) {
-                        result.value = state
                     }
                 }
             }

@@ -162,15 +162,19 @@ internal class ShenzhenAcademicWebSource(
         checkCancelled: (() -> Unit)? = null,
     ): DataState<List<TermItem>> {
         val terms = arrayListOf<TermItem>()
+        val canUseWeb = token.hasShenzhenWebSession()
+        val studentType = token.getStudentType()
         return try {
             checkCancelled?.invoke()
             val resp = authedFormPost(token, "/app/commapp/queryxnxqlist", emptyMap())
             checkCancelled?.invoke()
-            val jo = JsonUtils.getJsonObject(resp.body())
-            val content = jo?.optJSONArray("content")
-            if (content == null) {
+            if (isAuthExpiredResponse(resp)) {
+                // A successful Web login can coexist with an expired API bearer.
+                if (canUseWeb) return requestShenzhenWebTerms(token, true, studentType, checkCancelled)
                 return DataState(DataState.STATE.NOT_LOGGED_IN)
             }
+            val content = JsonUtils.getJsonObject(resp.body())?.optJSONArray("content")
+                ?: return DataState(if (token.isLogin()) DataState.STATE.FETCH_FAILED else DataState.STATE.NOT_LOGGED_IN)
             for (i in 0 until content.length()) {
                 val item = content.optJSONObject(i) ?: continue
                 val term = TermItem(
@@ -1319,8 +1323,27 @@ internal class ShenzhenAcademicWebSource(
                     result.postValue(DataState(DataState.STATE.FETCH_FAILED, "培养方案完成度解析失败"))
                     return@Thread
                 }
+                var detailFailure = DataState.STATE.NOTHING
+                fun detailBody(response: Connection.Response?, paged: Boolean = false): String? {
+                    if (response != null && isJwAuthenticationExpired(response)) {
+                        detailFailure = DataState.STATE.NOT_LOGGED_IN
+                        return null
+                    }
+                    val body = response?.takeIf { it.statusCode() == 200 }?.body()
+                    val root = body?.let { JsonUtils.getJsonObject(it) }
+                    if (root == null || (paged && root.optJSONObject("content")?.optJSONArray("list") == null)) {
+                        detailFailure = DataState.STATE.FETCH_FAILED
+                        return null
+                    }
+                    return body
+                }
+                fun publish(progress: ShenzhenCreditProgress) {
+                    result.postValue(DataState(progress).setRetryState(detailFailure))
+                }
                 if (includeCourseRecords || !includeDetails) {
-                    result.postValue(DataState(initialProgress, DataState.STATE.SUCCESS))
+                    result.postValue(DataState(initialProgress.copy(
+                        loadingDetails = includeDetails || initialProgress.categories.isEmpty()
+                    )))
                 }
                 LogUtils.d(
                     "getShenzhenCreditProgress: summary categories=${initialProgress.categories.size}"
@@ -1337,10 +1360,11 @@ internal class ShenzhenAcademicWebSource(
                     }.onFailure {
                         LogUtils.w("credit progress: category details unavailable: ${it.message}")
                     }.getOrNull()
-                    categoryBody = categoryResponse
-                        ?.takeIf { it.statusCode() == 200 && !isJwAuthenticationExpired(it) }
-                        ?.body()
-                        .orEmpty()
+                    categoryBody = detailBody(categoryResponse).orEmpty()
+                    if (detailFailure == DataState.STATE.NOT_LOGGED_IN) {
+                        publish(initialProgress)
+                        return@Thread
+                    }
                 }
                 if (!includeDetails) {
                     val progressWithCategories = ShenzhenCreditProgressParser.parseProgress(
@@ -1350,7 +1374,7 @@ internal class ShenzhenAcademicWebSource(
                         courseRecordBodies = emptyList(),
                         currentTerm = currentTerm
                     ) ?: initialProgress
-                    result.postValue(DataState(progressWithCategories, DataState.STATE.SUCCESS))
+                    publish(progressWithCategories)
                     return@Thread
                 }
 
@@ -1359,20 +1383,22 @@ internal class ShenzhenAcademicWebSource(
                 }.onFailure {
                     LogUtils.w("credit progress: group details unavailable: ${it.message}")
                 }.getOrNull()
-                val groupBody = groupResponse
-                    ?.takeIf { it.statusCode() == 200 && !isJwAuthenticationExpired(it) }
-                    ?.body()
-                    ?: emptyListBody
+                val groupBody = detailBody(groupResponse) ?: emptyListBody
 
                 val progressWithGroups = ShenzhenCreditProgressParser.parseProgress(
                     summaryBody = summaryBody,
                     categoriesBody = categoryBody,
                     groupsBody = groupBody,
                     courseRecordBodies = emptyList(),
-                    currentTerm = currentTerm
+                    currentTerm = currentTerm,
+                    allowMissingSummary = summaryUnavailable
                 ) ?: initialProgress
+                if (detailFailure == DataState.STATE.NOT_LOGGED_IN) {
+                    publish(progressWithGroups)
+                    return@Thread
+                }
                 if (includeCourseRecords) {
-                    result.postValue(DataState(progressWithGroups, DataState.STATE.SUCCESS))
+                    result.postValue(DataState(progressWithGroups.copy(loadingDetails = true)))
                 }
 
                 val parsedGroups = progressWithGroups.groups
@@ -1385,7 +1411,7 @@ internal class ShenzhenAcademicWebSource(
                     }
                 }
                 val groupCourseBodies = linkedMapOf<String, String>()
-                courseGroups.forEach { group ->
+                for (group in courseGroups) {
                     val courseResponse = runCatching {
                         jwJsonPost(token, "/cjgl/cjzhtjcx/cjcx/queryFaKzkc?sf_request_type=ajax", JSONObject()
                                 .put("current", 1)
@@ -1412,23 +1438,21 @@ internal class ShenzhenAcademicWebSource(
                             "credit progress: courses unavailable for group ${group.id}: ${it.message}"
                         )
                     }.getOrNull()
-                    if (courseResponse?.statusCode() == 200 &&
-                        !isJwAuthenticationExpired(courseResponse)
-                    ) {
-                        groupCourseBodies[group.id] = courseResponse.body()
-                    }
+                    detailBody(courseResponse, paged = true)?.let { groupCourseBodies[group.id] = it }
+                    if (detailFailure == DataState.STATE.NOT_LOGGED_IN) break
                 }
 
-                if (!includeCourseRecords) {
+                if (!includeCourseRecords || detailFailure == DataState.STATE.NOT_LOGGED_IN) {
                     val progressWithCourses = ShenzhenCreditProgressParser.parseProgress(
                         summaryBody = summaryBody,
                         categoriesBody = categoryBody,
                         groupsBody = groupBody,
                         groupCourseBodies = groupCourseBodies,
                         courseRecordBodies = emptyList(),
-                        currentTerm = currentTerm
+                        currentTerm = currentTerm,
+                        allowMissingSummary = summaryUnavailable
                     ) ?: progressWithGroups
-                    result.postValue(DataState(progressWithCourses, DataState.STATE.SUCCESS))
+                    publish(progressWithCourses)
                     LogUtils.d(
                         "getShenzhenCreditProgress: groups=${progressWithCourses.groups.size}, " +
                             "groupCourseResponses=${groupCourseBodies.size}, courseRecords=skipped"
@@ -1462,16 +1486,10 @@ internal class ShenzhenAcademicWebSource(
                     }.onFailure {
                         LogUtils.w("credit progress: earned course page $page unavailable: ${it.message}")
                     }.getOrNull()
-                    if (earnedResponse == null || earnedResponse.statusCode() != 200 ||
-                        isJwAuthenticationExpired(earnedResponse)
-                    ) {
-                        break
-                    }
-                    courseRecordBodies += earnedResponse.body()
+                    val recordBody = detailBody(earnedResponse, paged = true) ?: break
+                    courseRecordBodies += recordBody
                     if (page == 1) {
-                        pages = ShenzhenCreditProgressParser.parseCourseRecordPageCount(
-                            earnedResponse.body()
-                        )
+                        pages = ShenzhenCreditProgressParser.parseCourseRecordPageCount(recordBody)
                     }
                     page++
                 } while (page <= pages)
@@ -1482,10 +1500,11 @@ internal class ShenzhenAcademicWebSource(
                     groupsBody = groupBody,
                     groupCourseBodies = groupCourseBodies,
                     courseRecordBodies = courseRecordBodies,
-                    currentTerm = currentTerm
+                    currentTerm = currentTerm,
+                    allowMissingSummary = summaryUnavailable
                 )
                 val finalProgress = progress ?: progressWithGroups
-                result.postValue(DataState(finalProgress, DataState.STATE.SUCCESS))
+                publish(finalProgress)
                 LogUtils.d(
                     "getShenzhenCreditProgress: groups=${finalProgress.groups.size}, " +
                         "groupCourseResponses=${groupCourseBodies.size}, " +
