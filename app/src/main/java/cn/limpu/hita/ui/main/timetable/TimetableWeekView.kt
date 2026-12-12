@@ -41,6 +41,9 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
@@ -65,6 +68,31 @@ import java.time.ZoneId
 import java.time.ZonedDateTime
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.rememberUpdatedState
+
+// Render only the viewport into a layer, never the full vertically scrollable grid.
+// A drag can keep up to four pages attached (two visible and one on each side).
+internal fun weekLayerFits(width: Int, height: Int, memoryClassMb: Int): Boolean {
+    if (width <= 0 || height <= 0 || memoryClassMb < 128) return false
+    val budget = minOf(40L * 1024 * 1024, memoryClassMb * 1024L * 1024L / 5)
+    return width.toLong() * height <= budget / (4L * 4L)
+}
+
+@Composable
+private fun weekViewport(cache: Boolean): Modifier {
+    if (!cache) return Modifier.clipToBounds()
+    val context = LocalContext.current
+    val memory = remember(context) {
+        context.getSystemService(android.app.ActivityManager::class.java)
+            ?.takeUnless { it.isLowRamDevice }?.memoryClass ?: 0
+    }
+    if (memory < 128) return Modifier.clipToBounds()
+    return Modifier.graphicsLayer {
+        clip = true
+        compositingStrategy = if (weekLayerFits(size.width.toInt(), size.height.toInt(), memory)) {
+            CompositingStrategy.Offscreen
+        } else CompositingStrategy.Auto
+    }
+}
 
 private data class WeekSwipeEntry(val target: Long, val offsetPx: Float)
 
@@ -156,7 +184,7 @@ internal fun TimetableWeekContent(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .clipToBounds()
+            .then(weekViewport(!isAppleGlass && (cachedWeek?.cards?.size ?: 0) >= 12))
             .then(if (compressed) Modifier.onSizeChanged { availableHeightPx = it.height } else Modifier)
     ) {
         Column(

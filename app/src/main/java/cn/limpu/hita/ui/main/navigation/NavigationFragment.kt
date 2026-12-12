@@ -564,7 +564,7 @@ private fun NavigationScreen(
     onOpenCampusExtension: (CampusExtension) -> Unit,
 ) {
     val tokens = HitaTheme.tokens
-    // 「更多功能」副标题只列底栏当前真实显示的模块：直接复用 MainTab.visibleFor，
+    // 「底部功能」副标题只列底栏当前真实显示的模块：直接复用 MainTab.visibleFor，
     // 与底栏完全同源、不复制任何判定（资讯在底栏 = 开关开启 && showsInfo 已登录）；
     // 全部关闭时拼接为空串，NavigationWidgets.NavigationRow 的 isNotBlank 会隐藏副标题。
     val visibleTabs = MainTab.visibleFor(easToken, optionalTabFeatures)
@@ -723,7 +723,7 @@ private fun NavigationScreen(
             }
             NavigationRow(
                 icon = R.drawable.ic_menu_settings,
-                title = "更多功能",
+                title = stringResource(R.string.more_features_title),
                 subtitle = moreFeaturesSubtitle,
                 onClick = onOpenMoreFeatures,
                 trailing = {

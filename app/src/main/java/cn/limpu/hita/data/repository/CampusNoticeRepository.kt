@@ -3,7 +3,6 @@ package cn.limpu.hita.data.repository
 import android.app.Application
 import android.webkit.CookieManager
 import androidx.lifecycle.LiveData
-import cn.limpu.hita.BuildConfig
 import cn.limpu.hita.data.AppDatabase
 import cn.limpu.hita.data.model.eas.EASToken
 import cn.limpu.hita.data.model.notice.CampusNotice
@@ -11,14 +10,14 @@ import cn.limpu.hita.data.source.preference.CampusNoticePreferenceSource
 import cn.limpu.hita.data.source.web.notice.BenbuNoticeParser
 import cn.limpu.hita.data.source.web.notice.CampusNoticeParser
 import cn.limpu.hita.data.source.web.notice.CampusNoticeArticleParser
+import cn.limpu.hita.data.source.web.notice.CampusNoticeLoginRequired
+import cn.limpu.hita.data.source.web.notice.CampusNoticeTransport
 import cn.limpu.hita.data.source.web.notice.InfoPortalLoginPolicy
 import cn.limpu.hita.data.source.web.notice.WeihaiNoticeParser
 import cn.limpu.hita.utils.LogUtils
 import okhttp3.OkHttpClient
-import okhttp3.Request
 import java.io.IOException
 import java.net.SocketTimeoutException
-import java.net.URI
 import java.net.UnknownHostException
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
@@ -46,7 +45,22 @@ enum class CampusNoticeSyncError {
 }
 
 @Singleton
-class CampusNoticeRepository @Inject constructor(application: Application) {
+class CampusNoticeRepository internal constructor(
+    application: Application,
+    private val transport: CampusNoticeTransport,
+) {
+    @Inject constructor(application: Application) : this(
+        application,
+        CampusNoticeTransport(
+            OkHttpClient.Builder()
+                .connectTimeout(20, TimeUnit.SECONDS)
+                .readTimeout(45, TimeUnit.SECONDS)
+                .retryOnConnectionFailure(true)
+                .build(),
+            ::portalCookieHeader,
+        ),
+    )
+
     private val dao = AppDatabase.getDatabase(application).campusNoticeDao()
     private val prefsByCampus = mapOf(
         EASToken.Campus.SHENZHEN to CampusNoticePreferenceSource(application, CampusNoticeParser.SHENZHEN_CAMPUS),
@@ -54,18 +68,6 @@ class CampusNoticeRepository @Inject constructor(application: Application) {
         EASToken.Campus.WEIHAI to CampusNoticePreferenceSource(application, WeihaiNoticeParser.CAMPUS),
     )
     private val executor = Executors.newFixedThreadPool(prefsByCampus.size)
-    private val httpClient by lazy {
-        OkHttpClient.Builder()
-            .connectTimeout(20, TimeUnit.SECONDS)
-            .readTimeout(45, TimeUnit.SECONDS)
-            .followRedirects(true)
-            .followSslRedirects(true)
-            .retryOnConnectionFailure(true)
-            .build()
-    }
-
-    private val articleClient by lazy { httpClient.newBuilder().followRedirects(false).build() }
-
     private val feedStates = prefsByCampus.mapValues { MutableStateFlow(CampusNoticeFeedState()) }
 
     internal fun observeFeed(campus: EASToken.Campus) = feedStates.getValue(campus).asStateFlow()
@@ -169,7 +171,8 @@ class CampusNoticeRepository @Inject constructor(application: Application) {
         val byId = LinkedHashMap<String, CampusNotice>()
         for (page in 1..source.pagesForCap) {
             val url = source.listPageUrl(page)
-            val pageNotices = source.parse(download(url), url)
+            val (html, finalUrl) = transport.page(url, article = false)
+            val pageNotices = source.parse(html, finalUrl)
             if (pageNotices.isEmpty()) break
             for (notice in pageNotices) {
                 if (notice.id !in byId) byId[notice.id] = notice
@@ -203,16 +206,10 @@ class CampusNoticeRepository @Inject constructor(application: Application) {
         }.toMap()
     }
 
-    private fun portalCookieHeader(url: String): String {
-        return runCatching {
-            CookieManager.getInstance().getCookie(url).orEmpty()
-        }.getOrDefault("")
-    }
-
     internal suspend fun readArticle(url: String): CampusNoticeArticleResult = withContext(Dispatchers.IO) {
         if (!CampusNoticeArticleParser.isCampusArticle(url)) return@withContext CampusNoticeArticleResult.Unavailable
         try {
-            val (html, pageUrl) = downloadArticle(url)
+            val (html, pageUrl) = transport.page(url, article = true)
             val article = CampusNoticeArticleParser.parse(html, pageUrl)
             if (article == null) CampusNoticeArticleResult.Unavailable else CampusNoticeArticleResult.Ready(article)
         } catch (_: CampusNoticeLoginRequired) {
@@ -223,60 +220,10 @@ class CampusNoticeRepository @Inject constructor(application: Application) {
         }
     }
 
-    private fun downloadArticle(startUrl: String): Pair<String, String> {
-        var url = startUrl
-        repeat(4) {
-            articleClient.newCall(requestFor(url)).execute().use { response ->
-                if (response.code in 300..399) {
-                    val location = response.header("Location") ?: throw IOException("Notice redirect missing location")
-                    val next = runCatching { URI(url).resolve(location).toString() }
-                        .getOrElse { throw IOException("Invalid notice redirect") }
-                    if (InfoPortalLoginPolicy.isLoginTransitPage(next)) throw CampusNoticeLoginRequired()
-                    if (!CampusNoticeArticleParser.isCampusArticle(next)) throw IOException("Unexpected notice URL")
-                    url = next
-                } else {
-                    if (response.code in 401..403) throw CampusNoticeLoginRequired()
-                    if (!response.isSuccessful) throw IOException("HTTP ${response.code}")
-                    val body = response.body ?: throw IOException("Empty notice body")
-                    if (body.source().request(2L * 1024 * 1024 + 1)) throw IOException("Notice body too large")
-                    return body.string() to url
-                }
-            }
-        }
-        throw IOException("Too many notice redirects")
-    }
-
-    private fun requestFor(url: String): Request =
-        Request.Builder()
-            .url(url)
-            .get()
-            .header(
-                "User-Agent",
-                "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36 HITA/${BuildConfig.VERSION_NAME}",
-            )
-            .header("Accept", "text/html,application/xhtml+xml")
-            .apply {
-                val cookie = portalCookieHeader(url)
-                if (cookie.isNotBlank() && InfoPortalLoginPolicy.isPortalPage(url)) {
-                    header("Cookie", cookie)
-                }
-            }
-            .build()
-
-    private fun download(url: String): String {
-        httpClient.newCall(requestFor(url)).execute().use { response ->
-            val finalUrl = response.request.url.toString()
-            if (InfoPortalLoginPolicy.isLoginTransitPage(finalUrl)) {
-                throw CampusNoticeLoginRequired()
-            }
-            if (response.code in 401..403) {
-                throw CampusNoticeLoginRequired()
-            }
-            if (response.code !in 200..299) {
-                throw IOException("HTTP ${response.code}")
-            }
-            return response.body?.string() ?: throw IOException("empty body")
-        }
-    }
-    private class CampusNoticeLoginRequired : Exception("login required")
+    internal suspend fun saveAttachment(article: String, url: String, create: () -> java.io.OutputStream) =
+        withContext(Dispatchers.IO) { transport.saveFile(article, url, create) }
 }
+
+private fun portalCookieHeader(url: String): String = runCatching {
+    CookieManager.getInstance().getCookie(url).orEmpty()
+}.getOrDefault("")

@@ -5,11 +5,13 @@ import androidx.lifecycle.LiveData
 import androidx.lifecycle.MutableLiveData
 import cn.limpu.hita.data.model.homework.ImportedTodo
 import cn.limpu.hita.data.source.preference.GeniusTaPreferenceSource
+import cn.limpu.hita.data.source.preference.TodoLoginCredential
 import cn.limpu.hita.data.source.preference.TodoLoginProvider
 import cn.limpu.hita.data.source.preference.TodoPlatformCredentialStore
 import cn.limpu.hita.data.source.web.atrust.ShenzhenATrustGate
 import cn.limpu.hita.data.source.web.geniusta.GeniusTaAuthenticationException
 import cn.limpu.hita.data.source.web.geniusta.GeniusTaConnection
+import cn.limpu.hita.data.source.web.geniusta.GeniusTaCourseAccessException
 import cn.limpu.hita.data.source.web.geniusta.GeniusTaInvalidResponseException
 import cn.limpu.hita.data.source.web.geniusta.GeniusTaNetworkException
 import cn.limpu.hita.data.source.web.geniusta.GeniusTaWebSource
@@ -25,7 +27,10 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
-public enum class GeniusTaError { AUTHENTICATION, NETWORK, STORAGE, INVALID_RESPONSE }
+public enum class GeniusTaError { AUTHENTICATION, NETWORK, STORAGE, INVALID_RESPONSE, COURSE_ACCESS, PARTIAL }
+
+/** Safe to display without exposing request URLs, identity, or the response body. */
+enum class GeniusTaStep { LOGIN, IDENTITY, COURSES, ASSIGNMENTS }
 
 public data class GeniusTaState(
     /** A known current (possibly expired) account; a deliberate local disconnect hides it. */
@@ -35,6 +40,7 @@ public data class GeniusTaState(
     val syncing: Boolean = false,
     val needsLogin: Boolean = false,
     val error: GeniusTaError? = null,
+    val failedAt: GeniusTaStep? = null,
 )
 
 @Singleton
@@ -54,7 +60,7 @@ class GeniusTaRepository internal constructor(
 
     private val mutex = Mutex()
     private val refreshMutex = Mutex()
-    private var lastRefresh: Pair<String, Long>? = null
+    @Volatile private var lastRefresh: Pair<String, Long>? = null
     /** Disk and publication are serialized; network reads never hold the mutex. */
     @Volatile private var generation = 0L
     private var pendingChange: SessionChange? = null
@@ -75,6 +81,7 @@ class GeniusTaRepository internal constructor(
         }
     }
 
+    /** Success means the verified account is connected. The task read may still have a retryable error. */
     suspend fun connect(username: String, password: String, expectedAccountId: String? = null): Boolean =
         synchronize(Credentials(username, password, expectedAccountId))
 
@@ -85,22 +92,26 @@ class GeniusTaRepository internal constructor(
     suspend fun refresh(): Boolean = synchronize(null)
 
     /** Both Today and the task board keep one active account and reuse its encrypted snapshot. */
-    internal suspend fun refreshActiveAccount(credentials: TodoPlatformCredentialStore, force: Boolean = false) {
+    internal suspend fun refreshActiveAccount(credentials: TodoPlatformCredentialStore, force: Boolean = false) =
+        refreshActiveAccount(force) { credentials.read(TodoLoginProvider.GENIUSTA) }
+
+    internal suspend fun refreshActiveAccount(force: Boolean = false, readSaved: suspend () -> TodoLoginCredential?) {
         refreshMutex.withLock {
             val before = state.value
             if ((before?.ready != true || before.error == GeniusTaError.STORAGE) && !reload()) return
             val active = state.value ?: return
             val accountId = active.accountId ?: return
             if (active.syncing) return
+            // Do not repeatedly submit a rejected saved password when switching between tabs.
+            if (active.needsLogin && active.error == GeniusTaError.AUTHENTICATION && !force) return
             val now = System.nanoTime()
             if (!force && lastRefresh?.let { it.first == accountId && now - it.second < AUTO_REFRESH_INTERVAL_NS } == true) return
-            lastRefresh = accountId to now
             if (!active.needsLogin && refresh()) return
             val after = state.value ?: return
             if (after.accountId != accountId || !after.needsLogin ||
                 (after.error != null && after.error != GeniusTaError.AUTHENTICATION)
             ) return
-            val saved = credentials.read(TodoLoginProvider.GENIUSTA)?.takeIf { it.accountId == accountId } ?: return
+            val saved = readSaved()?.takeIf { it.accountId == accountId } ?: return
             reconnect(saved.username, saved.password, accountId)
         }
     }
@@ -108,6 +119,7 @@ class GeniusTaRepository internal constructor(
     suspend fun disconnect(): Boolean = withContext(Dispatchers.IO) {
         mutex.withLock {
             generation++
+            lastRefresh = null
             pendingChange = SessionChange.DISCONNECT
             var error: GeniusTaError? = null
             try {
@@ -129,7 +141,7 @@ class GeniusTaRepository internal constructor(
             try {
                 loadSnapshot() // Retry any pending session change before committing completion.
                 val snapshot = store.setCompleted(accountId, id, completed) ?: return@withLock false
-                publish(snapshot.toState(syncing = current.syncing, error = current.error))
+                publish(snapshot.toState(syncing = current.syncing, error = current.error, failedAt = current.failedAt))
                 true
             } catch (_: GeniusTaStorageException) {
                 publish(current.copy(error = GeniusTaError.STORAGE))
@@ -141,7 +153,8 @@ class GeniusTaRepository internal constructor(
     private suspend fun synchronize(credentials: Credentials?, recovering: Boolean = false): Boolean = withContext(Dispatchers.IO) {
         val expectedAccountId = credentials?.expectedAccountId
         var token: Long? = null
-        var verifiedAccountId: String? = null
+        var verified: GeniusTaConnection? = null
+        var step = GeniusTaStep.LOGIN
         try {
             val existing = mutex.withLock {
                 try {
@@ -160,6 +173,7 @@ class GeniusTaRepository internal constructor(
                         coroutineContext.ensureActive()
                         // Retry a failed user disconnect before the replacement can retire any active session.
                         if (pendingChange == SessionChange.DISCONNECT) loadSnapshot()
+                        lastRefresh = null
                         pendingChange = SessionChange.REPLACE
                         loadSnapshot()
                         null
@@ -199,16 +213,28 @@ class GeniusTaRepository internal constructor(
                 source.login(login.username, login.password)
             }
             checkActive()
+            step = GeniusTaStep.IDENTITY
             source.verify(connection)
             checkActive()
             if (expectedAccountId != null && expectedAccountId != connection.accountId) {
                 throw GeniusTaAuthenticationException()
             }
-            verifiedAccountId = connection.accountId
-            val assignments = source.assignments(connection.session, checkActive)
+            verified = connection
+            step = GeniusTaStep.COURSES
+            val courses = source.courses(connection.session)
+            checkActive()
+            step = GeniusTaStep.ASSIGNMENTS
+            val read = source.assignments(connection.session, courses, checkActive)
             mutex.withLock {
                 checkActive()
-                publish(store.replace(connection, assignments).toState())
+                if (read.failedCourses.isNotEmpty()) {
+                    val snapshot = store.replacePartial(connection, read.assignments, read.failedCourses)
+                    lastRefresh = connection.accountId to System.nanoTime()
+                    publish(snapshot.toState(error = GeniusTaError.PARTIAL, failedAt = step))
+                    return@withLock credentials != null
+                }
+                publish(store.replace(connection, read.assignments).toState())
+                lastRefresh = connection.accountId to System.nanoTime()
                 true
             }
         } catch (_: Superseded) {
@@ -219,14 +245,19 @@ class GeniusTaRepository internal constructor(
             val error = when (failure) {
                 is GeniusTaAuthenticationException -> GeniusTaError.AUTHENTICATION
                 is GeniusTaNetworkException -> GeniusTaError.NETWORK
+                is GeniusTaCourseAccessException -> GeniusTaError.COURSE_ACCESS
                 is GeniusTaStorageException -> GeniusTaError.STORAGE
                 is GeniusTaInvalidResponseException -> GeniusTaError.INVALID_RESPONSE
                 else -> throw failure
             }
             mutex.withLock {
                 if (token != generation) return@withLock false
-                publishFailure(error, connecting = credentials != null, recovering = recovering, verifiedAccountId = verifiedAccountId)
-                false
+                val connected = publishFailure(error, step, connecting = credentials != null, recovering = recovering, verified = verified)
+                // Two visible surfaces must not immediately repeat an unsuccessful read or a rate-limited request.
+                if (error != GeniusTaError.AUTHENTICATION && error != GeniusTaError.STORAGE) {
+                    current.accountId?.let { lastRefresh = it to System.nanoTime() }
+                }
+                connected
             }
         } finally {
             // Cancellation can also occur while acquiring the lock in the failure handler.
@@ -242,23 +273,39 @@ class GeniusTaRepository internal constructor(
 
     private suspend fun publishFailure(
         error: GeniusTaError,
+        step: GeniusTaStep,
         connecting: Boolean,
         recovering: Boolean,
-        verifiedAccountId: String?,
-    ) {
+        verified: GeniusTaConnection?,
+    ): Boolean {
         try {
+            if (connecting && verified != null && !verified.session.expired() &&
+                error != GeniusTaError.AUTHENTICATION && error != GeniusTaError.STORAGE
+            ) {
+                // auth/me proved the account. A failed course read must not discard the new login.
+                store.retainVerifiedSession(verified)?.let {
+                    publish(it.toState(error = error, failedAt = step))
+                    return true
+                }
+            }
             val snapshot = when {
-                connecting && !recovering && verifiedAccountId != null -> store.activateCached(verifiedAccountId)
+                connecting && !recovering && verified != null -> store.activateCached(verified.accountId)
                 !connecting && error == GeniusTaError.AUTHENTICATION -> {
                     pendingChange = SessionChange.EXPIRE
                     loadSnapshot()
                 }
                 else -> null
             }
-            publish(snapshot?.toState(error = error) ?: current.copy(syncing = false, needsLogin = connecting || current.needsLogin, error = error))
+            publish(snapshot?.toState(error = error, failedAt = step) ?: current.copy(
+                syncing = false,
+                needsLogin = connecting || current.needsLogin,
+                error = error,
+                failedAt = step,
+            ))
         } catch (_: GeniusTaStorageException) {
             publish(current.copy(syncing = false, needsLogin = true, error = GeniusTaError.STORAGE))
         }
+        return false
     }
 
     /** If durable storage fails, retry the change instead of reusing the old session in this process. */
@@ -273,13 +320,18 @@ class GeniusTaRepository internal constructor(
         return snapshot
     }
 
-    private fun GeniusTaSnapshot.toState(syncing: Boolean = false, error: GeniusTaError? = null): GeniusTaState = GeniusTaState(
+    private fun GeniusTaSnapshot.toState(
+        syncing: Boolean = false,
+        error: GeniusTaError? = null,
+        failedAt: GeniusTaStep? = null,
+    ): GeniusTaState = GeniusTaState(
         accountId = activeAccountId,
         tasks = tasks,
         ready = true,
         syncing = syncing,
         needsLogin = disconnected || session?.expired() != false,
         error = error,
+        failedAt = failedAt,
     )
 
     private suspend fun publish(next: GeniusTaState) {

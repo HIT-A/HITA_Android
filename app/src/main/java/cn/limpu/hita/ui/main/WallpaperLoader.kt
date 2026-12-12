@@ -4,14 +4,18 @@ import android.app.Activity
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.drawable.Drawable
+import android.util.DisplayMetrics
 import cn.limpu.hita.utils.WallpaperColorAnalyzer
 import com.bumptech.glide.Glide
 import com.bumptech.glide.RequestManager
+import com.bumptech.glide.load.resource.bitmap.DownsampleStrategy
 import com.bumptech.glide.request.target.CustomTarget
 import com.bumptech.glide.request.transition.Transition
 import java.io.File
+import kotlin.math.sqrt
 
 internal interface WallpaperImageSource {
+    val viewportRatio: Float get() = 0f
     fun load(path: String, ready: (Bitmap) -> Unit, cleared: () -> Unit): AutoCloseable
 }
 
@@ -21,7 +25,7 @@ internal class WallpaperLoader(
     private var publish: ((Bitmap?, Boolean, Int, Int) -> Unit)?,
 ) : AutoCloseable {
     constructor(activity: Activity, publish: (Bitmap?, Boolean, Int, Int) -> Unit) :
-        this(GlideWallpaperImageSource(Glide.with(activity)), publish)
+        this(GlideWallpaperImageSource(Glide.with(activity), activity.resources.displayMetrics), publish)
 
     private var generation = 0L
     private var closed = false
@@ -40,8 +44,8 @@ internal class WallpaperLoader(
             if (!closed && expected == generation) {
                 publish?.invoke(
                     resource, true,
-                    WallpaperColorAnalyzer.sampleRegion(resource, 0f, 0f, 1f, 0.12f),
-                    WallpaperColorAnalyzer.sampleRegion(resource, 0f, 0.12f, 0.08f, 0.88f),
+                    WallpaperColorAnalyzer.sampleRegion(resource, 0f, 0f, 1f, 0.12f, viewportRatio = images.viewportRatio),
+                    WallpaperColorAnalyzer.sampleRegion(resource, 0f, 0.12f, 0.08f, 0.88f, viewportRatio = images.viewportRatio),
                 )
             }
         }, cleared = {
@@ -58,14 +62,37 @@ internal class WallpaperLoader(
     }
 }
 
+// Keep the native crop in MainScreen. Avoid allocating a second full-screen bitmap or
+// enlarging small originals. Limit both the area of a photo and the long edge of panoramas.
+internal object WallpaperDownsample : DownsampleStrategy() {
+    override fun getScaleFactor(sw: Int, sh: Int, tw: Int, th: Int): Float {
+        if (sw <= 0 || sh <= 0) return 1f
+        val fill = maxOf(tw.coerceAtLeast(1).toFloat() / sw, th.coerceAtLeast(1).toFloat() / sh)
+        val areaLimit = sqrt(3_000_000.0 / sw / sh).toFloat()
+        return minOf(1f, fill, areaLimit, 4096f / maxOf(sw, sh))
+    }
+
+    override fun getSampleSizeRounding(sw: Int, sh: Int, tw: Int, th: Int) = SampleSizeRounding.QUALITY
+}
+
 /** Glide requests are Activity-scoped, and every target has an explicit clear handle. */
-private class GlideWallpaperImageSource(private val requests: RequestManager) : WallpaperImageSource {
+private class GlideWallpaperImageSource(
+    private val requests: RequestManager,
+    private val display: DisplayMetrics,
+) : WallpaperImageSource {
+    override val viewportRatio get() = display.widthPixels.toFloat() / display.heightPixels.coerceAtLeast(1)
+
     override fun load(path: String, ready: (Bitmap) -> Unit, cleared: () -> Unit): AutoCloseable {
-        val target = object : CustomTarget<Bitmap>() {
+        val target = object : CustomTarget<Bitmap>(
+            display.widthPixels.coerceAtLeast(1), display.heightPixels.coerceAtLeast(1)
+        ) {
             override fun onResourceReady(resource: Bitmap, transition: Transition<in Bitmap>?) = ready(resource)
             override fun onLoadCleared(placeholder: Drawable?) = cleared()
         }
-        requests.asBitmap().load(File(path.removePrefix("local://"))).centerCrop().into(target)
+        requests.asBitmap().load(File(path.removePrefix("local://")))
+            .downsample(WallpaperDownsample)
+            .disallowHardwareConfig() // The color sampler reads pixels on a software canvas.
+            .into(target)
         return AutoCloseable { requests.clear(target) }
     }
 }

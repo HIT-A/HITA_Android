@@ -7,14 +7,19 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.foundation.layout.width
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
 import cn.limpu.hita.R
 import cn.limpu.hita.data.model.timetable.EventItem
 import cn.limpu.hita.ui.design.HitaComposeTheme
+import cn.limpu.hita.ui.main.homework.HomeworkActivity
+import cn.limpu.hita.ui.main.homework.HomeworkViewModel
 import java.sql.Timestamp
 import java.time.Instant
 import java.time.ZoneId
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -93,10 +98,10 @@ class TodayScreenInstrumentedTest {
     }
 
     @Test fun standaloneHomeworkHostReusesFragmentAndIsInternal() {
-        val component = android.content.ComponentName(base, cn.limpu.hita.ui.main.homework.HomeworkActivity::class.java)
+        val component = android.content.ComponentName(base, HomeworkActivity::class.java)
         @Suppress("DEPRECATION")
         assertFalse(base.packageManager.getActivityInfo(component, 0).exported)
-        ActivityScenario.launch(cn.limpu.hita.ui.main.homework.HomeworkActivity::class.java).use { scenario ->
+        ActivityScenario.launch(HomeworkActivity::class.java).use { scenario ->
             scenario.onActivity { activity ->
                 activity.supportFragmentManager.executePendingTransactions()
                 assertTrue(activity.supportFragmentManager.findFragmentById(R.id.today_homework_container)
@@ -106,40 +111,44 @@ class TodayScreenInstrumentedTest {
         }
     }
 
-    @Test fun homeworkOpenedFromTodayShowsAllDatesAndStillAllowsChangingTheFilter() {
-        val title = "Future homework " + java.util.UUID.randomUUID()
+    @Test fun standaloneHomeworkShowsFutureTasksAndKeepsEditorAcrossRecreation() {
+        val title = "future-" + java.util.UUID.randomUUID()
         val tomorrow = java.time.LocalDate.now().plusDays(1).toString()
-        val todayLabel = base.getString(R.string.homework_today)
-        val allDates = base.getString(R.string.homework_all_dates)
-        val launch = android.content.Intent(base, cn.limpu.hita.ui.main.homework.HomeworkActivity::class.java)
-            .putExtra(cn.limpu.hita.ui.main.homework.HomeworkFragment.OPEN_ALL_DATES, true)
-        ActivityScenario.launch<cn.limpu.hita.ui.main.homework.HomeworkActivity>(launch).use { scenario ->
-            fun withModel(action: (cn.limpu.hita.ui.main.homework.HomeworkViewModel) -> Unit) =
-                scenario.onActivity { activity ->
-                    activity.supportFragmentManager.executePendingTransactions()
-                    val fragment = checkNotNull(activity.supportFragmentManager.findFragmentById(R.id.today_homework_container))
-                    action(androidx.lifecycle.ViewModelProvider(fragment)[cn.limpu.hita.ui.main.homework.HomeworkViewModel::class.java])
-                }
-            val saved = java.util.concurrent.CountDownLatch(1)
-            withModel { it.save(null, title, tomorrow, onSaved = saved::countDown) }
-            assertTrue("Tomorrow's task was saved", saved.await(5, java.util.concurrent.TimeUnit.SECONDS))
+        val deadline = base.getString(R.string.homework_planned_date, tomorrow)
+        val noDeadline = base.getString(R.string.homework_no_deadline)
+        ActivityScenario.launch(HomeworkActivity::class.java).use { scenario ->
+            val ready = CountDownLatch(1)
+            lateinit var model: HomeworkViewModel
+            scenario.onActivity { activity ->
+                activity.supportFragmentManager.executePendingTransactions()
+                val fragment = checkNotNull(activity.supportFragmentManager.findFragmentById(R.id.today_homework_container))
+                model = ViewModelProvider(fragment)[HomeworkViewModel::class.java]
+                // Wait for the initial disk read before sending the first edit.
+                model.busy.observe(activity) { if (!it) ready.countDown() }
+            }
+            assertTrue("Homework model is ready", ready.await(10, TimeUnit.SECONDS))
+            val saved = CountDownLatch(1)
+            scenario.onActivity { model.save(null, title, tomorrow, onSaved = saved::countDown) }
             try {
+                assertTrue("Tomorrow's task was saved", saved.await(10, TimeUnit.SECONDS))
                 awaitText(title)
-                clickText(todayLabel)
-                instrumentation.waitForIdleSync()
-                assertFalse(hasText(title))
+                clickText(title, matchDescription = false)
+                awaitText(deadline)
+                clickText(base.getString(R.string.homework_no_due_date))
+                awaitText(noDeadline)
                 scenario.recreate()
-                awaitText(todayLabel)
-                assertFalse(hasText(title))
-                clickText(allDates)
-                awaitText(title)
+                awaitText(noDeadline)
+                clickText(base.getString(R.string.homework_cancel))
+                clickText(base.getString(R.string.homework_discard))
+                clickText(title, matchDescription = false)
+                awaitText(deadline)
             } finally {
-                val deleted = java.util.concurrent.CountDownLatch(1)
-                withModel { model ->
+                val deleted = CountDownLatch(1)
+                scenario.onActivity {
                     val task = model.state.value?.items?.singleOrNull { it.title == title }
                     if (task != null) model.delete(task.id, onDeleted = deleted::countDown) else deleted.countDown()
                 }
-                assertTrue("Future homework fixture was cleaned up", deleted.await(5, java.util.concurrent.TimeUnit.SECONDS))
+                assertTrue("Future homework fixture was cleaned up", deleted.await(10, TimeUnit.SECONDS))
             }
         }
     }

@@ -79,6 +79,23 @@ class ShenzhenAcademicScoreContractTest : ShenzhenAcademicContractHarness() {
     }
 
     @Test
+    fun scorePageReusesWebSessionWhenApiTokenExpires() = runBlocking {
+        apiResponse = { json("{}", 401) }
+        webResponse = { request ->
+            if (request.path == WEB_SCORES_PATH) json(WEB_SCORES) else json("{}", 401)
+        }
+
+        val states = source.getPersonalScoresWithSummaryFlow(term, bothSessions(), EASService.TestType.NORMAL)
+            .toList()
+
+        assertEquals(listOf("CS2002"), states.first().data?.items?.map { it.courseCode })
+        assertEquals(DataState.STATE.NOT_LOGGED_IN, states.last().stateRetried)
+        assertEquals(1, apiRequests.size)
+        assertEquals(WEB_SCORES_PATH, webRequests.first().path)
+        assertNull(webRequests.first().getHeader("authorization"))
+    }
+
+    @Test
     fun apiEmptyScoreArrayIsSuccessful() {
         apiResponse = { json("""{"content":[]}""") }
 

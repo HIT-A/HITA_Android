@@ -49,7 +49,7 @@ internal data class MainActions(
     val wallpaperLongPress: () -> Unit,
     val timetableSetting: () -> Unit,
     val timetableSocial: () -> Unit,
-    val setHomeworkVisible: (Boolean) -> Unit,
+    val openHomeworkActions: () -> Unit,
     val timetableHistory: () -> Unit = {},
     val timetableVersions: () -> Unit = {},
     val notices: () -> Unit = {},

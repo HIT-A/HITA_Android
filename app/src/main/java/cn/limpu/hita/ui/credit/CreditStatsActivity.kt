@@ -78,11 +78,11 @@ import cn.limpu.hita.data.model.timetable.TermSubject
 import cn.limpu.hita.ui.base.ComposeViewBinding
 import cn.limpu.hita.ui.design.HitaComposeTheme
 import cn.limpu.hita.ui.design.HitaTheme
-import cn.limpu.hita.ui.design.StaleDataBanner
+import cn.limpu.hita.ui.eas.AcademicRefreshFeedback
 import cn.limpu.hita.ui.eas.EASActivity
+import cn.limpu.hita.ui.eas.academicRefreshFailure
 import cn.limpu.hita.ui.eas.AcademicLoadFeedback
 import cn.limpu.hita.ui.eas.isAcademicLoading
-import cn.limpu.hita.ui.eas.requiresAcademicLogin
 import cn.limpu.hita.utils.TermNameFormatter
 import com.limpu.component.data.DataState
 import com.limpu.style.ThemeTools
@@ -111,7 +111,10 @@ class CreditStatsActivity : EASActivity<CreditStatsViewModel, ComposeViewBinding
     override fun initViews() {
         super.initViews()
         UsageAnalyticsClient.record(UsageAnalyticsEvent.CREDIT_SUMMARY_VIEWED)
-        val login = { handleSessionExpired(viewModel::retryOfficial); Unit }
+        viewModel.termsLiveData.observe(this) {
+            if (viewModel.selectedTermLiveData.value == null) recoverAcademicSession(it)
+        }
+        viewModel.shenzhenProgress.observe(this) { recoverAcademicSession(it) }
         (binding.root as ComposeView).setContent {
             val session by easRepository.querySessions.collectAsState()
             HitaComposeTheme() {
@@ -121,7 +124,7 @@ class CreditStatsActivity : EASActivity<CreditStatsViewModel, ComposeViewBinding
                     onBack = { onBackPressedDispatcher.onBackPressed() },
                     onEditGoal = ::showGoalPicker,
                     onRetryOfficial = { viewModel.retryOfficial() },
-                    onLogin = login,
+                    onLogin = ::launchCurrentWebLogin,
                     onPickTerm = ::showTermPicker
                 )
             }
@@ -322,28 +325,28 @@ private fun ShenzhenCreditProgressScreen(
                     )
                 }
             },
+            actions = {
+                IconButton(onClick = onRetry) {
+                    Icon(
+                        painterResource(R.drawable.ic_baseline_settings_backup_restore_24),
+                        contentDescription = stringResource(R.string.stale_data_retry),
+                    )
+                }
+            },
             colors = TopAppBarDefaults.topAppBarColors(
                 containerColor = MaterialTheme.colorScheme.background
             )
         )
 
         val activeState = if (selectedTerm == null) termsState else state
-        val needsLogin = activeState.requiresAcademicLogin()
-        if (needsLogin) {
-            AcademicLoadFeedback(
-                stringResource(if (progress == null) R.string.academic_login_required else R.string.academic_cached_login_required),
-                R.string.academic_login,
-                onLogin,
-            )
-        } else if (state?.refreshFailed == true && progress != null) {
-            StaleDataBanner(cachedAtMillis = state.cachedAtMillis, onRetry = onRetry)
-        }
+        val refreshFailure = academicRefreshFailure(activeState)
+        if (refreshFailure != null) AcademicRefreshFeedback(refreshFailure, onRetry, onLogin)
 
         when {
             activeState.isAcademicLoading() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 CircularProgressIndicator()
             }
-            needsLogin && progress == null -> Unit
+            refreshFailure != null && progress == null -> Unit
             activeState?.state != DataState.STATE.SUCCESS -> AcademicLoadFeedback(
                 activeState?.message ?: stringResource(
                     if (selectedTerm == null) R.string.academic_terms_failed else R.string.academic_credit_failed
@@ -351,10 +354,9 @@ private fun ShenzhenCreditProgressScreen(
                 R.string.academic_retry,
                 onRetry,
             )
-            progress == null && !needsLogin -> AcademicLoadFeedback(
+            progress == null -> AcademicLoadFeedback(
                 stringResource(if (selectedTerm == null) R.string.academic_terms_empty else R.string.academic_credit_empty)
             )
-            progress == null -> Unit
             else -> {
                 val groups = progress.groups.filter { it.depth > 0 || it.name != "无" }
                 val visibleCourses = if (showAllCourses) {

@@ -11,8 +11,6 @@ import cn.limpu.hita.data.repository.EASRepository
 import cn.limpu.hita.data.repository.homework.HomeworkRepository
 import cn.limpu.hita.data.repository.geniusta.GeniusTaRepository
 import cn.limpu.hita.data.repository.grader.GraderRepository
-import cn.limpu.hita.data.source.preference.TodoLoginCredential
-import cn.limpu.hita.data.source.preference.TodoLoginProvider
 import cn.limpu.hita.data.source.preference.TodoPlatformCredentialStore
 import dagger.hilt.android.lifecycle.HiltViewModel
 import java.time.LocalDate
@@ -29,6 +27,11 @@ class HomeworkViewModel @Inject constructor(
     easRepository: EASRepository,
 ) : ViewModel() {
     val state = repository.state
+    private val mutableActionsVisible = MutableLiveData(false)
+    internal val actionsVisible: LiveData<Boolean> = mutableActionsVisible
+    internal fun showActions() { mutableActionsVisible.value = true }
+    internal fun dismissActions() { mutableActionsVisible.value = false }
+
     private val mutableBusy = MutableLiveData(false)
     val busy: LiveData<Boolean> = mutableBusy
     private val mutableToday = MutableLiveData(LocalDate.now().toString())
@@ -84,7 +87,7 @@ class HomeworkViewModel @Inject constructor(
     }
 
     fun reload() = update { repository.reload() }
-    fun save(id: String?, title: String, date: String, time: String = "23:59", onSaved: () -> Unit) = update(onSaved) {
+    fun save(id: String?, title: String, date: String?, time: String? = null, onSaved: () -> Unit) = update(onSaved) {
         if (id == null) repository.add(title, date, time) else repository.edit(id, title, date, time)
     }
     /**
@@ -114,29 +117,6 @@ class HomeworkViewModel @Inject constructor(
         viewModelScope.launch { graderRepository.refresh() }
     }
 
-    internal suspend fun savedGeniusTaLogin(): TodoLoginCredential? {
-        val saved = credentialStore.read(TodoLoginProvider.GENIUSTA) ?: return null
-        val currentAccount = geniusTaState.value?.accountId
-        return saved.takeIf { currentAccount == null || currentAccount == it.accountId }
-    }
-
-    internal suspend fun forgetGeniusTaLogin(): Boolean =
-        credentialStore.forget(TodoLoginProvider.GENIUSTA)
-
-    internal suspend fun connectGeniusTa(
-        username: String,
-        password: String,
-        rememberDevice: Boolean,
-        expectedAccountId: String?,
-    ): TodoLoginResult {
-        geniusSync?.cancel()
-        if (!geniusTaRepository.connect(username, password, expectedAccountId)) return TodoLoginResult.Failed
-        val accountId = geniusTaState.value?.accountId ?: return TodoLoginResult.Failed
-        if (!rememberDevice) return TodoLoginResult.Connected
-        val saved = credentialStore.save(TodoLoginProvider.GENIUSTA, TodoLoginCredential(username, password, accountId))
-        return if (saved) TodoLoginResult.Connected else TodoLoginResult.ConnectedNotSaved
-    }
-
     fun refreshGeniusTa() {
         if (geniusSync?.isActive == true) return
         geniusSync = viewModelScope.launch { geniusTaRepository.refreshActiveAccount(credentialStore, force = true) }
@@ -163,8 +143,6 @@ class HomeworkViewModel @Inject constructor(
         }
     }
 }
-
-internal enum class TodoLoginResult { Failed, Connected, ConnectedNotSaved }
 
 private fun EASToken?.isGraderAvailable(): Boolean =
     this?.let { it.isLogin() && it.campus == EASToken.Campus.SHENZHEN } ?: false

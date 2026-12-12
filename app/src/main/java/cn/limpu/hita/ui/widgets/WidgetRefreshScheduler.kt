@@ -17,6 +17,13 @@ object WidgetRefreshScheduler {
     private const val UNIQUE_WORK_NAME = "today_widget_refresh"
     internal const val ACTION_DATE_REFRESH = "cn.limpu.hita.action.WIDGET_DATE_REFRESH"
 
+    // Serialize the startup check with widget removal, so a stale check can't re-enqueue work.
+    @Synchronized
+    internal fun scheduleIfInstalled(context: Context) {
+        if (WidgetUtils.hasAnyWidget(context)) schedule(context)
+    }
+
+    @Synchronized
     fun schedule(context: Context) {
         scheduleDateRefresh(context)
         val request = PeriodicWorkRequestBuilder<WidgetRefreshWorker>(15, TimeUnit.MINUTES)
@@ -46,6 +53,7 @@ object WidgetRefreshScheduler {
     internal fun nextRefreshAt(now: Instant, zone: ZoneId): Long =
         now.atZone(zone).toLocalDate().plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
 
+    @Synchronized
     fun cancel(context: Context) {
         dateRefreshIntent(context, PendingIntent.FLAG_NO_CREATE)?.let { refresh ->
             context.getSystemService(AlarmManager::class.java)?.cancel(refresh)

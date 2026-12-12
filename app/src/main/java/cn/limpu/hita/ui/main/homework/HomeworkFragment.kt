@@ -4,8 +4,6 @@ import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.fragment.app.Fragment
@@ -22,7 +20,8 @@ import kotlinx.coroutines.launch
 @AndroidEntryPoint
 class HomeworkFragment : Fragment() {
     private val viewModel: HomeworkViewModel by viewModels()
-    private val openAllDates = mutableStateOf(false)
+
+    internal fun openActions() = viewModel.showActions()
 
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View {
         val standaloneHost = activity as? HomeworkActivity
@@ -31,14 +30,11 @@ class HomeworkFragment : Fragment() {
             setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
             setContent {
                 HitaComposeTheme {
-                    val content: @Composable () -> Unit = {
-                        HomeworkScreen(
-                            viewModel,
-                            openAllDates = openAllDates.value,
-                            onOpenAllDatesHandled = { openAllDates.value = false },
-                        )
+                    if (standaloneHost == null) {
+                        HomeworkScreen(viewModel)
+                    } else {
+                        standaloneHost.HomeworkPage(onActions = ::openActions) { HomeworkScreen(viewModel) }
                     }
-                    if (standaloneHost == null) content() else standaloneHost.HomeworkPage(content)
                 }
             }
         }
@@ -46,9 +42,6 @@ class HomeworkFragment : Fragment() {
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
-        parentFragmentManager.setFragmentResultListener(OPEN_ALL_DATES, viewLifecycleOwner) { _, _ ->
-            openAllDates.value = true
-        }
         viewLifecycleOwner.lifecycleScope.launch {
             viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
                 while (true) {
@@ -57,9 +50,5 @@ class HomeworkFragment : Fragment() {
                 }
             }
         }
-    }
-
-    internal companion object {
-        const val OPEN_ALL_DATES = "homework.open_all_dates"
     }
 }

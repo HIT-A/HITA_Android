@@ -41,8 +41,6 @@ import cn.limpu.hita.ui.eas.login.PopUpLoginEAS
 import cn.limpu.hita.ui.event.add.PopupAddEvent
 import cn.limpu.hita.ui.main.agent.AgentChatFragment
 import cn.limpu.hita.ui.main.blog.BlogFragment
-import cn.limpu.hita.ui.main.homework.HomeworkActivity
-import cn.limpu.hita.ui.main.homework.HomeworkFragment
 import cn.limpu.hita.ui.main.navigation.NavigationFragment
 import cn.limpu.hita.ui.main.timeline.FragmentTimeLine
 import cn.limpu.hita.ui.main.timetable.TimetableFragment
@@ -196,7 +194,9 @@ class MainActivity : HiltBaseActivity<MainViewBinding>(),
             theme = { ThemeTools.switchTheme(this); WidgetUtils.sendRefreshToAll(this) },
             wallpaper = ::showWallpaperOptions, wallpaperLongPress = ::showWallpaperRemove,
             timetableSetting = { FragmentTimetablePanel().show(supportFragmentManager, "panel") },
-            setHomeworkVisible = viewModel::setHomeworkVisible,
+            openHomeworkActions = {
+                (tabHost.find(MainTab.HOMEWORK) as? cn.limpu.hita.ui.main.homework.HomeworkFragment)?.openActions()
+            },
             timetableSocial = { (tabHost.find(MainTab.TIMETABLE) as? TimetableFragment)?.openTimetableSocialSheet() },
             timetableHistory = { (tabHost.find(MainTab.TIMETABLE) as? TimetableFragment)?.openDeletionHistory() },
             timetableVersions = { (tabHost.find(MainTab.TIMETABLE) as? TimetableFragment)?.openTimetableVersions() },
@@ -352,12 +352,8 @@ class MainActivity : HiltBaseActivity<MainViewBinding>(),
         return true
     }
     override fun openTodayHomework() {
-        if (MainTab.HOMEWORK in viewModel.state.value.navigation.visibleTabs) {
-            supportFragmentManager.setFragmentResult(HomeworkFragment.OPEN_ALL_DATES, Bundle())
-            viewModel.selectTab(MainTab.HOMEWORK)
-        } else {
-            startActivity(Intent(this, HomeworkActivity::class.java).putExtra(HomeworkFragment.OPEN_ALL_DATES, true))
-        }
+        if (MainTab.HOMEWORK in viewModel.state.value.navigation.visibleTabs) viewModel.selectTab(MainTab.HOMEWORK)
+        else startActivity(Intent(this, cn.limpu.hita.ui.main.homework.HomeworkActivity::class.java))
     }
 
     override fun setTimelineTitleText(string: String) = viewModel.setTimelineTitle(string)

@@ -1,6 +1,8 @@
 package cn.limpu.hita.ui.main.timetable
 
 import cn.limpu.hita.data.model.timetable.DisplayScope
+import cn.limpu.hita.data.repository.sameTimetableRevision
+import cn.limpu.hita.ui.main.timetable.views.TimetableOverlapLayout
 import cn.limpu.hita.data.model.timetable.WEEK_MILLS
 import cn.limpu.hita.data.model.timetable.EventItem
 import cn.limpu.hita.data.model.timetable.TimeInDay
@@ -120,6 +122,60 @@ class TimetableGridGeometryTest {
         assertNotSame(current, cache.week(start, ZoneId.of("UTC")))
         val edited = TimetableLocalWeeks(key, listOf(next, far))
         assertTrue(edited.week(start, zone).events.isEmpty())
+    }
+
+    @Test fun unchangedRevisionsAreSharedButAnyDisplayedFieldInvalidatesThem() {
+        fun row() = EventItem().apply { id = "row"; createdAt = Timestamp(1) }
+        val revision = listOf(row())
+        assertTrue(sameTimetableRevision(revision, listOf(row())))
+        assertFalse(sameTimetableRevision(revision, emptyList()))
+        listOf(
+            row().apply { type = EventItem.TYPE.EXAM },
+            row().apply { color = 42 },
+            row().apply { hidden = 1 },
+            row().apply { createdAt = Timestamp(2) },
+            row().apply { place = "new room" },
+            row().apply { from = Timestamp(5) },
+        ).forEach { changed -> assertFalse(sameTimetableRevision(revision, listOf(changed))) }
+    }
+
+    @Test fun weekLayerBudgetRejectsLargeSurfacesAndSmallHeaps() {
+        assertTrue(weekLayerFits(1080, 2060, 192))
+        assertFalse(weekLayerFits(1440, 3080, 256))
+        assertFalse(weekLayerFits(1080, 2060, 128))
+        assertFalse(weekLayerFits(320, 400, 96))
+        assertFalse(weekLayerFits(0, 2400, 192))
+    }
+
+    @Test fun preparedCardsMatchTheColumnLayoutAcrossZonesAndOverlaps() {
+        val rng = kotlin.random.Random(6719)
+        val base = java.time.Instant.parse("2026-03-08T04:00:00Z").toEpochMilli()
+        val zones = listOf(null, ZoneId.of("Asia/Shanghai"), ZoneId.of("America/New_York"))
+        repeat(12) {
+            val events = List(72) { index ->
+                EventItem().apply {
+                    id = (index % 63).toString()
+                    from = Timestamp(base + rng.nextInt(0, 2 * 24 * 4) * 15L * 60_000L)
+                    to = Timestamp(from.time + rng.nextInt(1, 7) * 15L * 60_000L)
+                }
+            }
+            for (zone in zones) {
+                val day: (EventItem) -> Int = { TimetableDisplayTime.dayOfWeek(it.from.time, zone) }
+                val grouped = TimetableOverlapLayout.conflictCards(TimetableOverlapLayout.arrange(events, day), day)
+                val cards = prepareTimetableCards(events, zone)
+                assertEquals(grouped.size, cards.size)
+                for ((index, pair) in grouped.withIndex()) {
+                    val event = pair.first.event
+                    val card = cards[index]
+                    val end = pair.second?.maxOf { it.to.time } ?: event.to.time
+                    assertSame(event, card.event)
+                    assertEquals(pair.second, card.cluster)
+                    assertEquals(day(event), card.day)
+                    assertEquals(TimetableDisplayTime.minutes(event.from.time, zone), card.startMinute)
+                    assertEquals(((end - event.from.time) / 60_000L).toInt(), card.durationMinutes)
+                }
+            }
+        }
     }
 
     @Test fun incomingWeekMovesInFromTheFarSideWithoutHidingMostOfTheGrid() {

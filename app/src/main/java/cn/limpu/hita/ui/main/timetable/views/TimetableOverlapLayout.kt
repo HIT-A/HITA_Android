@@ -10,10 +10,7 @@ object TimetableOverlapLayout {
         val overlapCount: Int
     )
 
-    private data class Cluster(
-        val events: MutableList<EventItem> = mutableListOf(),
-        var endTime: Long = Long.MIN_VALUE
-    )
+    private val eventOrder = compareBy<EventItem>({ it.from.time }, { it.to.time }, { it.id })
 
     private data class ActiveColumn(
         val columnIndex: Int,
@@ -24,20 +21,45 @@ object TimetableOverlapLayout {
         if (events.isEmpty()) {
             return emptyList()
         }
-        val distinctEvents = events.distinctBy { it.id }
-        val positioned = mutableListOf<PositionedEvent>()
-        distinctEvents.groupBy(dayOfWeek)
-            .toSortedMap()
-            .values
-            .forEach { dayEvents ->
-                val sortedEvents = dayEvents.sortedWith(
-                    compareBy<EventItem>({ it.from.time }, { it.to.time }, { it.id })
-                )
-                splitIntoClusters(sortedEvents).forEach { cluster ->
-                    positioned.addAll(positionCluster(cluster.events))
-                }
-            }
+        val positioned = ArrayList<PositionedEvent>(events.size)
+        forEachCluster(events, dayOfWeek) { _, first, cluster, _ ->
+            if (cluster == null) positioned.add(PositionedEvent(first, 0, 1))
+            else positioned.addAll(positionCluster(cluster))
+        }
         return positioned
+    }
+
+    /**
+     * The week UI needs one card per overlap group, not one column per event. Emit single
+     * events without allocating a cluster list. A chain overlaps until its latest end.
+     */
+    internal fun forEachCluster(
+        events: List<EventItem>,
+        dayOfWeek: (EventItem) -> Int,
+        emit: (day: Int, first: EventItem, cluster: List<EventItem>?, end: Long) -> Unit,
+    ) {
+        if (events.isEmpty()) return
+        val seen = HashSet<String>(events.size)
+        val days = sortedMapOf<Int, MutableList<EventItem>>()
+        for (event in events) {
+            if (seen.add(event.id)) days.getOrPut(dayOfWeek(event)) { ArrayList() }.add(event)
+        }
+        for ((day, sorted) in days) {
+            sorted.sortWith(eventOrder)
+            var start = 0
+            while (start < sorted.size) {
+                val first = sorted[start]
+                var end = first.to.time
+                var next = start + 1
+                while (next < sorted.size && sorted[next].from.time < end) {
+                    end = maxOf(end, sorted[next].to.time)
+                    next++
+                }
+                val cluster = if (next == start + 1) null else sorted.subList(start, next).toList()
+                emit(day, first, cluster, end)
+                start = next
+            }
+        }
     }
 
     /**
@@ -76,23 +98,6 @@ object TimetableOverlapLayout {
             index = nextIndex
         }
         return result
-    }
-
-    private fun splitIntoClusters(events: List<EventItem>): List<Cluster> {
-        if (events.isEmpty()) {
-            return emptyList()
-        }
-        val clusters = mutableListOf<Cluster>()
-        var current: Cluster? = null
-        for (event in events) {
-            if (current == null || event.from.time >= current.endTime) {
-                current = Cluster()
-                clusters.add(current)
-            }
-            current.events.add(event)
-            current.endTime = max(current.endTime, event.to.time)
-        }
-        return clusters
     }
 
     private fun positionCluster(events: List<EventItem>): List<PositionedEvent> {

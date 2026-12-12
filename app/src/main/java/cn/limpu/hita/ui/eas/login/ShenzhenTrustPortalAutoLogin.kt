@@ -21,8 +21,7 @@ internal object ShenzhenTrustPortalAutoLogin {
      */
     fun shouldForceWebMode(url: String): Boolean {
         val uri = runCatching { java.net.URI(url) }.getOrNull() ?: return false
-        return uri.scheme.orEmpty().equals("https", ignoreCase = true) &&
-            uri.host.orEmpty().equals("trust.hitsz.edu.cn", ignoreCase = true) &&
+        return WebLoginSuccessPolicy.isShenzhenTrustPortal(url) &&
             uri.path.orEmpty().equals("/portal/shortcut.html", ignoreCase = true)
     }
 
@@ -62,7 +61,7 @@ internal object ShenzhenTrustPortalAutoLogin {
     private fun isLoginRoute(url: String): Boolean {
         val uri = runCatching { java.net.URI(url) }.getOrNull() ?: return false
         val route = uri.rawFragment.orEmpty().lowercase().removePrefix("!")
-        return route.startsWith("/login")
+        return route.substringBefore('?').trimEnd('/') == "/login"
     }
 
     /**
@@ -80,6 +79,19 @@ internal object ShenzhenTrustPortalAutoLogin {
           }
           function labelOf(element) {
             return String(element.innerText || element.textContent || '').replace(/\s+/g, '').trim();
+          }
+          var route = location.hash.slice(1).replace(/^!/, '').split('?')[0].replace(/\/$/, '');
+          if (route !== '/login') return JSON.stringify({requiresInteraction:true});
+          // The initial portal needs only a button. Leave even unnamed OTP fields alone.
+          var challengeInputs = document.querySelectorAll(
+            'input:not([type="hidden"]):not([type="checkbox"]):not([type="radio"]):not([type="submit"]):not([type="button"]), ' +
+            'iframe[src*="captcha" i], [role="dialog"], [aria-modal="true"]'
+          );
+          for (var k = 0; k < challengeInputs.length; k++) {
+            var rect = challengeInputs[k].getBoundingClientRect();
+            if (rect.width > 0 && rect.height > 0) {
+              return JSON.stringify({requiresInteraction:true});
+            }
           }
           var agreement = false;
           function boxLabel(box) {
@@ -120,18 +132,14 @@ internal object ShenzhenTrustPortalAutoLogin {
           for (var i = 0; i < boxes.length; i++) {
             var candidate = boxes[i];
             if (!visible(candidate) && !candidate.closest('label')) continue;
-            if (isAgreementLabel(boxLabel(candidate))) { target = candidate; break; }
-            // 只有一个勾选框且没有可识别文案时，才退回到它（例如纯图标协议框）。
-            if (boxes.length === 1) target = candidate;
+            if (/信任|记住|trust(?:this|ed)?device|remember/i.test(boxLabel(candidate))) {
+              return JSON.stringify({requiresInteraction:true});
+            }
+            if (isAgreementLabel(boxLabel(candidate))) target = candidate;
           }
           if (target) {
             if (!target.checked) {
-              var setter = Object.getOwnPropertyDescriptor(
-                window.HTMLInputElement.prototype, 'checked'
-              ).set;
-              if (setter) setter.call(target, true); else target.checked = true;
-              target.dispatchEvent(new Event('input', {bubbles:true}));
-              target.dispatchEvent(new Event('change', {bubbles:true}));
+              // A native click already toggles the checkbox.
               tap(target);
             }
             agreement = !!target.checked;

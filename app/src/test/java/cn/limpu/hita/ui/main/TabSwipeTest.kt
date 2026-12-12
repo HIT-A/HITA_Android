@@ -33,6 +33,32 @@ class TabSwipeTest {
         assertFalse(TabSwipe.commitProgress(0.8f, -900f, velocity, hasTarget = true))
     }
 
+    @Test fun monotonicSwipeSurvivesReversedVelocityEstimateInBothDirections() {
+        // 实测序列末尾减速，速度拟合反向，但全程没有回拉。
+        for (direction in listOf(1, -1)) {
+            val positions = listOf(885f, 839f, 782f, 415f, 268f, 196f, 194f).map { it * direction }
+            val distances = positions.map { (positions.first() - it) * direction }
+            val retreat = distances.max() - distances.last()
+            val corrected = TabSwipe.releaseVelocity(-1564.1854f, retreat, 21f)
+            assertEquals(0f, corrected, 0f)
+            assertTrue(TabSwipe.commitProgress(670f / 1080f, corrected, 131.25f, hasTarget = true))
+            assertFalse(TabSwipe.commitProgress(0.1f, corrected, 131.25f, hasTarget = true))
+        }
+    }
+
+    @Test fun intentionalReverseFlickStillCancelsAfterCrossingTouchSlop() {
+        val jitter = TabSwipe.releaseVelocity(-900f, 2f, 21f)
+        val reversal = TabSwipe.releaseVelocity(-900f, 21f, 21f)
+        assertTrue(TabSwipe.commitProgress(0.6f, jitter, velocity, hasTarget = true))
+        assertFalse(TabSwipe.commitProgress(0.6f, reversal, velocity, hasTarget = true))
+    }
+
+    @Test fun fastForwardFlickAndEdgeRulesAreUnchanged() {
+        val fling = TabSwipe.releaseVelocity(900f, 0f, 21f)
+        assertTrue(TabSwipe.commitProgress(0.05f, fling, velocity, hasTarget = true))
+        assertFalse(TabSwipe.commitProgress(0.9f, fling, velocity, hasTarget = false))
+    }
+
     @Test fun `velocity below the threshold falls back to distance`() {
         assertTrue(TabSwipe.commitProgress(0.6f, 40f, velocity, hasTarget = true))
         assertFalse(TabSwipe.commitProgress(0.2f, 40f, velocity, hasTarget = true))

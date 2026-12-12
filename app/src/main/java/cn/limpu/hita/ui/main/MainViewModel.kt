@@ -142,16 +142,11 @@ internal class MainViewModel @Inject constructor(
         execute(startup.accountChanged(MainSession.from(token), MainTab.BLOG in state.value.navigation.visibleTabs))
     }
 
-    /** 更多功能开关变化后立刻重算底栏。今日、时间表、更多始终保留。 */
+    /** 底部功能开关变化后立刻重算底栏。今日、时间表、更多始终保留。 */
     fun refreshVisibleTabs() {
         mutableState.value = state.value.copy(
             navigation = state.value.navigation.withVisibleTabs(visibleTabs())
         )
-    }
-
-    fun setHomeworkVisible(visible: Boolean) {
-        OptionalTabStore(application).setHomework(visible)
-        refreshVisibleTabs()
     }
 
     private fun visibleTabs() = MainTab.visibleFor(eas.getEasToken(), OptionalTabStore(application).features())

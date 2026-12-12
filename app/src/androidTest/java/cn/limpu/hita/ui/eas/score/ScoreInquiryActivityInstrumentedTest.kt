@@ -2,13 +2,17 @@ package cn.limpu.hita.ui.eas.score
 
 import android.app.Application
 import android.content.Intent
+import androidx.lifecycle.MutableLiveData
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import cn.limpu.hita.data.repository.EasSettingsRepository
 import cn.limpu.hita.data.source.preference.ScoreReminderStore
+import com.limpu.component.data.DataState
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertSame
@@ -23,6 +27,26 @@ import org.junit.runner.RunWith
 class ScoreInquiryActivityInstrumentedTest {
 
     private val app = ApplicationProvider.getApplicationContext<Application>()
+
+    @Test
+    fun recreationResumesTheSamePendingWebVerificationAndConsumesItOnce() {
+        ActivityScenario.launch<ScoreInquiryActivity>(Intent(app, ScoreInquiryActivity::class.java)).use { scenario ->
+            val pending = MutableLiveData<DataState<Boolean>>()
+            scenario.onActivity { activity ->
+                ViewModelProvider(activity)[ScoreInquiryViewModel::class.java].pendingWebSession = pending
+            }
+            scenario.recreate()
+            scenario.onActivity { activity ->
+                val viewModel = ViewModelProvider(activity)[ScoreInquiryViewModel::class.java]
+                assertTrue(pending.hasActiveObservers())
+                pending.value = DataState(DataState.STATE.LOADING)
+                assertSame(pending, viewModel.pendingWebSession)
+                pending.value = DataState(DataState.STATE.FETCH_FAILED)
+                assertNull(viewModel.pendingWebSession)
+                assertFalse(pending.hasObservers())
+            }
+        }
+    }
 
     @Test
     fun recreationKeepsViewModelAndSelectionOwnership() {

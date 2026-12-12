@@ -46,6 +46,7 @@ object ExamReminderScheduler {
     }
 
     /** 跟随课程提醒总开关：关掉课程提醒等于关掉所有课表相关通知。 */
+    @Synchronized
     fun autoSchedule(context: Context) {
         val store = cn.limpu.hita.data.source.preference.CourseReminderStore(context.applicationContext)
         if (store.isEnabled()) {

@@ -335,7 +335,7 @@ class TimetableRepository @Inject internal constructor(
                 }
             }
             dedupeDisplayEventsForOwner(events, ownerKey)
-        }.flowOn(Dispatchers.Default)
+        }.distinctUntilChanged(::sameTimetableRevision).flowOn(Dispatchers.Default)
     }
 
     fun getClassesOfSubject(subjectId: String): LiveData<List<EventItem>> {
@@ -1601,3 +1601,12 @@ class TimetableRepository @Inject internal constructor(
     }
 
 }
+
+// Room invalidates by table, even when another timetable changed. Preserve the prepared
+// weeks only when every row is identical. EventItem.equals omits type, hidden and createdAt.
+internal fun sameTimetableRevision(previous: List<EventItem>, current: List<EventItem>): Boolean =
+    previous.size == current.size && previous.indices.all { index ->
+        val old = previous[index]
+        val new = current[index]
+        old == new && old.type == new.type && old.hidden == new.hidden && old.createdAt == new.createdAt
+    }

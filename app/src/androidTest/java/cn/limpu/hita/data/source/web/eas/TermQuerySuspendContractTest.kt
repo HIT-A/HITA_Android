@@ -39,12 +39,28 @@ class TermQuerySuspendContractTest : TermQueryOnceContractHarness() {
     }
 
     @Test
-    fun apiMalformedContentAndAuthenticationErrorsKeepTheirLegacyClassification() = runBlocking {
+    fun expiredBearerReusesWebTermsAndOnlyPromptsWhenBothSessionsExpire() = runBlocking {
+        for (status in listOf(401, 403)) {
+            apiResponse = { json("""{"code":$status}""", status) }
+            webSuccess()
+            val result = matchingLegacy { apiToken().apply { webCookies["SESSION"] = "local-web" } }
+            assertTermSuccess(result, "2026-2027-1", "2025-2026-3")
+            assertTrace(result, apiPaths = listOf(API_TERMS), webPaths = listOf(WEB_TERMS, WEB_CURRENT))
+        }
+        apiResponse = { json("""{"code":2005}""") }
+        webResponse = { json("{}", 401) }
+        val expired = matchingLegacy { apiToken().apply { webCookies["SESSION"] = "local-web" } }
+        assertTermFailure(expired, DataState.STATE.NOT_LOGGED_IN)
+        assertTrace(expired, apiPaths = listOf(API_TERMS), webPaths = listOf(WEB_TERMS))
+    }
+
+    @Test
+    fun malformedOrUnavailableApiDoesNotTriggerLoginOrWebFallback() = runBlocking {
         listOf("not-json" to 200, "{}" to 200, """{"content":null}""" to 200,
-            """{"code":401}""" to 401, """{"code":403}""" to 403).forEach { (body, status) ->
+            "{}" to 503).forEach { (body, status) ->
             apiResponse = { json(body, status) }
             val result = matchingLegacy { apiToken().apply { webCookies["SESSION"] = "unused-web" } }
-            assertTermFailure(result, DataState.STATE.NOT_LOGGED_IN)
+            assertTermFailure(result, DataState.STATE.FETCH_FAILED)
             assertTrace(result, apiPaths = listOf(API_TERMS))
         }
     }

@@ -6,6 +6,22 @@ import org.junit.Test
 
 class EASTokenWebSessionTest {
     @Test
+    fun `diagnostic output omits identity and secret prefixes`() {
+        val description = EASToken().apply {
+            username = "fixture-user"
+            name = "fixture-name"
+            stuId = "fixture-id"
+            school = "fixture-school"
+            accessToken = "fixture-api-token"
+            electronicExpToken = "fixture-exp-token"
+            webCookies["SESSION"] = "fixture-session"
+        }.toString()
+
+        assertFalse(description.contains("fixture"))
+        assertTrue(description.contains("hasWebSession=true"))
+    }
+
+    @Test
     fun `direct Shenzhen web session requires route and JSESSIONID in dedicated jar`() {
         val token = EASToken().apply {
             campus = EASToken.Campus.SHENZHEN

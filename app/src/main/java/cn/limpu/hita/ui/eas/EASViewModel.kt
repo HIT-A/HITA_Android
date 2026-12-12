@@ -12,6 +12,9 @@ import cn.limpu.hita.utils.LiveDataUtils
 abstract class EASViewModel(val easRepo: EASRepository) : ViewModel() {
 
 
+    // Keep the verification request across Activity recreation, never in saved instance state.
+    internal var pendingWebSession: LiveData<DataState<Boolean>>? = null
+
     private val loginCheckController = MutableLiveData<Trigger>()
     val loginCheckResult:LiveData<DataState<Boolean>> = loginCheckController.switchMap{
         if(it.isActioning){

@@ -116,7 +116,7 @@ Defined in `app/build.gradle`:
 - Null safety: prefer `?.` and `?.let{}` over `!!`
 - Coroutines: use `viewModelScope.launch`, never `GlobalScope`
 - Room schema exports to `app/schemas/`
-- ProGuard enabled for release builds (`minifyEnabled true`, `shrinkResources false`)
+- ProGuard enabled for release builds (`minifyEnabled true`, `shrinkResources true`)
 
 ### Repository and PDF checks
 

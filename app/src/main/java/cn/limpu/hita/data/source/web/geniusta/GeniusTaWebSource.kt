@@ -14,7 +14,13 @@ import java.io.IOException
 import java.util.concurrent.TimeUnit
 
 internal class GeniusTaAuthenticationException : Exception("GeniusTA authentication required")
-internal class GeniusTaNetworkException : Exception("GeniusTA request failed")
+internal class GeniusTaNetworkException(val serverError: Boolean = false) : Exception("GeniusTA request failed")
+internal class GeniusTaCourseAccessException : Exception("GeniusTA course unavailable")
+
+internal data class GeniusTaAssignmentRead(
+    val assignments: List<GeniusTaAssignment>,
+    val failedCourses: Set<String>,
+)
 
 internal class GeniusTaSession(val id: String, val cookieValue: String, val expiresAt: Long) {
     init {
@@ -71,19 +77,46 @@ internal class GeniusTaWebSource(private val calls: Call.Factory = client) {
         ) throw GeniusTaAuthenticationException()
     }
 
-    fun assignments(session: GeniusTaSession, checkActive: () -> Unit): List<GeniusTaAssignment> {
-        checkActive()
-        val courses = GeniusTaParser.courses(get(session, "courses"))
+    fun courses(session: GeniusTaSession): List<GeniusTaCourse> = GeniusTaParser.courses(get(session, "courses"))
+
+    fun assignments(
+        session: GeniusTaSession,
+        courses: List<GeniusTaCourse>,
+        checkActive: () -> Unit,
+    ): GeniusTaAssignmentRead {
         val assignments = mutableListOf<GeniusTaAssignment>()
         val ids = mutableSetOf<String>()
-        for (course in courses) {
+        val failed = mutableSetOf<String>()
+        var lastFailure: Exception? = null
+        for ((index, course) in courses.withIndex()) {
             checkActive()
-            for (assignment in GeniusTaParser.assignments(get(session, "courses", course.id, "assignments"), course)) {
+            val rows = try {
+                GeniusTaParser.assignments(get(session, "courses", course.id, "assignments"), course)
+            } catch (failure: Exception) {
+                // A closed course or one malformed response must not hide the remaining courses.
+                // Stop immediately on cancellation, expired auth, rate limits or loss of connectivity.
+                when (failure) {
+                    is GeniusTaNetworkException -> if (!failure.serverError) {
+                        if (failed.size == index) throw failure
+                        // Do not keep issuing requests after a timeout or rate limit. Preserve
+                        // unread courses just like a course-specific failure.
+                        courses.drop(index).mapTo(failed) { it.id }
+                        break
+                    }
+                    is GeniusTaCourseAccessException, is GeniusTaInvalidResponseException -> Unit
+                    else -> throw failure
+                }
+                failed += course.id
+                lastFailure = failure
+                continue
+            }
+            for (assignment in rows) {
                 if (!ids.add(assignment.id)) throw GeniusTaInvalidResponseException()
-                assignments += assignment
+                assignments += assignment.copy(courseId = course.id)
             }
         }
-        return assignments
+        if (lastFailure != null && failed.size == courses.size) throw lastFailure
+        return GeniusTaAssignmentRead(assignments, failed)
     }
 
     private fun get(session: GeniusTaSession, vararg path: String): String {
@@ -105,9 +138,12 @@ internal class GeniusTaWebSource(private val calls: Call.Factory = client) {
         calls.newCall(request).execute().use { response ->
             when {
                 response.isSuccessful -> read(response)
+                (response.code == 403 || response.code == 404) && request.url.encodedPath.startsWith("/api/v1/courses") ->
+                    throw GeniusTaCourseAccessException()
                 response.code == 401 || response.code == 403 -> throw GeniusTaAuthenticationException()
                 request.method == "POST" && (response.code == 400 || response.code == 422) -> throw GeniusTaAuthenticationException()
-                response.code == 429 || response.code >= 500 -> throw GeniusTaNetworkException()
+                response.code == 429 -> throw GeniusTaNetworkException()
+                response.code >= 500 -> throw GeniusTaNetworkException(serverError = true)
                 else -> throw GeniusTaInvalidResponseException()
             }
         }

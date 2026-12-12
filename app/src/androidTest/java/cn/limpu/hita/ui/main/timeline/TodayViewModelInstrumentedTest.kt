@@ -34,6 +34,7 @@ class TodayViewModelInstrumentedTest {
         val records = MutableStateFlow<TodayReadState<List<EventItem>>>(TodayReadState.Loading)
         val queries = mutableListOf<TodayTimelineQuery>()
         var loads = 0
+        var geniusReads = 0
         var isVisible = false
         override fun currentSession() = session.value
         override fun currentScope() = (scopes.value as? TodayReadState.Ready)?.value
@@ -41,7 +42,10 @@ class TodayViewModelInstrumentedTest {
             queries += query
             return records
         }
-        override suspend fun load(source: TodayRetrySource, retry: Boolean) { loads++ }
+        override suspend fun load(source: TodayRetrySource, retry: Boolean) {
+            loads++
+            if (source == TodayRetrySource.GENIUSTA) geniusReads++
+        }
         override fun visible(visible: Boolean) { isVisible = visible }
         override suspend fun findEvent(query: TodayTimelineQuery, id: String) =
             (records.value as? TodayReadState.Ready)?.value?.firstOrNull { it.id == id }
@@ -132,6 +136,7 @@ class TodayViewModelInstrumentedTest {
             source.session.value = TodaySession("student", 1, graderAvailable = true)
         }
         instrumentation.waitForIdleSync()
+        val initialReads = source.geniusReads
         main {
             val before = source.loads
             model.retry(TodayRetrySource.HOMEWORK)
@@ -141,7 +146,13 @@ class TodayViewModelInstrumentedTest {
             assertFalse(source.isVisible)
             model.onVisible(now, zone, showHomework = true)
         }
-        await { source.isVisible }
+        await { source.isVisible && source.geniusReads == initialReads + 1 }
+        main {
+            model.onVisible(now, zone, showHomework = true)
+            assertEquals(initialReads + 1, source.geniusReads)
+            model.retry(TodayRetrySource.GENIUSTA)
+        }
+        await { source.geniusReads == initialReads + 2 }
     }
 
     @Test fun hiddenPageDoesNotStartExplicitSummaryRetries() = harness { source, model, _ ->
