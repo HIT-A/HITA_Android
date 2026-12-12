@@ -12,7 +12,6 @@ def envVersionCode = System.getenv("VERSION_CODE")
 def appVersionCodeValue = (envVersionCode != null && envVersionCode.matches("\\d+"))
     ? Integer.parseInt(envVersionCode)
     : 2026121201
-// 当前诊断包用于下一版测试，已发布版本见 README。
 def appVersionNameValue = "3.3.4"
 
 def keystorePropertiesFile = rootProject.file("keystore.properties")
