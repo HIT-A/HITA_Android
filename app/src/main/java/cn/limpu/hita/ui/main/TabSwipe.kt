@@ -88,6 +88,10 @@ internal object TabSwipe {
         return progress >= COMMIT_PROGRESS
     }
 
+    /** 松手减速时拟合速度可能反向。仅在手指确实回拉过触摸容差后，才允许反向速度取消翻页。 */
+    fun releaseVelocity(velocityTowardTarget: Float, retreatPx: Float, touchSlopPx: Float): Float =
+        if (velocityTowardTarget < 0f && retreatPx < touchSlopPx) 0f else velocityTowardTarget
+
     /** 位移换算成朝 [direction] 推进的进度增量；正负由拖动方向决定。 */
     fun progressDelta(travelledPx: Float, direction: Int, widthPx: Float): Float {
         if (widthPx <= 0f || direction == 0) return 0f
@@ -309,8 +313,10 @@ internal fun rememberTabSwipe(
                     else -> 0
                 }
                 val start = carried?.progress ?: 0f
+                var furthestTowardTarget = 0f
 
                 fun follow() {
+                    furthestTowardTarget = maxOf(furthestTowardTarget, -direction * travelled)
                     val progress = if (direction == 0) {
                         TabSwipe.rubberBand(travelled, width) / width
                     } else {
@@ -352,7 +358,11 @@ internal fun rememberTabSwipe(
                     change.consume()
                     if (!change.pressed) {
                         val progress = paging.frame?.progress ?: 0f
-                        val towardTarget = -direction * tracker.calculateVelocity().x
+                        val towardTarget = TabSwipe.releaseVelocity(
+                            velocityTowardTarget = -direction * tracker.calculateVelocity().x,
+                            retreatPx = furthestTowardTarget - (-direction * travelled),
+                            touchSlopPx = viewConfiguration.touchSlop,
+                        )
                         val hasTarget = direction != 0 && anchor + direction in 0 until count
                         finish(TabSwipe.commitProgress(progress, towardTarget, velocityThreshold, hasTarget))
                         break
