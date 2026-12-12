@@ -49,8 +49,7 @@ class FragmentTimeLine : HiltBaseFragmentWithReceiver<ComposeViewBinding>() {
     override fun onDetach() { controller = null; super.onDetach() }
     fun onTabActivated() {
         if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
-            showHomework.value = OptionalTabStore(requireContext()).features().homework
-            viewModel.onTimeChanged()
+            updateHomeworkVisibility()
         }
     }
     override fun initViewBinding() = ComposeViewBinding(ComposeView(requireContext()))
@@ -68,8 +67,7 @@ class FragmentTimeLine : HiltBaseFragmentWithReceiver<ComposeViewBinding>() {
         super.onViewCreated(view, savedInstanceState)
         viewLifecycleOwner.lifecycleScope.launch {
             viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-                showHomework.value = OptionalTabStore(requireContext()).features().homework
-                viewModel.onVisible()
+                updateHomeworkVisibility()
                 try {
                     viewModel.uiState.collectLatest { state ->
                         rendered.value = state
@@ -89,6 +87,11 @@ class FragmentTimeLine : HiltBaseFragmentWithReceiver<ComposeViewBinding>() {
             }
         }
     }
+    private fun updateHomeworkVisibility() {
+        showHomework.value = OptionalTabStore(requireContext()).features().homework
+        viewModel.onVisible(showHomework = showHomework.value)
+    }
+
     private fun handleAction(state: TodayUiState, action: TodayAction) {
         if (action is TodayAction.SelectScope) {
             if (controller?.selectTodayScope(action.scope) != true) stale()

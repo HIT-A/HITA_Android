@@ -9,11 +9,8 @@ import androidx.lifecycle.viewModelScope
 import cn.limpu.hita.data.model.eas.EASToken
 import cn.limpu.hita.data.repository.EASRepository
 import cn.limpu.hita.data.repository.homework.HomeworkRepository
-import cn.limpu.hita.data.repository.geniusta.GeniusTaError
 import cn.limpu.hita.data.repository.geniusta.GeniusTaRepository
 import cn.limpu.hita.data.repository.grader.GraderRepository
-import cn.limpu.hita.data.source.preference.TodoLoginCredential
-import cn.limpu.hita.data.source.preference.TodoLoginProvider
 import cn.limpu.hita.data.source.preference.TodoPlatformCredentialStore
 import dagger.hilt.android.lifecycle.HiltViewModel
 import java.time.LocalDate
@@ -74,9 +71,7 @@ class HomeworkViewModel @Inject constructor(
     init {
         reload()
         graderVisible.observeForever(graderVisibilityObserver)
-        geniusSync = viewModelScope.launch {
-            if (geniusTaRepository.reload()) restoreGeniusTa()
-        }
+        geniusSync = viewModelScope.launch { geniusTaRepository.refreshActiveAccount(credentialStore) }
     }
 
     override fun onCleared() {
@@ -122,44 +117,9 @@ class HomeworkViewModel @Inject constructor(
         viewModelScope.launch { graderRepository.refresh() }
     }
 
-    internal suspend fun savedGeniusTaLogin(): TodoLoginCredential? {
-        val saved = credentialStore.read(TodoLoginProvider.GENIUSTA) ?: return null
-        val currentAccount = geniusTaState.value?.accountId
-        return saved.takeIf { currentAccount == null || currentAccount == it.accountId }
-    }
-
-    internal suspend fun forgetGeniusTaLogin(): Boolean =
-        credentialStore.forget(TodoLoginProvider.GENIUSTA)
-
-    internal suspend fun connectGeniusTa(
-        username: String,
-        password: String,
-        rememberDevice: Boolean,
-        expectedAccountId: String?,
-    ): TodoLoginResult {
-        geniusSync?.cancel()
-        if (!geniusTaRepository.connect(username, password, expectedAccountId)) return TodoLoginResult.Failed
-        val accountId = geniusTaState.value?.accountId ?: return TodoLoginResult.Failed
-        if (!rememberDevice) return TodoLoginResult.Connected
-        val saved = credentialStore.save(TodoLoginProvider.GENIUSTA, TodoLoginCredential(username, password, accountId))
-        return if (saved) TodoLoginResult.Connected else TodoLoginResult.ConnectedNotSaved
-    }
-
     fun refreshGeniusTa() {
         if (geniusSync?.isActive == true) return
-        geniusSync = viewModelScope.launch { restoreGeniusTa() }
-    }
-
-    private suspend fun restoreGeniusTa() {
-        // Explicit logout has no active account, even if the user's encrypted login is retained.
-        val accountId = geniusTaState.value?.accountId ?: return
-        if (geniusTaState.value?.needsLogin != true && geniusTaRepository.refresh()) return
-        val state = geniusTaState.value ?: return
-        if (state.accountId != accountId || !state.needsLogin ||
-            (state.error != null && state.error != GeniusTaError.AUTHENTICATION)
-        ) return
-        val saved = credentialStore.read(TodoLoginProvider.GENIUSTA)?.takeIf { it.accountId == accountId } ?: return
-        geniusTaRepository.reconnect(saved.username, saved.password, accountId)
+        geniusSync = viewModelScope.launch { geniusTaRepository.refreshActiveAccount(credentialStore, force = true) }
     }
 
     fun disconnectGeniusTa() {
@@ -183,8 +143,6 @@ class HomeworkViewModel @Inject constructor(
         }
     }
 }
-
-internal enum class TodoLoginResult { Failed, Connected, ConnectedNotSaved }
 
 private fun EASToken?.isGraderAvailable(): Boolean =
     this?.let { it.isLogin() && it.campus == EASToken.Campus.SHENZHEN } ?: false

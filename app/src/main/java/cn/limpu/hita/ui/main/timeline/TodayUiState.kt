@@ -19,7 +19,7 @@ data class TodayAgendaState(
 )
 
 enum class TodayPageStatus { LOADING, NO_TARGET, READY, FAILED }
-enum class TodayRetrySource { AGENDA, HOMEWORK, GRADER }
+enum class TodayRetrySource { AGENDA, HOMEWORK, GRADER, GENIUSTA }
 
 data class TodaySession(
     val ownerKey: String? = null,

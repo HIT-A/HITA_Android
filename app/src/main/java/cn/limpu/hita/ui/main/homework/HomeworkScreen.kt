@@ -37,6 +37,7 @@ import cn.limpu.hita.data.repository.grader.GraderState
 import cn.limpu.hita.data.repository.geniusta.GeniusTaState
 import cn.limpu.hita.data.repository.homework.HomeworkState
 import cn.limpu.hita.data.repository.homework.HomeworkStore
+import cn.limpu.hita.data.source.preference.TodoLoginProvider
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneId
@@ -82,7 +83,6 @@ internal fun HomeworkScreen(
     val graderVisible by viewModel.graderVisible.observeAsState(viewModel.graderVisible.value == true)
     val showGrader = graderVisibleOverride ?: graderVisible
     val now by viewModel.now.observeAsState(System.currentTimeMillis())
-    var geniusLogin by remember { mutableStateOf(false) }
     val actionsVisible by viewModel.actionsVisible.observeAsState(false)
     var showCompleted by rememberSaveable { mutableStateOf(false) }
     var editing by rememberSaveable { mutableStateOf(false) }
@@ -116,8 +116,15 @@ internal fun HomeworkScreen(
     val context = LocalContext.current
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
-    val graderLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+    val loginLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         viewModel.refreshToday()
+        if (result.resultCode == Activity.RESULT_OK) {
+            val message = result.data?.getStringExtra(TodoPlatformLoginActivity.RESULT_MESSAGE)
+            if (message != null) scope.launch {
+                snackbar.currentSnackbarData?.dismiss()
+                snackbar.showSnackbar(message, withDismissAction = true)
+            }
+        }
     }
     val submitLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         if (result.resultCode != Activity.RESULT_OK) return@rememberLauncherForActivityResult
@@ -125,7 +132,10 @@ internal fun HomeworkScreen(
         // 成功后从列表侧给出确认，避免用户只看到页面自己关掉。
         scope.launch { snackbar.showSnackbar(context.getString(R.string.grader_submit_success)) }
     }
-    val openGraderLogin = { graderLauncher.launch(Intent(context, GraderLoginActivity::class.java)) }
+    fun openLogin(provider: TodoLoginProvider) {
+        viewModel.dismissActions()
+        loginLauncher.launch(TodoPlatformLoginActivity.intent(context, provider))
+    }
     // 每条待办各自的提交回执：撤销只对同一条、同一次写入生效。
     val actions = remember(viewModel) { HomeworkCompletionActions(viewModel::setCompleted) }
     val receipts by actions.receipts.collectAsState()
@@ -182,7 +192,7 @@ internal fun HomeworkScreen(
         }
     }
     val graderError = if (showGrader) grader.error?.messageRes else null
-    val geniusError = if (!geniusLogin) geniusTa.error?.messageRes else null
+    val geniusError = geniusTa.failureMessageRes
     LaunchedEffect(graderError, geniusError) {
         val message = listOfNotNull(graderError, geniusError).joinToString("\n") { context.getString(it) }
         if (message.isNotEmpty()) {
@@ -303,37 +313,15 @@ internal fun HomeworkScreen(
                 TodoPlatformConnections(
                     grader = grader.takeIf { showGrader },
                     geniusTa = geniusTa,
-                    onGraderLogin = {
-                        viewModel.dismissActions()
-                        openGraderLogin()
-                    },
+                    onGraderLogin = { openLogin(TodoLoginProvider.GRADER) },
                     onGraderRefresh = viewModel::refreshGrader,
                     onGraderDisconnect = viewModel::disconnectGrader,
-                    onGeniusTaLogin = {
-                        viewModel.dismissActions()
-                        geniusLogin = true
-                    },
+                    onGeniusTaLogin = { openLogin(TodoLoginProvider.GENIUSTA) },
                     onGeniusTaRefresh = viewModel::refreshGeniusTa,
                     onGeniusTaDisconnect = viewModel::disconnectGeniusTa,
                 )
             }
         }
-    }
-
-    if (geniusLogin) {
-        GeniusTaLoginDialog(
-            state = geniusTa,
-            onDismiss = { geniusLogin = false },
-            readSavedLogin = viewModel::savedGeniusTaLogin,
-            forgetSavedLogin = viewModel::forgetGeniusTaLogin,
-            onLogin = viewModel::connectGeniusTa,
-            onConnected = { saved ->
-                geniusLogin = false
-                if (!saved) scope.launch {
-                    snackbar.showSnackbar(context.getString(R.string.todo_platform_credential_error), withDismissAction = true)
-                }
-            },
-        )
     }
 
     if (editing) {

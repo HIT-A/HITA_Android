@@ -2,6 +2,8 @@ package cn.limpu.hita.ui.main.homework
 
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.content.Context
+import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
 import android.net.http.SslError
@@ -19,47 +21,33 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
-import android.widget.Toast
 import androidx.activity.compose.setContent
 import androidx.appcompat.app.AppCompatActivity
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawingPadding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
-import androidx.compose.material3.Checkbox
-import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.saveable.LocalSaveableStateRegistry
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.lifecycleScope
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import cn.limpu.hita.R
+import cn.limpu.hita.data.model.homework.ImportedTodo
+import cn.limpu.hita.data.repository.geniusta.GeniusTaRepository
+import cn.limpu.hita.data.repository.grader.GraderError
 import cn.limpu.hita.data.repository.grader.GraderRepository
 import cn.limpu.hita.data.source.preference.TodoLoginCredential
 import cn.limpu.hita.data.source.preference.TodoLoginProvider
@@ -69,7 +57,6 @@ import cn.limpu.hita.data.source.web.eas.HttpCampusReachabilityProbe
 import cn.limpu.hita.data.source.web.grader.GraderCasLoginPolicy
 import cn.limpu.hita.data.source.web.grader.GraderSessionPolicy
 import cn.limpu.hita.ui.design.HitaComposeTheme
-import cn.limpu.hita.ui.design.HitaPasswordField
 import cn.limpu.hita.ui.eas.login.ShenzhenTrustPortalAutoLogin
 import cn.limpu.hita.BuildConfig
 import dagger.hilt.android.AndroidEntryPoint
@@ -83,26 +70,25 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-/** An official browser session is only a candidate until Grader verifies its account. */
+/** Shared login surface. Only Grader opens a browser. Credentials never cross providers. */
 @AndroidEntryPoint
-class GraderLoginActivity : AppCompatActivity() {
+class TodoPlatformLoginActivity : AppCompatActivity() {
     @Inject lateinit var repository: GraderRepository
+    @Inject lateinit var geniusTa: GeniusTaRepository
     @Inject lateinit var credentialStore: TodoPlatformCredentialStore
 
     /** 只回答「直连通不通」，超时 2.5s；不通即按校外处理。 */
     private val reachability = HttpCampusReachabilityProbe()
 
-    private var username by mutableStateOf("")
-    private var password by mutableStateOf("")
-    private var remember by mutableStateOf(false)
-    private var hasRemembered by mutableStateOf(false)
-    private var edited = false
-    private var showingRemembered = false
+    private lateinit var provider: TodoLoginProvider
+    private var saved by mutableStateOf<TodoLoginCredential?>(null)
+    private var autoSubmit = false
+    private var loginForm by mutableStateOf<TodoLoginFormState?>(null)
+    private val formReady get() = loginForm != null
     private var forgetting by mutableStateOf(false)
-
     private var attempt by mutableStateOf<BrowserAttempt?>(null)
     private var officialPage by mutableStateOf(false)
-    private var loading by mutableStateOf(false)
+    private var loading by mutableStateOf(true)
     private var verifying by mutableStateOf(false)
     private var error by mutableStateOf<Int?>(null)
     private var navigationTimeout: Job? = null
@@ -119,11 +105,10 @@ class GraderLoginActivity : AppCompatActivity() {
         val cookies: CookieManager,
         val isolated: Boolean,
         val entry: GraderSessionPolicy.Entry,
-        val username: String,
-        val password: String,
-        val expectedAccountId: String?,
+        var expectedAccountId: String?,
         val proofToken: String?,
     ) {
+        var pendingSave: Pair<String, String>? = null
         var navigation = 0
         var failedNavigation: Int? = null
         var formNavigation: Int? = null
@@ -140,161 +125,165 @@ class GraderLoginActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setResult(Activity.RESULT_CANCELED)
-        title = getString(R.string.grader_login_title)
+        provider = TodoLoginProvider.entries.firstOrNull { it.name == intent.getStringExtra(EXTRA_PROVIDER) }
+            ?: return finish()
+        title = getString(R.string.homework_platform_login, getString(provider.titleRes))
+        autoSubmit = savedInstanceState == null
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         window.decorView.importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
-        setContent {
-            HitaComposeTheme {
-                CompositionLocalProvider(LocalSaveableStateRegistry provides null) { LoginContent() }
-            }
-        }
+        setContent { HitaComposeTheme { LoginContent() } }
 
         lifecycleScope.launch {
-            val remembered = credentialStore.read(TodoLoginProvider.GRADER) ?: return@launch
+            val credential = credentialStore.read(provider)
             if (isFinishing) return@launch
-            hasRemembered = true
-            if (edited || attempt != null) return@launch
-            username = remembered.username
-            password = remembered.password
-            remember = true
-            showingRemembered = true
-            // A recreated activity can prefill again, but must not trigger another automatic attempt.
-            if (savedInstanceState == null) beginLogin(remembered.accountId)
+            val accountId = when (provider) {
+                TodoLoginProvider.GRADER -> repository.state.value?.accountId
+                TodoLoginProvider.GENIUSTA -> geniusTa.state.value?.accountId
+            }
+            saved = credential?.takeIf { accountId == null || it.accountId == accountId }
+            when (provider) {
+                TodoLoginProvider.GRADER -> beginLogin(saved?.accountId)
+                TodoLoginProvider.GENIUSTA -> {
+                    loading = false
+                    prepareForm()
+                }
+            }
         }
     }
 
     @Composable
     private fun LoginContent() {
-        Surface(Modifier.fillMaxSize()) {
-            Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
-                Text(
-                    stringResource(R.string.grader_login_title),
-                    Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-                    style = MaterialTheme.typography.titleLarge,
-                )
-                if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
-                val message = error ?: if (loading) R.string.grader_loading else null
-                if (message != null) {
-                    Text(
-                        stringResource(message),
-                        Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                        color = if (error != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
+        TodoLoginPage(provider, loading, error) {
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+                val current = attempt
+                if (current != null) GraderLoginBrowser(current.view, officialPage)
+                if (!officialPage) Surface(Modifier.fillMaxSize()) {
+                    val form = loginForm
+                    if (form != null && !isFinishing) TodoLoginForm(
+                        provider = provider,
+                        form = form,
+                        busy = loading || forgetting,
+                        onForget = ::forgetCredential,
+                        onLogin = ::submitLogin,
+                        onDismiss = ::finish,
+                        onUseWeb = if (current == null) null else ({
+                            current.expectedAccountId = null
+                            showOfficial()
+                        }),
                     )
                 }
-
-                Box(Modifier.weight(1f).fillMaxWidth()) {
-                    val current = attempt
-                    if (current != null) key(current) {
-                        AndroidView(
-                            factory = { context ->
-                                FrameLayout(context).apply {
-                                    addView(current.view, FrameLayout.LayoutParams(
-                                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT,
-                                    ))
-                                }
-                            },
-                            modifier = Modifier.fillMaxSize(),
-                        )
-                    }
-                    if (!officialPage) Surface(Modifier.fillMaxSize()) { CredentialFields() }
-                }
-                Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
-                    horizontalArrangement = Arrangement.End,
-                ) {
-                    TextButton(onClick = { finish() }) { Text(stringResource(R.string.homework_cancel)) }
-                    if (officialPage) {
-                        TextButton(onClick = { resetBrowser() }, enabled = !verifying) {
-                            Text(stringResource(R.string.todo_platform_edit_login))
-                        }
-                        val current = attempt
-                        if (current?.lastCookie != null && error != null) {
-                            TextButton(onClick = { retryCookie(current) }, enabled = !loading) {
-                                Text(stringResource(R.string.homework_retry))
-                            }
-                        }
-                    } else {
-                        Button(onClick = { beginLogin() }, enabled = canSignIn()) {
-                            Text(stringResource(R.string.homework_platform_sign_in))
-                        }
-                    }
-                }
             }
+            if (!formReady) BrowserActions()
         }
     }
 
     @Composable
-    private fun CredentialFields() {
-        val enabled = !loading && !forgetting
-        Column(
-            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+    private fun BrowserActions() {
+        if (officialPage && saved != null) {
+            TextButton(
+                enabled = !loading && !forgetting,
+                onClick = ::forgetCredential,
+            ) { Text(stringResource(R.string.todo_platform_forget_password)) }
+        }
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.End,
         ) {
-            OutlinedTextField(
-                value = username,
-                onValueChange = { markEdited(); username = it },
-                label = { Text(stringResource(R.string.todo_platform_username)) },
-                modifier = Modifier.fillMaxWidth(),
-                enabled = enabled,
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
-            )
-            HitaPasswordField(
-                value = password,
-                onValueChange = { markEdited(); password = it },
-                label = { Text(stringResource(R.string.password)) },
-                modifier = Modifier.fillMaxWidth(),
-                enabled = enabled,
-                imeAction = ImeAction.Done,
-                keyboardActions = KeyboardActions(onDone = { if (canSignIn()) beginLogin() }),
-            )
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Checkbox(
-                    checked = remember,
-                    enabled = enabled,
-                    onCheckedChange = {
-                        edited = true
-                        showingRemembered = false
-                        remember = it
-                    },
-                )
-                Text(stringResource(R.string.todo_platform_remember_password))
-            }
-            if (hasRemembered) {
-                TextButton(onClick = ::forgetCredential, enabled = enabled) {
-                    Text(stringResource(R.string.todo_platform_forget_password))
+            TextButton(onClick = { finish() }) { Text(stringResource(R.string.homework_cancel)) }
+            if (provider == TodoLoginProvider.GRADER && (officialPage || error != null)) {
+                TextButton(onClick = {
+                    autoSubmit = false
+                    beginLogin()
+                }, enabled = !verifying && !forgetting) {
+                    Text(stringResource(R.string.todo_platform_restart_login))
+                }
+                val current = attempt
+                if (current?.lastCookie != null && error != null) {
+                    TextButton(onClick = { retryCookie(current) }, enabled = !loading && !forgetting) {
+                        Text(stringResource(R.string.homework_retry))
+                    }
                 }
             }
         }
     }
 
-    private fun canSignIn(): Boolean =
-        !loading && !forgetting && username.isNotBlank() && password.isNotEmpty() && !isFinishing
-
-    private fun markEdited() {
-        edited = true
-        if (showingRemembered) {
-            showingRemembered = false
-            remember = false
-        }
-        error = null
+    private fun prepareForm() {
+        loginForm = TodoLoginFormState(saved, autoSubmit)
+        autoSubmit = false
     }
 
     private fun forgetCredential() {
-        edited = true
+        if (forgetting || loading || isFinishing) return
         forgetting = true
         lifecycleScope.launch {
-            if (credentialStore.forget(TodoLoginProvider.GRADER)) {
-                hasRemembered = false
-                if (showingRemembered) password = ""
-                showingRemembered = false
-                remember = false
-                error = null
-            } else {
-                error = R.string.todo_platform_credential_error
+            try {
+                if (!credentialStore.forget(provider)) {
+                    error = R.string.todo_platform_credential_error
+                    return@launch
+                }
+                saved = null
+                autoSubmit = false
+                loginForm?.forgotten()
+                attempt?.apply {
+                    expectedAccountId = null
+                    pendingSave = null
+                }
+                if (error == R.string.todo_platform_credential_error) error = null
+            } finally {
+                forgetting = false
             }
-            forgetting = false
         }
+    }
+
+    private fun submitLogin(username: String, password: String, remember: Boolean, expectedId: String?) {
+        if (loading || forgetting || !formReady || isFinishing) return
+        currentFocus?.clearFocus()
+        error = null
+        if (provider == TodoLoginProvider.GRADER) {
+            fillPreparedForm(username, password, remember, expectedId)
+            return
+        }
+        loading = true
+        lifecycleScope.launch {
+            try {
+                val connected = geniusTa.connect(username, password, expectedId)
+                if (isFinishing) return@launch
+                val state = geniusTa.state.value
+                val accountId = state?.accountId
+                if (!connected || state == null || state.needsLogin || accountId.isNullOrBlank() ||
+                    (expectedId != null && accountId != expectedId)
+                ) {
+                    error = state?.failureMessageRes ?: R.string.geniusta_authentication_error
+                    return@launch
+                }
+                finishLogin(accountId, state.tasks, if (remember) username to password else null, state.failureMessageRes)
+            } finally {
+                loading = false
+            }
+        }
+    }
+
+    private suspend fun finishLogin(
+        accountId: String,
+        tasks: List<ImportedTodo>,
+        remember: Pair<String, String>?,
+        readError: Int? = null,
+    ) {
+        val savedOk = remember == null || credentialStore.save(
+            provider, TodoLoginCredential(remember.first, remember.second, accountId),
+        )
+        if (isFinishing) return
+        val now = System.currentTimeMillis()
+        val count = tasks.count { !it.completed && !it.submitted && it.dueAt >= now }
+        val platform = getString(provider.titleRes)
+        val message = when {
+            !savedOk -> getString(R.string.todo_platform_credential_error)
+            readError != null -> getString(readError)
+            count == 0 -> getString(R.string.todo_platform_empty, platform)
+            else -> getString(R.string.todo_platform_synced, platform, count)
+        }
+        setResult(Activity.RESULT_OK, Intent().putExtra(RESULT_MESSAGE, message))
+        finish()
     }
 
     /**
@@ -305,12 +294,11 @@ class GraderLoginActivity : AppCompatActivity() {
      * 也不把用户挡在门外。
      */
     private fun beginLogin(expectedAccountId: String? = null) {
-        if (!canSignIn()) return
+        if (provider != TodoLoginProvider.GRADER || isFinishing) return
         resetBrowser()
         currentFocus?.clearFocus()
         loading = true
-        // 探测期间用户可能点了「编辑登录」或取消：那一侧的 resetBrowser 会推进代号，
-        // 让这次尚未落地的探测作废，而不是过一会儿又弹出一个浏览器。
+        // 重新打开或退出后，丢弃上一次的异步探测结果。
         val generation = ++loginGeneration
         lifecycleScope.launch {
             val entry = chooseEntry()
@@ -351,10 +339,10 @@ class GraderLoginActivity : AppCompatActivity() {
                 WebViewCompat.setProfile(view, GRADER_PROFILE)
                 WebViewCompat.getProfile(view).cookieManager
             } else CookieManager.getInstance()
-            val proofToken = if (remember && WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
+            val proofToken = if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
                 UUID.randomUUID().toString()
             } else null
-            BrowserAttempt(view, cookies, isolated, entry, username.trim(), password, expectedAccountId, proofToken).also {
+            BrowserAttempt(view, cookies, isolated, entry, expectedAccountId, proofToken).also {
                 configureBrowser(it)
             }
         } catch (_: RuntimeException) {
@@ -446,6 +434,7 @@ class GraderLoginActivity : AppCompatActivity() {
             // Report only which endpoint was reached; parameters may contain authentication data.
             trace("nav[${current.navigation}] host=${Uri.parse(url).host}")
             current.navigation += 1
+            if (formReady) showOfficial()
             error = null
             waitForNavigation(current)
         }
@@ -505,18 +494,20 @@ class GraderLoginActivity : AppCompatActivity() {
             advanceTrustPortal(current)
             return
         }
-        val service = GraderCasLoginPolicy.loginService(url, current.entry)
-        val previousForm = current.formNavigation
-        if (previousForm != null) {
-            if (previousForm != current.navigation && GraderCasLoginPolicy.isLoginEndpoint(url, current.entry)) {
-                // A subsequent account form may be a retry with different inputs. Never attribute
-                // that login to the credential we filled into the original document.
-                current.exactSubmission = false
-                current.formUrl = null
+        // Once the official page has been handed to the user, never interrupt MFA or a manual
+        // portal login with a second native form on a later redirect.
+        if (officialPage || current.formNavigation != null) {
+            if (current.formNavigation != current.navigation) {
+                if (GraderCasLoginPolicy.isLoginEndpoint(url, current.entry)) {
+                    current.exactSubmission = false
+                    current.pendingSave = null
+                    current.formUrl = null
+                }
+                showOfficial()
             }
-            if (previousForm != current.navigation) showOfficial()
             return
         }
+        val service = GraderCasLoginPolicy.loginService(url, current.entry)
         if (service == null) {
             if (current.entry == GraderSessionPolicy.Entry.GATEWAY && url.contains("/authserver/")) {
                 trace("CAS did not match the expected Grader form")
@@ -525,13 +516,20 @@ class GraderLoginActivity : AppCompatActivity() {
             return
         }
         val navigation = current.navigation
-        current.formNavigation = navigation // Reserve once, before JavaScript can click.
+        current.formNavigation = navigation // Probe this document only once.
         current.formUrl = url
         current.view.evaluateJavascript(
-            GraderCasLoginPolicy.fillScript(service, current.username, current.password, current.proofToken, current.entry),
+            GraderCasLoginPolicy.probeScript(service, current.entry),
         ) { result ->
-            if (!isCurrent(current) || current.navigation != navigation) return@evaluateJavascript
-            trace("CAS fill: $result")
+            if (!isCurrent(current) || current.navigation != navigation || current.view.url != url ||
+                officialPage || current.failedNavigation == navigation
+            ) return@evaluateJavascript
+            if (result == "\"ready\"") {
+                stopNavigationTimeout()
+                loading = false
+                prepareForm()
+                return@evaluateJavascript
+            }
             val accountTab = if (result == "\"accountTab\"" && !current.accountTabOpened) {
                 GraderCasLoginPolicy.accountTabUrl(url, current.entry)
             } else null
@@ -543,6 +541,36 @@ class GraderLoginActivity : AppCompatActivity() {
                 current.view.loadUrl(accountTab)
             } else {
                 showOfficial()
+            }
+        }
+    }
+
+    private fun fillPreparedForm(username: String, password: String, remember: Boolean, expectedId: String?) {
+        val current = attempt ?: return
+        val url = current.formUrl
+        val navigation = current.navigation
+        val service = url?.let { GraderCasLoginPolicy.loginService(it, current.entry) }
+        if (service == null || current.view.url != url || current.formNavigation != navigation ||
+            current.failedNavigation == navigation || officialPage
+        ) {
+            showOfficial(R.string.grader_form_changed)
+            return
+        }
+        current.expectedAccountId = expectedId
+        current.pendingSave = if (remember && current.proofToken != null) username to password else null
+        val proof = current.proofToken.takeIf { remember }
+        // Keep the probed document alive. The script checks the URL and DOM again before writing.
+        loginForm = null
+        waitForNavigation(current)
+        current.view.evaluateJavascript(
+            GraderCasLoginPolicy.fillScript(service, username, password, proof, current.entry),
+        ) { result ->
+            if (!isCurrent(current) || current.navigation != navigation || current.view.url != url) return@evaluateJavascript
+            if (result == "\"filled\"") showOfficial()
+            else {
+                current.pendingSave = null
+                current.expectedAccountId = null
+                showOfficial(R.string.grader_form_changed)
             }
         }
     }
@@ -656,24 +684,19 @@ class GraderLoginActivity : AppCompatActivity() {
         verification = lifecycleScope.launch {
             try {
                 val connected = repository.connect(cookie, current.expectedAccountId, current.entry)
-                val accountId = repository.state.value?.takeUnless { it.needsLogin }?.accountId
+                val state = repository.state.value
+                val accountId = state?.takeUnless { it.needsLogin }?.accountId
                 trace("verify: connected=$connected")
                 if (!isCurrent(current)) return@launch
-                if (!connected || accountId.isNullOrBlank() ||
+                if (!connected || state == null || accountId.isNullOrBlank() ||
                     (current.expectedAccountId != null && current.expectedAccountId != accountId)
                 ) {
-                    if (startSsoNavigation(current)) return@launch
-                    showOfficial(R.string.grader_login_error)
+                    // Retry a failed read with the same cookie. SSO is only for a rejected session.
+                    if (state?.error == GraderError.AUTHENTICATION && startSsoNavigation(current)) return@launch
+                    showOfficial(state?.error?.messageRes ?: R.string.grader_login_error)
                     return@launch
                 }
-                if (submittedWithCurrentInput) {
-                    val credential = TodoLoginCredential(current.username, current.password, accountId)
-                    if (!credentialStore.save(TodoLoginProvider.GRADER, credential)) {
-                        Toast.makeText(this@GraderLoginActivity, R.string.todo_platform_credential_error, Toast.LENGTH_LONG).show()
-                    }
-                }
-                setResult(Activity.RESULT_OK)
-                finish()
+                finishLogin(accountId, state.tasks, current.pendingSave.takeIf { submittedWithCurrentInput })
             } finally {
                 if (isCurrent(current)) {
                     verifying = false
@@ -700,6 +723,7 @@ class GraderLoginActivity : AppCompatActivity() {
 
     private fun showOfficial(message: Int? = null) {
         stopNavigationTimeout()
+        loginForm = null
         officialPage = true
         if (!verifying) loading = false
         error = message
@@ -722,6 +746,7 @@ class GraderLoginActivity : AppCompatActivity() {
         val current = attempt
         attempt = null
         officialPage = false
+        loginForm = null
         loading = false
         verifying = false
         error = message
@@ -734,25 +759,55 @@ class GraderLoginActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         resetBrowser()
-        username = ""
-        password = ""
+        saved = null
         super.onDestroy()
     }
 
-    private companion object {
-        const val GRADER_PROFILE = "hita_grader_login"
-        const val NAVIGATION_TIMEOUT_MS = 25_000L
+    internal companion object {
+        private const val EXTRA_PROVIDER = "todo.login.provider"
+        const val RESULT_MESSAGE = "todo.login.result"
+
+        fun intent(context: Context, provider: TodoLoginProvider): Intent =
+            Intent(context, TodoPlatformLoginActivity::class.java).putExtra(EXTRA_PROVIDER, provider.name)
+
+        private const val GRADER_PROFILE = "hita_grader_login"
+        private const val NAVIGATION_TIMEOUT_MS = 25_000L
 
         /** aTrust 门户登录页是 SPA，等它渲染出「登录」按钮再自动点击。 */
-        const val TRUST_PORTAL_AUTO_LOGIN_DELAY_MS = 900L
+        private const val TRUST_PORTAL_AUTO_LOGIN_DELAY_MS = 900L
 
         /** 勾选协议后按钮解禁有一个 tick 的延迟，重试次数与 EAS 的 aTrust 流程一致。 */
-        const val TRUST_PORTAL_AUTO_LOGIN_ATTEMPTS = 4
-        const val TRUST_PORTAL_AUTO_LOGIN_RETRY_DELAY_MS = 700L
+        private const val TRUST_PORTAL_AUTO_LOGIN_ATTEMPTS = 4
+        private const val TRUST_PORTAL_AUTO_LOGIN_RETRY_DELAY_MS = 700L
 
         /** 设备侧应用日志可能被关闭，debug 包的诊断轨迹落在应用私有目录。 */
-        const val TRACE_FILE = "grader-login-trace.log"
-        const val TRACE_MAX_BYTES = 256L * 1024
-        val TRACE_TIME_FORMAT = SimpleDateFormat("HH:mm:ss.SSS", Locale.US)
+        private const val TRACE_FILE = "grader-login-trace.log"
+        private const val TRACE_MAX_BYTES = 256L * 1024
+        private val TRACE_TIME_FORMAT = SimpleDateFormat("HH:mm:ss.SSS", Locale.US)
+    }
+}
+
+@Composable
+internal fun GraderLoginBrowser(browser: WebView, officialPage: Boolean) {
+    key(browser) {
+        AndroidView(
+            factory = { context ->
+                FrameLayout(context).apply {
+                    // A new host may be composed while the old one still owns the live CAS page.
+                    // Move the same view so the verified form and ongoing challenge survive.
+                    (browser.parent as? ViewGroup)?.removeView(browser)
+                    addView(browser, FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT,
+                    ))
+                }
+            },
+            modifier = Modifier.fillMaxSize(),
+            update = { container ->
+                container.importantForAccessibility = if (officialPage) View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+                else View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+                container.descendantFocusability = if (officialPage) ViewGroup.FOCUS_AFTER_DESCENDANTS
+                else ViewGroup.FOCUS_BLOCK_DESCENDANTS
+            },
+        )
     }
 }

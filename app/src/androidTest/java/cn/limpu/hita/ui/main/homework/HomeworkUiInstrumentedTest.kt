@@ -8,6 +8,7 @@ import android.os.Bundle
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.compose.foundation.layout.Column
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.key
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.runtime.mutableStateOf
 import androidx.lifecycle.ViewModelProvider
@@ -21,11 +22,13 @@ import cn.limpu.hita.data.model.homework.ImportedTodo
 import cn.limpu.hita.data.repository.geniusta.GeniusTaError
 import cn.limpu.hita.data.repository.geniusta.GeniusTaRepository
 import cn.limpu.hita.data.repository.geniusta.GeniusTaState
+import cn.limpu.hita.data.repository.geniusta.GeniusTaStep
 import cn.limpu.hita.data.repository.homework.HomeworkRepository
 import cn.limpu.hita.data.repository.grader.GraderError
 import cn.limpu.hita.data.repository.grader.GraderRepository
 import cn.limpu.hita.data.repository.grader.GraderState
 import cn.limpu.hita.data.source.preference.TodoLoginCredential
+import cn.limpu.hita.data.source.preference.TodoLoginProvider
 import cn.limpu.hita.data.source.preference.TodoPlatformCredentialStore
 import cn.limpu.hita.ui.design.HitaComposeTheme
 import androidx.activity.ComponentActivity
@@ -46,33 +49,158 @@ class HomeworkUiInstrumentedTest {
 
     @Test fun geniusTaAutomaticallySubmitsSavedAccountOnceAndLeavesManualEntryAfterRejection() {
         val attempts = LinkedBlockingQueue<String>()
+        val form = TodoLoginFormState(
+            TodoLoginCredential("fixture-user", "fixture-password", "fixture-account"),
+            autoSubmit = true,
+        )
         val state = mutableStateOf(GeniusTaState(ready = true))
         ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
             scenario.onActivity { activity ->
                 activity.setContentView(ComposeView(activity).apply {
                     setContent {
                         HitaComposeTheme {
-                            GeniusTaLoginDialog(
-                                state = state.value,
-                                onDismiss = {},
-                                readSavedLogin = { TodoLoginCredential("fixture-user", "fixture-password", "fixture-account") },
-                                forgetSavedLogin = { false },
-                                onLogin = { username, password, remember, expectedAccount ->
-                                    check(password == "fixture-password" && remember)
-                                    attempts.add("$username:$expectedAccount")
-                                    state.value = GeniusTaState(ready = true, error = GeniusTaError.AUTHENTICATION)
-                                    TodoLoginResult.Failed
-                                },
-                                onConnected = { error("rejected credentials cannot close the login form") },
-                            )
+                            TodoLoginPage(TodoLoginProvider.GENIUSTA, state.value.syncing, state.value.failureMessageRes) {
+                                // Recreate the fields when the server rejects the first submission.
+                                key(state.value.error) {
+                                    TodoLoginForm(
+                                        provider = TodoLoginProvider.GENIUSTA,
+                                        form = form,
+                                        busy = state.value.syncing,
+                                        onForget = {},
+                                        onLogin = { username, password, remember, expectedAccount ->
+                                            check(password == "fixture-password" && remember)
+                                            attempts.add("$username:$expectedAccount")
+                                            state.value = GeniusTaState(ready = true, error = GeniusTaError.AUTHENTICATION)
+                                        },
+                                        onDismiss = { error("rejected credentials cannot close the login form") },
+                                    )
+                                }
+                            }
                         }
                     }
                 })
             }
             assertEquals("fixture-user:fixture-account", attempts.poll(10, TimeUnit.SECONDS))
+            awaitText(base.getString(R.string.homework_platform_login, base.getString(R.string.geniusta_title)))
             awaitText(base.getString(R.string.geniusta_authentication_error))
             awaitNode("manual password after rejected saved login") { it.isVisibleToUser && it.isEnabled && it.isEditable && it.isPassword }
             assertTrue("A failed automatic submission must not loop", attempts.isEmpty())
+            scenario.onActivity {
+                assertEquals("", form.password)
+                assertEquals("fixture-user", form.username)
+                form.editPassword("corrected")
+                form.submit { user, secret, remember, expected ->
+                    check(user == "fixture-user" && secret == "corrected" && !remember && expected == null)
+                    attempts.add("manual")
+                }
+            }
+            assertEquals("manual", attempts.poll(5, TimeUnit.SECONDS))
+            assertTrue(attempts.isEmpty())
+        }
+    }
+
+    @Test fun recreatedGraderFormCanContinueOnTheOfficialPageWithoutSubmittingAgain() {
+        val actions = LinkedBlockingQueue<String>()
+        val form = TodoLoginFormState(
+            TodoLoginCredential("fixture-user", "fixture-password", "fixture-account"),
+            autoSubmit = false,
+        )
+        ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                activity.setContentView(ComposeView(activity).apply {
+                    setContent {
+                        HitaComposeTheme {
+                            TodoLoginPage(TodoLoginProvider.GRADER, loading = false, error = null) {
+                                TodoLoginForm(
+                                    provider = TodoLoginProvider.GRADER,
+                                    form = form,
+                                    busy = false,
+                                    onForget = {},
+                                    onLogin = { _, _, _, _ -> actions.add("submit") },
+                                    onDismiss = { actions.add("cancel") },
+                                    onUseWeb = { actions.add("web") },
+                                )
+                            }
+                        }
+                    }
+                })
+            }
+            awaitText(base.getString(R.string.grader_login_title))
+            awaitNode("prefilled account") { it.isVisibleToUser && it.isEditable && it.text?.toString() == "fixture-user" }
+            assertFalse(hasText("fixture-password"))
+            clickText(base.getString(R.string.grader_open_web))
+            assertEquals("web", actions.poll(5, TimeUnit.SECONDS))
+            assertTrue(actions.isEmpty())
+        }
+    }
+
+    @Test fun changingOrForgettingAPrefilledAccountDropsItsPasswordAndPendingSubmission() {
+        val saved = TodoLoginCredential("fixture-user", "fixture-password", "fixture-account")
+        for (forget in listOf(false, true)) {
+            val form = TodoLoginFormState(saved, autoSubmit = true)
+            if (forget) form.forgotten() else form.editUsername("another")
+            assertEquals(!forget, form.hasSaved)
+            assertEquals(if (forget) "" else "another", form.username)
+            assertFalse(form.remembered)
+            assertFalse(form.canSubmit)
+            assertEquals("", form.password)
+            form.submit(automatic = true) { _, _, _, _ -> fail("The original credentials must not be sent") }
+        }
+    }
+
+    @Test fun failedReadsExposeTheStageWithoutAccountOrTaskData() {
+        val state = GeniusTaState(accountId = "private-account", ready = true)
+        for (error in listOf(GeniusTaError.NETWORK, GeniusTaError.INVALID_RESPONSE)) {
+            val messages = GeniusTaStep.entries.map { stage ->
+                val message = state.copy(error = error, failedAt = stage).failureMessageRes
+                base.getString(requireNotNull(message))
+            }
+            assertEquals(GeniusTaStep.entries.size, messages.distinct().size)
+            assertTrue(messages.all { it.contains("GeniusTA") && !it.contains("private-account") })
+        }
+    }
+
+    @Test fun bothLoginRoutesUseSamePrivateScreenAndOnlyPassTheProvider() {
+        TodoLoginProvider.entries.forEach { provider ->
+            val intent = TodoPlatformLoginActivity.intent(base, provider)
+            assertEquals(TodoPlatformLoginActivity::class.java.name, intent.component?.className)
+            val extras = requireNotNull(intent.extras)
+            assertEquals(1, extras.size())
+            assertEquals(provider.name, extras.getString(extras.keySet().single()))
+            @Suppress("DEPRECATION")
+            assertFalse(base.packageManager.getActivityInfo(requireNotNull(intent.component), 0).exported)
+        }
+    }
+
+    @Test fun expiredSessionsOfferReloginWhileConnectedFailuresOfferRetry() {
+        val expired = mutableStateOf(true)
+        ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                activity.setContentView(ComposeView(activity).apply {
+                    setContent {
+                        HitaComposeTheme {
+                            TodoPlatformConnections(
+                                GraderState(accountId = "g", ready = true, needsLogin = expired.value,
+                                    error = if (expired.value) GraderError.AUTHENTICATION else GraderError.NETWORK),
+                                GeniusTaState(accountId = "t", ready = true, needsLogin = expired.value,
+                                    error = if (expired.value) GeniusTaError.AUTHENTICATION else GeniusTaError.PARTIAL),
+                                {}, {}, {}, {}, {}, {},
+                            )
+                        }
+                    }
+                })
+            }
+            val titles = listOf(base.getString(R.string.grader_title), base.getString(R.string.geniusta_title))
+            for (title in titles) {
+                awaitText(base.getString(R.string.homework_platform_relogin, title))
+                assertFalse(hasDescription(base.getString(R.string.homework_platform_refresh, title)))
+            }
+            scenario.onActivity { expired.value = false }
+            for (title in titles) {
+                awaitText(base.getString(R.string.homework_platform_refresh, title))
+                assertFalse(hasText(base.getString(R.string.homework_platform_relogin, title)))
+            }
+            awaitText(base.getString(R.string.geniusta_partial_error))
         }
     }
 
@@ -300,9 +428,10 @@ class HomeworkUiInstrumentedTest {
                 awaitText("fixture-grader")
                 assertFalse(hasText(base.getString(R.string.homework_platform_relogin, grader)))
                 clickText(base.getString(R.string.homework_actions))
-                awaitText(base.getString(R.string.homework_platform_relogin, grader))
-                assertFalse(hasDescription(base.getString(R.string.homework_platform_refresh, grader)))
-                assertFalse(hasDescription(base.getString(R.string.homework_platform_disconnect, grader)))
+                awaitText(base.getString(R.string.homework_platform_refresh, grader))
+                assertTrue(hasDescription(base.getString(R.string.homework_platform_disconnect, grader)))
+                assertFalse(hasText(base.getString(R.string.homework_platform_relogin, grader)))
+                awaitText(base.getString(R.string.grader_network_error))
                 awaitText(base.getString(R.string.homework_platform_refresh, base.getString(R.string.geniusta_title)))
                 assertFalse("不得为重新登录弹窗", hasText(base.getString(R.string.grader_login_title)))
                 assertTrue(automation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK))

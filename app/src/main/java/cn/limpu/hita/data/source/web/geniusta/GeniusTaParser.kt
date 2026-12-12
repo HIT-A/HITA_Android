@@ -12,7 +12,14 @@ import java.time.OffsetDateTime
 internal class GeniusTaInvalidResponseException : Exception("Invalid GeniusTA response")
 
 internal data class GeniusTaCourse(val id: String, val title: String, val sectionId: String?)
-internal data class GeniusTaAssignment(val id: String, val title: String, val courseTitle: String, val dueAt: Long)
+internal data class GeniusTaAssignment(
+    val id: String,
+    val title: String,
+    val courseTitle: String,
+    val dueAt: Long,
+    // Older encrypted snapshots do not carry a course ID.
+    val courseId: String? = null,
+)
 internal class GeniusTaLogin(val accountId: String, val sessionId: String, val expiresAt: Long)
 
 internal fun isGeniusTaId(value: String): Boolean = value.length in 1..256 && value.all {
@@ -40,7 +47,7 @@ internal object GeniusTaParser {
             if (course.text("current_user_role") != "student") return@mapNotNull null
             val id = course.id("public_id")
             require(seen.add(id))
-            GeniusTaCourse(id, course.text("name"), course.section("current_user_section_id"))
+            GeniusTaCourse(id, course.text("name"), course.section("current_user_section_id", optional = true))
         }
     }
 
@@ -57,7 +64,8 @@ internal object GeniusTaParser {
                 return@mapNotNull null
             }
             val schedule = if (course.sectionId != null) {
-                assignment.getAsJsonArray("section_schedules").singleOrNullMatchingSection(course.sectionId)
+                assignment.get("section_schedules")?.takeUnless { it.isJsonNull }
+                    ?.asJsonArray?.singleOrNullMatchingSection(course.sectionId)
             } else {
                 assignment.get("ungrouped_schedule")?.takeUnless { it.isJsonNull }?.asJsonObject
             }
@@ -97,9 +105,13 @@ internal object GeniusTaParser {
         it.asString.also { value -> require(value.isNotBlank()) }
     }
 
-    private fun JsonObject.section(key: String): String? {
-        val element = get(key) ?: throw GeniusTaInvalidResponseException()
+    private fun JsonObject.section(key: String, optional: Boolean = false): String? {
+        val element = get(key) ?: if (optional) return null else throw GeniusTaInvalidResponseException()
         if (element.isJsonNull) return null
+        val primitive = element.asJsonPrimitive
+        if (primitive.isNumber) {
+            return primitive.asString.also { value -> require(value.length in 1..256 && value.all { it in '0'..'9' }) }
+        }
         return id(key)
     }
 
