@@ -20,6 +20,8 @@ import kotlinx.coroutines.launch
 class HomeworkFragment : Fragment() {
     private val viewModel: HomeworkViewModel by viewModels()
 
+    internal fun openActions() = viewModel.showActions()
+
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View {
         val standaloneHost = activity as? HomeworkActivity
         return ComposeView(requireContext()).apply {
@@ -29,7 +31,7 @@ class HomeworkFragment : Fragment() {
                     if (standaloneHost == null) {
                         HomeworkScreen(viewModel)
                     } else {
-                        standaloneHost.HomeworkPage { HomeworkScreen(viewModel) }
+                        standaloneHost.HomeworkPage(onActions = ::openActions) { HomeworkScreen(viewModel) }
                     }
                 }
             }

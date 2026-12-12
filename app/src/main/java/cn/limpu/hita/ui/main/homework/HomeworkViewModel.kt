@@ -30,6 +30,11 @@ class HomeworkViewModel @Inject constructor(
     easRepository: EASRepository,
 ) : ViewModel() {
     val state = repository.state
+    private val mutableActionsVisible = MutableLiveData(false)
+    internal val actionsVisible: LiveData<Boolean> = mutableActionsVisible
+    internal fun showActions() { mutableActionsVisible.value = true }
+    internal fun dismissActions() { mutableActionsVisible.value = false }
+
     private val mutableBusy = MutableLiveData(false)
     val busy: LiveData<Boolean> = mutableBusy
     private val mutableToday = MutableLiveData(LocalDate.now().toString())
@@ -87,7 +92,7 @@ class HomeworkViewModel @Inject constructor(
     }
 
     fun reload() = update { repository.reload() }
-    fun save(id: String?, title: String, date: String, time: String = "23:59", onSaved: () -> Unit) = update(onSaved) {
+    fun save(id: String?, title: String, date: String?, time: String? = null, onSaved: () -> Unit) = update(onSaved) {
         if (id == null) repository.add(title, date, time) else repository.edit(id, title, date, time)
     }
     /**

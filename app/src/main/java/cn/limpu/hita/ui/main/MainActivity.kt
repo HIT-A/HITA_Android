@@ -194,7 +194,9 @@ class MainActivity : HiltBaseActivity<MainViewBinding>(),
             theme = { ThemeTools.switchTheme(this); WidgetUtils.sendRefreshToAll(this) },
             wallpaper = ::showWallpaperOptions, wallpaperLongPress = ::showWallpaperRemove,
             timetableSetting = { FragmentTimetablePanel().show(supportFragmentManager, "panel") },
-            setHomeworkVisible = viewModel::setHomeworkVisible,
+            openHomeworkActions = {
+                (tabHost.find(MainTab.HOMEWORK) as? cn.limpu.hita.ui.main.homework.HomeworkFragment)?.openActions()
+            },
             timetableSocial = { (tabHost.find(MainTab.TIMETABLE) as? TimetableFragment)?.openTimetableSocialSheet() },
             timetableHistory = { (tabHost.find(MainTab.TIMETABLE) as? TimetableFragment)?.openDeletionHistory() },
             timetableVersions = { (tabHost.find(MainTab.TIMETABLE) as? TimetableFragment)?.openTimetableVersions() },

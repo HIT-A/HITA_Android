@@ -46,7 +46,6 @@ internal data class TodoRow(
 internal data class HomeworkBoard(
     val pending: List<TodoRow>,
     val completed: List<TodoRow>,
-    val pendingByDate: Map<String, Int>,
     val nextImportedDeadline: Long?,
 )
 
@@ -63,14 +62,12 @@ internal fun buildHomeworkBoard(
 ): HomeworkBoard {
     val pending = ArrayList<TodoRow>()
     val completed = ArrayList<TodoRow>()
-    val counts = HashMap<String, Int>()
     var nextImportedDeadline: Long? = null
     fun add(row: TodoRow) {
         if (row.completed) {
             completed.add(row)
         } else {
             pending.add(row)
-            row.date?.let { counts[it] = (counts[it] ?: 0) + 1 }
         }
     }
     for (item in personal) {
@@ -98,5 +95,5 @@ internal fun buildHomeworkBoard(
     }
     pending.sortWith(deadlineOrder)
     completed.sortWith(deadlineOrder)
-    return HomeworkBoard(pending, completed, counts, nextImportedDeadline)
+    return HomeworkBoard(pending, completed, nextImportedDeadline)
 }

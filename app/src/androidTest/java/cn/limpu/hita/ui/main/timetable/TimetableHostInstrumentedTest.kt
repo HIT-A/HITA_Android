@@ -118,28 +118,43 @@ class TimetableHostInstrumentedTest {
         }
     }
 
-    @Test fun timetableHomeworkToggleImmediatelyUpdatesBottomNavigation() {
+    @Test fun bottomFeaturesOwnsTheToggleAndTheHomeworkTabHasOneAddMenu() {
         val store = cn.limpu.hita.data.source.preference.OptionalTabStore(app)
-        val original = store.features().homework
+        val original = store.features()
         store.setHomework(true)
+        val tab = app.getString(R.string.title_homework)
+        val actions = app.getString(R.string.homework_actions)
+        val settings = cn.limpu.hita.ui.main.navigation.MoreFeaturesActivity::class.java
+        fun toggle(scenario: ActivityScenario<MainActivity>) {
+            scenario.onActivity { it.startActivity(Intent(it, settings)) }
+            waitUntil { visibleBounds(app.getString(R.string.more_features_title)) != null }
+            val before = store.features().homework
+            tapTab(tab)
+            waitUntil { store.features().homework != before }
+            assertEquals(original.info, store.features().info)
+            assertEquals(original.agent, store.features().agent)
+            tapTab(app.getString(R.string.today_back))
+            waitUntil { visibleBounds(app.getString(R.string.timetable_social_title)) != null }
+        }
         try {
             ActivityScenario.launch<MainActivity>(Intent(app, MainActivity::class.java)).use { scenario ->
                 isolateStartupPopups(scenario)
                 tapTab(app.getString(R.string.title_timetable))
-                val toggle = app.getString(R.string.today_homework_visibility)
-                val tab = app.getString(R.string.title_homework)
-                waitUntil { visibleBounds(tab) != null && visibleBounds(toggle) != null }
-                val share = requireNotNull(visibleBounds(app.getString(R.string.timetable_social_title)))
-                assertTrue(requireNotNull(visibleBounds(toggle)).right <= share.left)
-                tapTab(toggle)
-                waitUntil { visibleBounds(tab) == null && visibleBounds(toggle) != null }
-                assertFalse(store.features().homework)
-                tapTab(toggle)
+                waitUntil { visibleBounds(tab) != null && visibleBounds(app.getString(R.string.timetable_social_title)) != null }
+                assertNull(visibleBounds("显示待办"))
+                toggle(scenario)
+                waitUntil { visibleBounds(tab) == null && visibleBounds(app.getString(R.string.timetable_social_title)) != null }
+                toggle(scenario)
                 waitUntil { visibleBounds(tab) != null }
-                assertTrue(store.features().homework)
+                tapTab(tab)
+                waitUntil { visibleBounds(actions) != null }
+                assertNull(visibleBounds(app.getString(R.string.homework_external_services)))
+                tapTab(actions)
+                waitUntil { visibleBounds(app.getString(R.string.homework_add)) != null &&
+                    visibleBounds(app.getString(R.string.homework_external_services)) != null }
             }
         } finally {
-            store.setHomework(original)
+            store.setHomework(original.homework)
         }
     }
 

@@ -46,7 +46,7 @@ class HomeworkActivity : AppCompatActivity() {
 
     @OptIn(ExperimentalMaterial3Api::class)
     @Composable
-    internal fun HomeworkPage(content: @Composable () -> Unit) {
+    internal fun HomeworkPage(onActions: () -> Unit, content: @Composable () -> Unit) {
         val dark = HitaTheme.isDark
         LaunchedEffect(dark) {
             WindowCompat.getInsetsController(window, window.decorView).apply {
@@ -61,6 +61,7 @@ class HomeworkActivity : AppCompatActivity() {
             ) {
                 TopAppBar(
                     title = { Text(stringResource(R.string.title_homework)) },
+                    actions = { HomeworkActionsButton(onActions) },
                     navigationIcon = {
                         IconButton(onClick = onBackPressedDispatcher::onBackPressed) {
                             Icon(

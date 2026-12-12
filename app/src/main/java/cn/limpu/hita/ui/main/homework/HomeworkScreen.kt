@@ -14,8 +14,6 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -29,7 +27,6 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import cn.limpu.hita.R
@@ -53,8 +50,18 @@ private val HOMEWORK_MONTH_DAY: DateTimeFormatter =
     DateTimeFormatter.ofPattern("M月d日", Locale.SIMPLIFIED_CHINESE)
 private val HOMEWORK_YEAR_WEEKDAY: DateTimeFormatter =
     DateTimeFormatter.ofPattern("yyyy年 · EEEE", Locale.SIMPLIFIED_CHINESE)
-private val HOMEWORK_WEEKDAY_SHORT: DateTimeFormatter =
-    DateTimeFormatter.ofPattern("EEEEE", Locale.SIMPLIFIED_CHINESE)
+
+@Composable
+internal fun HomeworkActionsButton(onOpen: () -> Unit) {
+    IconButton(onClick = onOpen) {
+        Icon(
+            painterResource(R.drawable.ic_baseline_add_24),
+            contentDescription = stringResource(R.string.homework_actions),
+            modifier = Modifier.size(28.dp),
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
 
 /** One chronological todo list, with date headings and one collapsible completed section. */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -76,32 +83,34 @@ internal fun HomeworkScreen(
     val showGrader = graderVisibleOverride ?: graderVisible
     val now by viewModel.now.observeAsState(System.currentTimeMillis())
     var geniusLogin by remember { mutableStateOf(false) }
-    var dateOverride by rememberSaveable { mutableStateOf<String?>(null) }
+    val actionsVisible by viewModel.actionsVisible.observeAsState(false)
     var showCompleted by rememberSaveable { mutableStateOf(false) }
-    var quickDraft by rememberSaveable { mutableStateOf("") }
     var editing by rememberSaveable { mutableStateOf(false) }
     var editingId by rememberSaveable { mutableStateOf<String?>(null) }
     var draft by rememberSaveable { mutableStateOf("") }
-    var draftDate by rememberSaveable { mutableStateOf(today) }
+    var draftDate by rememberSaveable { mutableStateOf<String?>(today) }
     var originalDraft by rememberSaveable { mutableStateOf("") }
-    var originalDate by rememberSaveable { mutableStateOf(today) }
+    var originalDate by rememberSaveable { mutableStateOf<String?>(today) }
     var draftTime by rememberSaveable { mutableStateOf("23:59") }
     var originalTime by rememberSaveable { mutableStateOf("23:59") }
     var showTimePicker by rememberSaveable { mutableStateOf(false) }
     var confirmDelete by rememberSaveable { mutableStateOf(false) }
     var confirmDiscard by rememberSaveable { mutableStateOf(false) }
     var pickerDate by rememberSaveable { mutableStateOf<String?>(null) }
-    var pickerForEditor by rememberSaveable { mutableStateOf(false) }
-    val selectedDate = dateOverride ?: today
-    val selectedDay = LocalDate.parse(selectedDate)
     val deviceZone = ZoneId.systemDefault()
-    val board = remember(state.items, showGrader, grader.accountId, grader.tasks, geniusTa.accountId, geniusTa.tasks, deviceZone, now) {
-        val imported = buildList {
+    val imported = remember(showGrader, grader.accountId, grader.tasks, geniusTa.accountId, geniusTa.tasks) {
+        buildList {
             if (showGrader) {
                 grader.accountId?.let { add(ImportedTodoGroup(TodoPlatform.GRADER, it, grader.tasks)) }
             }
             geniusTa.accountId?.let { add(ImportedTodoGroup(TodoPlatform.GENIUSTA, it, geniusTa.tasks)) }
         }
+    }
+    // A minute tick only changes the list when an imported deadline actually passes.
+    val expiredCount = remember(imported, now) {
+        imported.sumOf { group -> group.tasks.count { it.dueAt < now } }
+    }
+    val board = remember(state.items, imported, deviceZone, expiredCount) {
         buildHomeworkBoard(state.items, imported, deviceZone, now)
     }
     val context = LocalContext.current
@@ -122,14 +131,10 @@ internal fun HomeworkScreen(
     val receipts by actions.receipts.collectAsState()
     val listState = rememberLazyListState()
 
-    fun selectDate(value: String) {
-        dateOverride = value.takeUnless { it == today }
-        draftDate = value
-    }
     fun openEditor(item: HomeworkItem? = null) {
         editingId = item?.id
-        draft = item?.title ?: quickDraft
-        draftDate = item?.plannedDate ?: selectedDate
+        draft = item?.title.orEmpty()
+        draftDate = if (item == null) today else item.plannedDate
         draftTime = item?.plannedTime ?: "23:59"
         originalDraft = draft
         originalDate = draftDate
@@ -142,10 +147,6 @@ internal fun HomeworkScreen(
         if (busy) return
         if (draft != originalDraft || draftDate != originalDate || draftTime != originalTime) confirmDiscard = true else editing = false
     }
-    fun pickDate(value: String, editor: Boolean = false) {
-        pickerForEditor = editor
-        pickerDate = value
-    }
     fun undo(key: TodoKey, receipt: TodoCompletionReceipt) {
         scope.launch { actions.undo(key, receipt) }
     }
@@ -157,15 +158,6 @@ internal fun HomeworkScreen(
             if (receipt?.phase == TodoCompletionPhase.SaveFailed) {
                 snackbar.showSnackbar(context.getString(R.string.homework_toggle_failed), withDismissAction = true)
             }
-        }
-    }
-    fun addQuickly() {
-        if (busy || !state.ready || quickDraft.isBlank()) return
-        val text = quickDraft
-        val planned = selectedDate
-        viewModel.save(null, text, planned) {
-            quickDraft = ""
-            selectDate(planned)
         }
     }
     fun openGraderSubmit(row: TodoRow) {
@@ -200,11 +192,10 @@ internal fun HomeworkScreen(
     }
     // A saved dialog request is recreated on rotation and dismissed with its composition.
     pickerDate?.let { value ->
-        DisposableEffect(value, pickerForEditor) {
+        DisposableEffect(value) {
             val initial = LocalDate.parse(value)
             val dialog = DatePickerDialog(context, { _, year, month, day ->
-                val picked = LocalDate.of(year, month + 1, day).toString()
-                if (pickerForEditor) draftDate = picked else selectDate(picked)
+                draftDate = LocalDate.of(year, month + 1, day).toString()
                 pickerDate = null
             }, initial.year, initial.monthValue - 1, initial.dayOfMonth)
             dialog.setOnDismissListener { pickerDate = null }
@@ -233,37 +224,6 @@ internal fun HomeworkScreen(
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 132.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                item(key = "header") {
-                    HomeworkPlannerHeader(
-                        today = today,
-                        selectedDate = selectedDate,
-                        selectedDay = selectedDay,
-                        board = board,
-                        onSelectDate = ::selectDate,
-                        onPickDate = { pickDate(selectedDate) },
-                    )
-                }
-                item(key = "add") {
-                    HomeworkQuickAdd(
-                        draft = quickDraft,
-                        onDraftChange = { if (it.length <= HomeworkStore.MAX_TITLE_LENGTH) quickDraft = it },
-                        enabled = state.ready && !busy,
-                        onAdd = ::addQuickly,
-                        onAddWithDate = { openEditor() },
-                    )
-                }
-                item(key = "platform-connections") {
-                    TodoPlatformConnections(
-                        grader = grader.takeIf { showGrader },
-                        geniusTa = geniusTa,
-                        onGraderLogin = openGraderLogin,
-                        onGraderRefresh = viewModel::refreshGrader,
-                        onGraderDisconnect = viewModel::disconnectGrader,
-                        onGeniusTaLogin = { geniusLogin = true },
-                        onGeniusTaRefresh = viewModel::refreshGeniusTa,
-                        onGeniusTaDisconnect = viewModel::disconnectGeniusTa,
-                    )
-                }
                 if (!state.ready && !state.failed) {
                     item(key = "loading") { LinearProgressIndicator(Modifier.fillMaxWidth()) }
                 }
@@ -281,7 +241,7 @@ internal fun HomeworkScreen(
                 if (state.ready && !state.failed && emptyBoard) {
                     if (importing) {
                         item(key = "importing") { LinearProgressIndicator(Modifier.fillMaxWidth()) }
-                    } else if (graderError == null && geniusTa.error == null) {
+                    } else {
                         item(key = "empty") { HomeworkEmptyState() }
                     }
                 }
@@ -309,6 +269,54 @@ internal fun HomeworkScreen(
                 }
             }
             SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).imePadding().padding(bottom = 92.dp))
+        }
+    }
+
+    if (actionsVisible) {
+        ModalBottomSheet(
+            onDismissRequest = viewModel::dismissActions,
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        ) {
+            Column(
+                modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
+                    .padding(start = 20.dp, end = 20.dp, bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Button(
+                    onClick = {
+                        viewModel.dismissActions()
+                        openEditor()
+                    },
+                    enabled = state.ready && !busy,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                ) {
+                    Icon(painterResource(R.drawable.ic_baseline_add_24), contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text(stringResource(R.string.homework_add))
+                }
+                Text(
+                    stringResource(R.string.homework_external_services),
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 8.dp),
+                )
+                TodoPlatformConnections(
+                    grader = grader.takeIf { showGrader },
+                    geniusTa = geniusTa,
+                    onGraderLogin = {
+                        viewModel.dismissActions()
+                        openGraderLogin()
+                    },
+                    onGraderRefresh = viewModel::refreshGrader,
+                    onGraderDisconnect = viewModel::disconnectGrader,
+                    onGeniusTaLogin = {
+                        viewModel.dismissActions()
+                        geniusLogin = true
+                    },
+                    onGeniusTaRefresh = viewModel::refreshGeniusTa,
+                    onGeniusTaDisconnect = viewModel::disconnectGeniusTa,
+                )
+            }
         }
     }
 
@@ -341,16 +349,24 @@ internal fun HomeworkScreen(
                         supportingText = { Text(stringResource(R.string.homework_character_count, draft.length, HomeworkStore.MAX_TITLE_LENGTH)) },
                         enabled = !busy, minLines = 2, maxLines = 5,
                     )
-                    TextButton(onClick = { pickDate(draftDate, editor = true) }, enabled = !busy) {
-                        Text(stringResource(R.string.homework_planned_date, draftDate))
+                    TextButton(onClick = { pickerDate = draftDate ?: today }, enabled = !busy) {
+                        Text(draftDate?.let { stringResource(R.string.homework_planned_date, it) }
+                            ?: stringResource(R.string.homework_no_deadline))
                     }
-                    TextButton(onClick = { showTimePicker = true }, enabled = !busy) {
-                        Text(stringResource(R.string.homework_deadline_time, draftTime))
+                    if (draftDate != null) {
+                        TextButton(onClick = { showTimePicker = true }, enabled = !busy) {
+                            Text(stringResource(R.string.homework_deadline_time, draftTime))
+                        }
                     }
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         TextButton(onClick = { draftDate = today }, enabled = !busy) { Text(stringResource(R.string.homework_today)) }
                         TextButton(onClick = { draftDate = LocalDate.parse(today).plusDays(1).toString() }, enabled = !busy) {
                             Text(stringResource(R.string.homework_tomorrow))
+                        }
+                        if (draftDate != null) {
+                            TextButton(onClick = { draftDate = null }, enabled = !busy) {
+                                Text(stringResource(R.string.homework_no_due_date))
+                            }
                         }
                     }
                     if (state.failed) Text(stringResource(R.string.homework_storage_error), color = MaterialTheme.colorScheme.error)
@@ -363,9 +379,7 @@ internal fun HomeworkScreen(
             },
             confirmButton = {
                 TextButton(enabled = !busy && draft.isNotBlank(), onClick = {
-                    viewModel.save(editingId, draft, draftDate, draftTime) {
-                        if (editingId == null) quickDraft = ""
-                        selectDate(draftDate)
+                    viewModel.save(editingId, draft, draftDate, draftTime.takeIf { draftDate != null }) {
                         editing = false
                     }
                 }) { Text(stringResource(R.string.homework_save)) }
@@ -407,117 +421,6 @@ internal fun HomeworkScreen(
                 TextButton(onClick = { confirmDelete = false }, enabled = !busy) { Text(stringResource(R.string.homework_cancel)) }
             },
         )
-    }
-}
-
-/** 顶部只负责「新待办加到哪一天」，列表本身不再被日期过滤。 */
-@Composable
-private fun HomeworkPlannerHeader(
-    today: String,
-    selectedDate: String,
-    selectedDay: LocalDate,
-    board: HomeworkBoard,
-    onSelectDate: (String) -> Unit,
-    onPickDate: () -> Unit,
-) {
-    val counts = board.pendingByDate
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = { onSelectDate(selectedDay.minusDays(1).toString()) }) {
-                Icon(
-                    painterResource(R.drawable.ic_baseline_keyboard_arrow_right_24),
-                    stringResource(R.string.homework_previous),
-                    Modifier.rotate(180f),
-                )
-            }
-            Column(
-                Modifier.weight(1f).clickable(onClick = onPickDate).padding(vertical = 8.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                Text(selectedDay.format(HOMEWORK_MONTH_DAY), style = MaterialTheme.typography.headlineSmall)
-                Text(
-                    selectedDay.format(HOMEWORK_YEAR_WEEKDAY),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            IconButton(onClick = { onSelectDate(selectedDay.plusDays(1).toString()) }) {
-                Icon(
-                    painterResource(R.drawable.ic_baseline_keyboard_arrow_right_24),
-                    stringResource(R.string.homework_next),
-                )
-            }
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FilterChip(
-                onClick = { onSelectDate(today) },
-                label = { Text(stringResource(R.string.homework_today)) },
-                selected = selectedDate == today,
-            )
-            AssistChip(
-                onClick = onPickDate,
-                label = { Text(stringResource(R.string.homework_calendar)) },
-            )
-            AssistChip(
-                onClick = {},
-                enabled = false,
-                label = {
-                    Text(stringResource(R.string.homework_pending_count, board.pending.size))
-                },
-            )
-        }
-        Text(
-            stringResource(R.string.homework_board_hint),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        HomeworkWeekStrip(
-            selectedDay = selectedDay,
-            today = today,
-            counts = counts,
-            onSelectDate = onSelectDate,
-        )
-    }
-}
-
-/** 一周的日期条：只用于挑选新增日期，并显示每天还有多少未完成。 */
-@Composable
-private fun HomeworkWeekStrip(
-    selectedDay: LocalDate,
-    today: String,
-    counts: Map<String, Int>,
-    onSelectDate: (String) -> Unit,
-) {
-    val weekStart = selectedDay.minusDays((selectedDay.dayOfWeek.value - 1).toLong())
-    val week = remember(weekStart) { (0..6).map { weekStart.plusDays(it.toLong()) } }
-    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-        week.forEach { day ->
-            val key = day.toString()
-            val count = counts[key] ?: 0
-            val selected = day == selectedDay
-            val label = stringResource(R.string.homework_day_description, key, count)
-            Surface(
-                onClick = { onSelectDate(key) },
-                modifier = Modifier.weight(1f).semantics { contentDescription = label },
-                shape = RoundedCornerShape(18.dp),
-                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerLow,
-                contentColor = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
-            ) {
-                Column(
-                    Modifier.padding(vertical = 10.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    Text(
-                        day.format(HOMEWORK_WEEKDAY_SHORT),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (key == today && !selected) MaterialTheme.colorScheme.primary
-                        else LocalContentColor.current,
-                    )
-                    Text(day.dayOfMonth.toString(), style = MaterialTheme.typography.titleMedium)
-                    Text(if (count > 0) count.toString() else "·", style = MaterialTheme.typography.labelSmall)
-                }
-            }
-        }
     }
 }
 
@@ -602,37 +505,6 @@ private fun CompletedSectionHeader(count: Int, expanded: Boolean, onToggle: () -
             )
         }
     }
-}
-
-@Composable
-private fun HomeworkQuickAdd(
-    draft: String,
-    onDraftChange: (String) -> Unit,
-    enabled: Boolean,
-    onAdd: () -> Unit,
-    onAddWithDate: () -> Unit,
-) {
-    OutlinedTextField(
-        value = draft,
-        onValueChange = onDraftChange,
-        modifier = Modifier.fillMaxWidth(),
-        enabled = enabled,
-        singleLine = true,
-        placeholder = { Text(stringResource(R.string.homework_quick_add)) },
-        shape = RoundedCornerShape(20.dp),
-        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-        keyboardActions = KeyboardActions(onDone = { onAdd() }),
-        trailingIcon = {
-            Row {
-                IconButton(onClick = onAddWithDate, enabled = enabled) {
-                    Icon(painterResource(R.drawable.ic_baseline_access_time_24), stringResource(R.string.homework_add_options))
-                }
-                IconButton(onClick = onAdd, enabled = enabled && draft.isNotBlank()) {
-                    Icon(painterResource(R.drawable.ic_baseline_add_24), stringResource(R.string.homework_add))
-                }
-            }
-        },
-    )
 }
 
 @Composable

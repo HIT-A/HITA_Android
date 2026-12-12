@@ -6,6 +6,8 @@ import android.content.SharedPreferences
 import android.os.Build
 import android.os.Bundle
 import android.view.accessibility.AccessibilityNodeInfo
+import androidx.compose.foundation.layout.Column
+import androidx.compose.runtime.Composable
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.runtime.mutableStateOf
 import androidx.lifecycle.ViewModelProvider
@@ -108,11 +110,16 @@ class HomeworkUiInstrumentedTest {
                     activity.setContentView(ComposeView(activity).apply {
                         // 测试进程没有教务登录态，显式关掉评阅入口以保持断言稳定。
                         setContent {
-                            HitaComposeTheme { HomeworkScreen(model, graderVisibleOverride = false) }
+                            HomeworkHost(model) { HomeworkScreen(model, graderVisibleOverride = false) }
                         }
                     })
                 }
                 val geniusLogin = base.getString(R.string.homework_platform_login, base.getString(R.string.geniusta_title))
+                val actions = base.getString(R.string.homework_actions)
+                awaitText("fixture-today")
+                assertFalse(hasText(geniusLogin))
+                assertFalse(hasText(base.getString(R.string.homework_external_services)))
+                clickText(actions)
                 clickText(geniusLogin)
                 val password = awaitNode("masked GeniusTA password field") {
                     it.isVisibleToUser && it.isEditable && it.isPassword
@@ -127,7 +134,8 @@ class HomeworkUiInstrumentedTest {
                 clickText(base.getString(R.string.hide_password))
                 awaitNode("remasked GeniusTA password") { it.isEditable && it.isPassword && it.text?.toString() != sample }
                 clickText(base.getString(R.string.homework_cancel))
-                awaitText(geniusLogin)
+                awaitText("fixture-today")
+                assertFalse(hasText(geniusLogin))
                 assertFalse(hasText(base.getString(R.string.grader_login_title)))
                 // 所有日期的待办常驻显示：不再因为选中日期而隐藏其它日子。
                 awaitText("fixture-today")
@@ -135,22 +143,31 @@ class HomeworkUiInstrumentedTest {
                 awaitText("fixture-tomorrow")
                 awaitText("fixture-undated")
 
-                // 快捷添加落在当前选中日期（默认今天），并立刻出现在今天的分组里。
-                val quickInput = awaitNode { it.isEnabled && it.isVisibleToUser && it.className?.toString() == "android.widget.EditText" }
+                // 列表不提供日期导航。截止日期仅在编辑器中选择，默认今天。
+                val todayLabel = base.getString(R.string.homework_today)
+                awaitText("fixture-today")
+                assertFalse("今天应当只是分组标题", freshRoot()?.findAccessibilityNodeInfosByText(todayLabel)?.any {
+                    it.text?.toString() == todayLabel && clickableAncestor(it) != null
+                } == true)
+                clickText(actions)
+                clickDialogText(base.getString(R.string.homework_add))
+                val deadline = base.getString(R.string.homework_planned_date, today.toString())
+                awaitText(deadline)
+                awaitText(base.getString(R.string.homework_deadline_time, "23:59"))
+                clickDialogText(base.getString(R.string.homework_no_due_date))
+                awaitText(base.getString(R.string.homework_no_deadline))
+                clickDialogText(base.getString(R.string.homework_today))
+                awaitText(deadline)
+                val quickInput = awaitNode { it.isEnabled && it.isVisibleToUser && it.isEditable }
                 assertTrue(quickInput.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, Bundle().apply {
                     putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, "fixture-quick")
                 }))
                 awaitNode("quick input contains the entered title") {
-                    it.className?.toString() == "android.widget.EditText" && it.text?.toString() == "fixture-quick"
+                    it.isEditable && it.text?.toString() == "fixture-quick"
                 }
-                clickText(base.getString(R.string.homework_add))
+                clickDialogText(base.getString(R.string.homework_save))
                 awaitText("fixture-quick")
-
-                // 切换目标日期只改变新增落点，不影响既有列表。
-                clickText(base.getString(R.string.homework_next))
-                awaitText("fixture-today")
-                awaitText("fixture-quick")
-                clickText(base.getString(R.string.homework_today))
+                awaitText("fixture-tomorrow")
 
                 // 编辑
                 clickText("fixture-today", matchDescription = false)
@@ -251,7 +268,7 @@ class HomeworkUiInstrumentedTest {
                     })[HomeworkViewModel::class.java]
                     activity.setContentView(ComposeView(activity).apply {
                         setContent {
-                            HitaComposeTheme {
+                            HomeworkHost(model) {
                                 HomeworkScreen(
                                     model,
                                     graderVisibleOverride = true,
@@ -280,11 +297,15 @@ class HomeworkUiInstrumentedTest {
                     })
                 }
                 val grader = base.getString(R.string.grader_title)
+                awaitText("fixture-grader")
+                assertFalse(hasText(base.getString(R.string.homework_platform_relogin, grader)))
+                clickText(base.getString(R.string.homework_actions))
                 awaitText(base.getString(R.string.homework_platform_relogin, grader))
                 assertFalse(hasDescription(base.getString(R.string.homework_platform_refresh, grader)))
                 assertFalse(hasDescription(base.getString(R.string.homework_platform_disconnect, grader)))
                 awaitText(base.getString(R.string.homework_platform_refresh, base.getString(R.string.geniusta_title)))
                 assertFalse("不得为重新登录弹窗", hasText(base.getString(R.string.grader_login_title)))
+                assertTrue(automation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK))
 
                 awaitText("fixture-grader")
                 awaitText(base.getString(R.string.grader_submit_action))
@@ -310,6 +331,16 @@ class HomeworkUiInstrumentedTest {
             base.deleteSharedPreferences("$preferenceName-timeline_homework_v1")
             base.deleteSharedPreferences("$preferenceName-grader_secure_v1")
             base.deleteSharedPreferences("$preferenceName-geniusta_secure_v1")
+        }
+    }
+
+    @Composable
+    private fun HomeworkHost(model: HomeworkViewModel, content: @Composable () -> Unit) {
+        HitaComposeTheme {
+            Column {
+                HomeworkActionsButton(model::showActions)
+                content()
+            }
         }
     }
 
