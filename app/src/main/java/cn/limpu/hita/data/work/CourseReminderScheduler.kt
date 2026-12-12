@@ -67,6 +67,7 @@ object CourseReminderScheduler {
     /**
      * 根据开关状态自动调度或取消。
      */
+    @Synchronized
     fun autoSchedule(context: Context) {
         val store = cn.limpu.hita.data.source.preference.CourseReminderStore(context.applicationContext)
         if (store.isEnabled()) {

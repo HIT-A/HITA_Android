@@ -201,13 +201,12 @@ internal class CampusCardSyncController private constructor(private val applicat
         fun key(session: CampusCardCookies): String = CampusCardLedgerStore.digest(identity(session))
 
         fun install(application: Application) {
-            val controller = get(application)
             application.registerActivityLifecycleCallbacks(object : Application.ActivityLifecycleCallbacks {
                 private val foreground = CampusCardForegroundGate()
                 override fun onActivityStarted(activity: Activity) {
                     if (foreground.started() && !CampusServiceAccount.CARD.isSignedOut(application)) {
                         runCatching { readCampusCardCookies() }.getOrNull()?.let {
-                            controller.start(it, automatic = true)
+                            get(application).start(it, automatic = true)
                         }
                     }
                 }
