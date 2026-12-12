@@ -36,6 +36,8 @@ internal object EasSessionGenerationGuard {
     fun blocksStoredSessionInheritance(stored: EASToken, incoming: EASToken): Boolean {
         if (!stored.isLogin() || stored.campus != incoming.campus ||
             stored.campus == EASToken.Campus.WEIHAI && stored.stutype != incoming.stutype) return true
+        // A login alias (or the old literal "value") may be shared by two student records.
+        if (stored.stuId.conflictsWith(incoming.stuId) || stored.id.conflictsWith(incoming.id)) return true
         val storedAccount = stored.accountIdentity()
         val incomingAccount = incoming.accountIdentity()
         return storedAccount != null &&
@@ -44,24 +46,20 @@ internal object EasSessionGenerationGuard {
     }
 
     private fun representsSameAccountSession(stored: EASToken, incoming: EASToken): Boolean {
-        if (!stored.isLogin() || !incoming.isLogin() || stored.campus != incoming.campus ||
-            stored.campus == EASToken.Campus.WEIHAI && stored.stutype != incoming.stutype) return false
-
-        val storedAccount = stored.accountIdentity()
-        val incomingAccount = incoming.accountIdentity()
-        if (storedAccount != null && incomingAccount != null && storedAccount != incomingAccount) {
-            return false
-        }
+        if (!incoming.isLogin() || blocksStoredSessionInheritance(stored, incoming)) return false
 
         val storedWebSession = stored.webSessionIdentity()
         val incomingWebSession = incoming.webSessionIdentity()
         return storedWebSession == null || incomingWebSession == null || storedWebSession == incomingWebSession
     }
 
+    private fun String?.conflictsWith(other: String?): Boolean =
+        !isNullOrBlank() && !other.isNullOrBlank() && trim() != other.trim()
+
     private fun EASToken.accountIdentity(): String? =
-        username?.takeIf(String::isNotBlank)
-            ?: stuId?.takeIf(String::isNotBlank)
-            ?: id?.takeIf(String::isNotBlank)
+        username?.trim()?.takeIf { it.isNotEmpty() && it != "value" }
+            ?: stuId?.trim()?.takeIf(String::isNotEmpty)
+            ?: id?.trim()?.takeIf(String::isNotEmpty)
 
     private fun EASToken.webSessionIdentity(): String? =
         webCookies["JSESSIONID"]?.takeIf(String::isNotBlank)

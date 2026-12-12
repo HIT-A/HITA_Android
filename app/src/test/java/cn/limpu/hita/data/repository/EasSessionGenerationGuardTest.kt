@@ -125,6 +125,31 @@ class EasSessionGenerationGuardTest {
         )
     }
 
+    @Test
+    fun `same alias cannot inherit another student across campuses`() {
+        EASToken.Campus.values().forEach { campus ->
+            val stored = loggedInToken("value", "same").apply {
+                this.campus = campus
+                stuId = "one"
+            }
+            val incoming = loggedInToken("value", "same").apply {
+                this.campus = campus
+                stuId = "two"
+            }
+            assertTrue(EasSessionGenerationGuard.blocksStoredSessionInheritance(stored, incoming))
+            assertEquals(77L, EasSessionGenerationGuard.resolveCredentialScopeGeneration(stored, incoming, 41L) { 77L })
+            incoming.stuId = "one"
+            incoming.username = "one"
+            assertFalse(EasSessionGenerationGuard.blocksStoredSessionInheritance(stored, incoming))
+        }
+    }
+
+    @Test
+    fun `placeholder alone cannot be used as a cache owner`() {
+        val pending = loggedInToken("value", "session")
+        assertEquals(null, cn.limpu.hita.data.model.eas.EasQueryScope.termCacheOwnerKey(pending))
+    }
+
     private fun loggedInToken(account: String, session: String) = EASToken().apply {
         campus = EASToken.Campus.SHENZHEN
         username = account

@@ -57,6 +57,8 @@ class EasCredentialStore(context: Context) {
             EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
             EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
         )
+        // Keystore can be temporarily unavailable during process startup.
+        runCatching { create() }.getOrNull()?.let { return it }
         return runCatching { create() }.getOrElse { error ->
             LogUtils.e("credential store unreadable, recreating encrypted prefs", error)
             runCatching { appContext.deleteSharedPreferences(PREFERENCE_NAME) }
@@ -116,6 +118,8 @@ class EasCredentialStore(context: Context) {
 
     @Synchronized
     fun migrateLegacyIfNeeded(legacy: EasPreferenceSource): Boolean {
+        // Never delete the only encrypted legacy password after a memory-only fallback.
+        if (preferences is InMemorySharedPreferences) return false
         if (preferences.getBoolean(LEGACY_MIGRATION_COMPLETE, false)) return true
         val legacyFields = runCatching { legacy.getLegacyCredentialFields() }.getOrNull() ?: return false
         val candidate = LegacyEasCredentialPolicy.migratableCredential(

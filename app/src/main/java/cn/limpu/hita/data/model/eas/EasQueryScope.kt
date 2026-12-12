@@ -18,7 +18,7 @@ internal data class EasQueryScope(
         )
 
         fun termCacheOwnerKey(token: EASToken): String? {
-            val identity = sequenceOf(token.stuId, token.id, token.username)
+            val identity = sequenceOf(token.stuId, token.id, token.username?.takeUnless { it.trim() == "value" })
                 .mapNotNull { it?.trim()?.takeIf(String::isNotEmpty) }.firstOrNull() ?: return null
             return "${token.campus.name}:$identity"
         }
