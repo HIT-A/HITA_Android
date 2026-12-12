@@ -145,7 +145,8 @@ class ExamViewModel internal constructor(
 
         // 防止重复调用，但如果学期刚变化了则允许刷新
         val previous = rawExamLiveData.value
-        val canRetry = previous?.state == DataState.STATE.NOT_AVAILABLE ||
+        val canRetry = previous.requiresAcademicLogin() || previous?.refreshFailed == true ||
+            previous?.state == DataState.STATE.NOT_AVAILABLE ||
             previous?.state == DataState.STATE.FETCH_FAILED ||
             previous?.stateRetried == DataState.STATE.FETCH_FAILED
         if (!bypassThrottle && !canRetry && !termJustChanged && currentTime - lastRefreshTime in 0L..999L) {
@@ -192,7 +193,19 @@ class ExamViewModel internal constructor(
         examQueries.start(request) { result ->
             // The main-thread delivery may be queued when the account changes.
             if (requestScope != easRepo.querySessions.value) return@start
-            remoteRefreshFailure.value = result.state == DataState.STATE.FETCH_FAILED
+            val failedWithData = result.state == DataState.STATE.SUCCESS &&
+                (result.refreshFailed || result.requiresAcademicLogin() || result.stateRetried == DataState.STATE.FETCH_FAILED)
+            remoteRefreshFailure.value = result.state == DataState.STATE.FETCH_FAILED || failedWithData
+            if (failedWithData) {
+                // A stale success is a fallback, not a new sync. Never move its timestamp forward.
+                inputs.finishOperation(operation, UsageAnalyticsEvent.EXAMS_REFRESH_FAILED, mapOf("error_category" to "unknown"))
+                result.data?.let { lastRemoteExams = it.filterNot(ExamItem::isMemo) }
+                lastRemoteFetchedAtMillis = result.cachedAtMillis ?: lastRemoteFetchedAtMillis
+                rawExamLiveData.value = mergeExamDataState(lastRemoteExams, examMemoStore.getAll(), result).apply {
+                    if (lastRemoteFetchedAtMillis != null) setFromCache(true).setStale(lastRemoteFetchedAtMillis, result.message)
+                }
+                return@start
+            }
             when (result.state) {
                 DataState.STATE.SUCCESS -> inputs.finishOperation(operation, UsageAnalyticsEvent.EXAMS_REFRESH_SUCCEEDED, emptyMap())
                 DataState.STATE.NOTHING, DataState.STATE.LOADING -> Unit
@@ -201,16 +214,22 @@ class ExamViewModel internal constructor(
             when (result.state) {
                 DataState.STATE.SUCCESS -> {
                     lastRemoteExams = result.data.orEmpty().filterNot(ExamItem::isMemo)
-                    lastRemoteFetchedAtMillis = System.currentTimeMillis()
-                    requestScope.ownerKey?.let { ownerKey ->
-                        examCacheStore.save(ownerKey, selectedTerm.id, lastRemoteExams)
+                    if (result.fromCache) {
+                        lastRemoteFetchedAtMillis = result.cachedAtMillis
+                    } else {
+                        lastRemoteFetchedAtMillis = System.currentTimeMillis()
+                        requestScope.ownerKey?.let { ownerKey ->
+                            examCacheStore.save(ownerKey, selectedTerm.id, lastRemoteExams)
+                        }
                     }
                     rawExamLiveData.value = mergeExamDataState(lastRemoteExams, examMemoStore.getAll(), result)
                 }
                 DataState.STATE.FETCH_FAILED, DataState.STATE.NOT_LOGGED_IN, DataState.STATE.TOKEN_INVALID -> {
                     rawExamLiveData.value = mergeExamDataState(lastRemoteExams, examMemoStore.getAll(), result).apply {
                         // 还有旧数据可看时只标记「数据是旧的」，页面提示刷新失败但仍展示列表。
-                        setRetryState(result.state)
+                        if (result.stateRetried != DataState.STATE.NOT_LOGGED_IN &&
+                            result.stateRetried != DataState.STATE.TOKEN_INVALID
+                        ) setRetryState(result.state)
                         if (lastRemoteFetchedAtMillis != null) {
                             setFromCache(true).setStale(lastRemoteFetchedAtMillis, result.message)
                         }
@@ -423,20 +442,17 @@ internal fun mergeExamDataState(
     remoteState: DataState<List<ExamItem>>?
 ): DataState<List<ExamItem>> {
     val merged = ExamMemoCodec.merge(remoteExams, memoExams)
-    if (remoteState?.requiresAcademicLogin() == true) {
-        return DataState(merged, remoteState.state).apply {
-            message = remoteState.message
-        }
+    if (remoteState == null) return DataState(merged)
+    if (merged.isEmpty() && remoteState.state != DataState.STATE.SUCCESS && !remoteState.requiresAcademicLogin()) {
+        return remoteState
     }
-    return if (
-        merged.isNotEmpty() ||
-        remoteState == null ||
-        remoteState.state == DataState.STATE.SUCCESS
-    ) {
-        DataState(merged, DataState.STATE.SUCCESS).apply {
-            message = remoteState?.message
-        }
-    } else {
-        remoteState
+    val state = if (remoteState.requiresAcademicLogin()) remoteState.state else DataState.STATE.SUCCESS
+    return DataState(merged, state).apply {
+        message = remoteState.message
+        fromCache = remoteState.fromCache
+        cachedAtMillis = remoteState.cachedAtMillis
+        refreshFailed = remoteState.refreshFailed
+        stateRetried = remoteState.stateRetried
+        listAction = remoteState.listAction
     }
 }

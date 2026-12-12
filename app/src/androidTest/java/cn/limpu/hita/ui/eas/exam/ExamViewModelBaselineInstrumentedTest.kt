@@ -164,6 +164,22 @@ class ExamViewModelBaselineInstrumentedTest {
         h.main { assertEquals(listOf("restored"), names(h)) }
     }
 
+    @Test fun staleSuccessfulListKeepsTheLoginActionAndOriginalCacheTime() {
+        val h = create()
+        h.start()
+        h.selectAndRefresh()
+        h.complete(0, DataState(listOf(exam("cached"))).setFromCache(true)
+            .setRetryState(DataState.STATE.TOKEN_INVALID).setStale(704L, "expired"))
+        h.main {
+            val failure = requireNotNull(academicRefreshFailure(h.model.examInfoLiveData.value))
+            assertEquals(DataState.STATE.TOKEN_INVALID, failure.stateRetried)
+            assertEquals(704L, failure.cachedAtMillis)
+            assertTrue(failure.fromCache)
+            assertEquals(listOf("cached"), names(h))
+            assertEquals(UsageAnalyticsEvent.EXAMS_REFRESH_FAILED, h.analytics.last().event)
+        }
+    }
+
     @Test fun anotherTermFailureDoesNotReuseThePreviousTermCacheTime() {
         val h = create()
         h.start()

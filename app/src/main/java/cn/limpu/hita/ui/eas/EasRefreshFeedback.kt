@@ -22,7 +22,8 @@ internal fun academicRefreshFailure(vararg states: DataState<*>?): DataState<*>?
 internal fun AcademicRefreshFeedback(
     failure: DataState<*>,
     onRetry: () -> Unit,
-    onRelogin: () -> Unit,
+    // Pass null when the host displays its own persistent login action.
+    onRelogin: (() -> Unit)?,
 ) {
     if (failure.requiresAcademicLogin()) {
         val cachedAt = failure.cachedAtMillis

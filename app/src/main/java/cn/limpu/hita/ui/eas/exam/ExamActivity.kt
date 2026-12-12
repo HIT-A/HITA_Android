@@ -16,6 +16,8 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -42,6 +44,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.VerticalDivider
@@ -505,10 +508,12 @@ private fun ExamScreen(
             importInProgress = importInProgress,
             onPickTerm = onPickTerm,
             onPickExamType = onPickExamType,
-            onImportAll = onImportAll
+            onImportAll = onImportAll,
+            onRelogin = onRelogin,
         )
         if (refreshFailure != null && !isRefreshing) {
-            AcademicRefreshFeedback(refreshFailure, onRefresh, onRelogin)
+            // The header already exposes the login action, including offline and empty states.
+            AcademicRefreshFeedback(refreshFailure, onRefresh, onRelogin = null)
         } else {
             examState?.message?.takeIf { it.isNotBlank() }?.let { message ->
                 Text(
@@ -560,6 +565,7 @@ private fun ExamScreen(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ExamHeader(
     termText: String,
@@ -569,7 +575,8 @@ private fun ExamHeader(
     importInProgress: Boolean,
     onPickTerm: () -> Unit,
     onPickExamType: () -> Unit,
-    onImportAll: () -> Unit
+    onImportAll: () -> Unit,
+    onRelogin: () -> Unit,
 ) {
     val tokens = HitaTheme.tokens
     Column(
@@ -600,13 +607,15 @@ private fun ExamHeader(
                 )
             }
         }
-        if (hasData) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = tokens.spacing.sm),
-                horizontalArrangement = Arrangement.End
-            ) {
+        FlowRow(
+            modifier = Modifier.fillMaxWidth().padding(top = tokens.spacing.sm),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalArrangement = Arrangement.spacedBy(tokens.spacing.xs),
+        ) {
+            TextButton(onClick = onRelogin) {
+                Text(stringResource(R.string.eas_relogin_entry))
+            }
+            if (hasData) {
                 val bgColor by animateColorAsState(
                     targetValue = if (importInProgress)
                         MaterialTheme.colorScheme.primary.copy(alpha = 0.7f)
@@ -616,6 +625,7 @@ private fun ExamHeader(
                 )
                 Row(
                     modifier = Modifier
+                        .align(Alignment.CenterVertically)
                         .clip(RoundedCornerShape(18.dp))
                         .background(bgColor)
                         .then(
