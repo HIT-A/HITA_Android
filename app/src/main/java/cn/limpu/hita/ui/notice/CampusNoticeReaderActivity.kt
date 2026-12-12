@@ -13,6 +13,7 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
@@ -49,11 +50,13 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.text.HtmlCompat
+import androidx.core.view.WindowCompat
 import cn.limpu.hita.R
 import cn.limpu.hita.data.model.notice.CampusNotice
 import cn.limpu.hita.data.repository.CampusNoticeArticleResult
 import cn.limpu.hita.data.source.web.notice.CampusNoticeArticleParser
 import cn.limpu.hita.ui.design.HitaComposeTheme
+import cn.limpu.hita.ui.design.HitaTheme
 import dagger.hilt.android.AndroidEntryPoint
 
 @AndroidEntryPoint
@@ -79,8 +82,17 @@ class CampusNoticeReaderActivity : AppCompatActivity() {
             return
         }
         val title = intent.getStringExtra(EXTRA_TITLE).orEmpty()
+        enableEdgeToEdge()
         setContent {
             HitaComposeTheme {
+                // The user's HITA theme can differ from the device's day/night setting.
+                val dark = HitaTheme.isDark
+                LaunchedEffect(dark) {
+                    WindowCompat.getInsetsController(window, window.decorView).apply {
+                        isAppearanceLightStatusBars = !dark
+                        isAppearanceLightNavigationBars = !dark
+                    }
+                }
                 LaunchedEffect(url) { model.load(url) }
                 var pending by rememberSaveable { mutableStateOf<String?>(null) }
                 val create = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("*/*")) { dest ->

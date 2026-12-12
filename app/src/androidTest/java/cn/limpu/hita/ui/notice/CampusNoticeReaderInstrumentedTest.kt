@@ -13,6 +13,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.ui.text.font.FontFamily
 import androidx.core.content.FileProvider
+import androidx.core.view.WindowCompat
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ActivityScenario
@@ -26,6 +27,7 @@ import cn.limpu.hita.data.repository.CampusNoticeRepository
 import cn.limpu.hita.data.source.web.notice.CampusNoticeTransport
 import cn.limpu.hita.ui.design.HitaComposeTheme
 import cn.limpu.hita.ui.main.blog.CampusNoticeRow
+import com.limpu.style.ThemeTools
 import java.io.File
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
@@ -104,6 +106,8 @@ class CampusNoticeReaderInstrumentedTest {
                 return Instrumentation.ActivityResult(Activity.RESULT_OK, Intent().setData(uri))
             }
         }
+        val preferences = ThemeTools.getThemePreferences(app)
+        val originalMode = preferences.getString(ThemeTools.KEY_MODE, null)
         app.registerActivityLifecycleCallbacks(lifecycle)
         instrumentation.addMonitor(picker)
         try {
@@ -114,6 +118,19 @@ class CampusNoticeReaderInstrumentedTest {
                 requireNotNull(device.wait(Until.findObject(By.text(notice.title)), 8_000)).click()
                 assertTrue(device.wait(Until.hasObject(By.textContains("原生阅读测试正文")), 10_000))
                 val reader = requireNotNull(current.get())
+                for (mode in listOf(ThemeTools.MODE.LIGHT, ThemeTools.MODE.DARK)) {
+                    ThemeTools.setThemeMode(app, mode)
+                    val light = mode == ThemeTools.MODE.LIGHT
+                    await {
+                        var matches = false
+                        instrumentation.runOnMainSync {
+                            val bars = WindowCompat.getInsetsController(reader.window, reader.window.decorView)
+                            matches = bars.isAppearanceLightStatusBars == light &&
+                                bars.isAppearanceLightNavigationBars == light
+                        }
+                        matches
+                    }
+                }
                 tapLink(reader, label)
                 await { saves.get() == 1 }
                 instrumentation.waitForIdleSync()
@@ -133,6 +150,7 @@ class CampusNoticeReaderInstrumentedTest {
             app.unregisterActivityLifecycleCallbacks(lifecycle)
             instrumentation.removeMonitor(picker)
             instrumentation.runOnMainSync { current.get()?.takeUnless { it.isFinishing }?.finish() }
+            preferences.edit().putString(ThemeTools.KEY_MODE, originalMode).apply()
             target.delete()
         }
     }
