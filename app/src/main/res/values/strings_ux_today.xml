@@ -2,6 +2,10 @@
 <resources>
     <string name="today_add_blank">新建空课表</string>
     <string name="widget_today_title">今日课程小组件</string>
+    <string name="widget_today_tomorrow_title">今明日课程小组件</string>
+    <string name="widget_today_tomorrow_today">今日</string>
+    <string name="widget_today_tomorrow_tomorrow">明日</string>
+    <string name="widget_today_tomorrow_empty">无课</string>
     <string name="widget_background_title">背景样式</string>
     <string name="widget_background_plain">跟随主题</string>
     <string name="widget_background_card">卡片背景</string>
