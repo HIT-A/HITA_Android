@@ -32,21 +32,21 @@ internal fun prepareTimetableCards(
     events: List<EventItem>,
     zone: ZoneId?,
 ): List<TimetablePreparedCard> {
+    if (events.isEmpty()) return emptyList()
+    val cards = ArrayList<TimetablePreparedCard>(events.size)
     val dayOfWeek: (EventItem) -> Int = { TimetableDisplayTime.dayOfWeek(it.from.time, zone) }
-    return TimetableOverlapLayout.conflictCards(TimetableOverlapLayout.arrange(events, dayOfWeek), dayOfWeek)
-        .map { (positioned, cluster) ->
-            val event = positioned.event
-            val first = cluster?.minOf { it.from.time } ?: event.from.time
-            val last = cluster?.maxOf { it.to.time } ?: event.to.time
-            TimetablePreparedCard(
-                event = event,
-                cluster = cluster,
-                key = if (cluster == null) event.id else "conflict_" + cluster.joinToString("_") { it.id },
-                day = dayOfWeek(event),
-                startMinute = TimetableDisplayTime.minutes(first, zone),
-                durationMinutes = ((last - first) / 60_000L).toInt(),
-            )
-        }
+    TimetableOverlapLayout.forEachCluster(events, dayOfWeek) { day, event, cluster, last ->
+        val first = event.from.time
+        cards += TimetablePreparedCard(
+            event = event,
+            cluster = cluster,
+            key = if (cluster == null) event.id else "conflict_" + cluster.joinToString("_") { it.id },
+            day = day,
+            startMinute = TimetableDisplayTime.minutes(first, zone),
+            durationMinutes = ((last - first) / 60_000L).toInt(),
+        )
+    }
+    return cards
 }
 
 /** One Room revision for a selection. Discarding it also discards its derived weeks. */
@@ -102,11 +102,12 @@ internal class TimetableLocalWeeks(val key: TimetableLocalCacheKey, events: List
         val events = (first until last).mapNotNull { index ->
             ordered[index].takeIf { it.to.time > start }
         }
-        return TimetableCachedWeek(
-            events,
-            prepareTimetableCards(events, zone),
-            events.any { TimetableDisplayTime.minutes(it.from.time, zone) >= EVENING_HINT_START_MINUTES },
-        )
+        val cards = prepareTimetableCards(events, zone)
+        val hasEveningEvents = cards.any { card ->
+            card.startMinute >= EVENING_HINT_START_MINUTES ||
+                card.cluster?.any { TimetableDisplayTime.minutes(it.from.time, zone) >= EVENING_HINT_START_MINUTES } == true
+        }
+        return TimetableCachedWeek(events, cards, hasEveningEvents)
     }
 
     private inline fun firstIndex(matches: (Int) -> Boolean): Int {

@@ -27,7 +27,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.unit.dp
 import cn.limpu.hita.R
 import cn.limpu.hita.data.repository.EASRepository
 import cn.limpu.hita.data.source.preference.OptionalTabStore
@@ -37,7 +36,7 @@ import cn.limpu.hita.ui.main.MainTab
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
 
-/** 更多功能页：独立开关底部导航的待办、资讯与助手三个模块。返回即回到设置页。 */
+/** 底部功能页：独立开关底部导航的待办、资讯与助手三个模块。返回即回到设置页。 */
 @AndroidEntryPoint
 class MoreFeaturesActivity : AppCompatActivity() {
 
@@ -92,9 +91,8 @@ private fun MoreFeaturesScreen(
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(
-                            painter = painterResource(R.drawable.ic_baseline_keyboard_arrow_right_24),
-                            contentDescription = stringResource(R.string.homework_cancel),
-                            modifier = Modifier.padding(0.dp),
+                            painter = painterResource(androidx.appcompat.R.drawable.abc_ic_ab_back_material),
+                            contentDescription = stringResource(R.string.today_back),
                         )
                     }
                 },
@@ -114,7 +112,7 @@ private fun MoreFeaturesScreen(
         ) {
             NavigationGroup(title = stringResource(R.string.more_features_group_tabs)) {
                 featureSwitch(
-                    title = stringResource(R.string.title_homework),
+                    tab = MainTab.HOMEWORK,
                     subtitle = stringResource(R.string.more_features_homework_hint),
                     checked = homeworkEnabled,
                     onChecked = onHomework,
@@ -122,14 +120,14 @@ private fun MoreFeaturesScreen(
                 // 未登录时不渲染资讯开关，也不留下空行：Column 的 spacedBy 只在相邻子项之间留隙。
                 if (infoVisible) {
                     featureSwitch(
-                        title = stringResource(R.string.title_blog),
+                        tab = MainTab.BLOG,
                         subtitle = stringResource(R.string.more_features_info_hint),
                         checked = infoEnabled,
                         onChecked = onInfo,
                     )
                 }
                 featureSwitch(
-                    title = stringResource(R.string.title_agent),
+                    tab = MainTab.AGENT,
                     subtitle = stringResource(R.string.more_features_agent_hint),
                     checked = agentEnabled,
                     onChecked = onAgent,
@@ -141,14 +139,14 @@ private fun MoreFeaturesScreen(
 
 @Composable
 private fun featureSwitch(
-    title: String,
+    tab: MainTab,
     subtitle: String,
     checked: Boolean,
     onChecked: (Boolean) -> Unit,
 ) {
     NavigationRow(
-        icon = R.drawable.ic_menu_settings,
-        title = title,
+        icon = tab.iconRes,
+        title = stringResource(tab.titleRes),
         subtitle = subtitle,
         onClick = { onChecked(!checked) },
         trailing = {

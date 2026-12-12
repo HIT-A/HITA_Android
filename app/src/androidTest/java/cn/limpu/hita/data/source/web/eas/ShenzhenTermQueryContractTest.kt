@@ -39,11 +39,11 @@ class ShenzhenTermQueryContractTest : TermQueryContractHarness() {
     }
 
     @Test
-    fun apiMissingOrMalformedContentIsNotLoggedIn() {
+    fun malformedContentAloneDoesNotProveSessionExpiry() {
         listOf("not-json", "{}", """{"content":null}""", """{"content":{}}""").forEach { body ->
             apiResponse = { json(body) }
             val state = awaitState { source.getAllTerms(apiToken()) }
-            assertEquals(body, DataState.STATE.NOT_LOGGED_IN, state.state)
+            assertEquals(body, DataState.STATE.FETCH_FAILED, state.state)
             assertNull(state.data)
         }
         assertEquals(4, apiRequests.size)
@@ -51,11 +51,10 @@ class ShenzhenTermQueryContractTest : TermQueryContractHarness() {
     }
 
     @Test
-    fun apiAuthenticationErrorsDoNotFallBackToWeb() {
+    fun expiredBearerWithoutWebSessionRequiresLogin() {
         listOf(401, 403).forEach { status ->
             apiResponse = { json("""{"code":$status}""", status) }
-            val token = apiToken().apply { webCookies["SESSION"] = "unused-web" }
-            assertEquals(DataState.STATE.NOT_LOGGED_IN, awaitState { source.getAllTerms(token) }.state)
+            assertEquals(DataState.STATE.NOT_LOGGED_IN, awaitState { source.getAllTerms(apiToken()) }.state)
         }
         assertEquals(2, apiRequests.size)
         assertTrue(webRequests.isEmpty())

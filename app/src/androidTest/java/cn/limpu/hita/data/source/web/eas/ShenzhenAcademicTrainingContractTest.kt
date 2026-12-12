@@ -344,8 +344,58 @@ class ShenzhenAcademicTrainingContractTest : ShenzhenAcademicContractHarness() {
             assertEquals(3, progress.groups.size)
             assertTrue(progress.groups.all { it.courses.isEmpty() })
             assertEquals("CS101", progress.courseRecords.single().courseCode)
+            assertEquals(DataState.STATE.NOT_LOGGED_IN, state.stateRetried)
         }
         assertEquals(listOf("1", "2"), webRequests.filter { path(it) == CREDIT_RECORDS }.map { form(it)["pageNum"] })
+    }
+
+    @Test
+    fun expiredGroupRequestStopsFurtherCallsAndKeepsTheAvailableSummary() {
+        webResponse = { request ->
+            when (path(request)) {
+                CREDIT_GROUPS -> json("{}", 401)
+                CREDIT_RECORDS -> json(recordPage(1, "UNEXPECTED", "CS101"))
+                else -> creditBaseResponse(request)
+            }
+        }
+        observe { source.getShenzhenCreditProgress(webToken()) }.use { observed ->
+            val state = observed.await { it.stateRetried == DataState.STATE.NOT_LOGGED_IN }
+            awaitWorkerCompletion()
+            assertEquals(6.0, requireNotNull(state.data).completedCredits, 0.0)
+            assertFalse(paths().contains(CREDIT_RECORDS))
+        }
+    }
+
+    @Test
+    fun malformedRecordPageIsNotACompletedPlan() {
+        webResponse = { request ->
+            when (path(request)) {
+                CREDIT_GROUPS -> json("""{"content":[]}""")
+                CREDIT_RECORDS -> json("""{"message":"backend unavailable"}""")
+                else -> creditBaseResponse(request)
+            }
+        }
+        observe { source.getShenzhenCreditProgress(webToken()) }.use { observed ->
+            val state = observed.await { it.stateRetried == DataState.STATE.FETCH_FAILED }
+            awaitWorkerCompletion()
+            assertEquals(6.0, requireNotNull(state.data).completedCredits, 0.0)
+        }
+    }
+
+    @Test
+    fun networkFailureInCourseRecordsDoesNotAskForLogin() {
+        webResponse = { request ->
+            when (path(request)) {
+                CREDIT_GROUPS -> json("""{"content":[]}""")
+                CREDIT_RECORDS -> json("{}", 503)
+                else -> creditBaseResponse(request)
+            }
+        }
+        observe { source.getShenzhenCreditProgress(webToken()) }.use { observed ->
+            val state = observed.await { it.stateRetried == DataState.STATE.FETCH_FAILED }
+            awaitWorkerCompletion()
+            assertEquals(6.0, requireNotNull(state.data).completedCredits, 0.0)
+        }
     }
 
     @Test
@@ -376,11 +426,13 @@ class ShenzhenAcademicTrainingContractTest : ShenzhenAcademicContractHarness() {
                 val early = requireNotNull(observed.await { it.state == DataState.STATE.SUCCESS }.data)
                 assertEquals(6.0, early.completedCredits, 0.0)
                 assertTrue(early.courseRecords.isEmpty())
+                assertTrue(early.loadingDetails)
                 releaseRecords.countDown()
                 val finalProgress = requireNotNull(observed.await { it.data?.courseRecords?.size == 2 }.data)
                 awaitWorkerCompletion()
                 assertEquals(setOf("CS101", "CS102"), finalProgress.courseRecords.map { it.courseCode }.toSet())
                 assertEquals(20.0, finalProgress.requiredCredits, 0.0)
+                assertFalse(finalProgress.loadingDetails)
             } finally {
                 releaseRecords.countDown()
             }

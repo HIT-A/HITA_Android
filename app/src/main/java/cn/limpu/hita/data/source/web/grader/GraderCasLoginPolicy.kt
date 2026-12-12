@@ -102,6 +102,10 @@ internal object GraderCasLoginPolicy {
         return "$origin$LOGIN_PATH?type=$ACCOUNT_TYPE&service=${URLEncoder.encode(service, "UTF-8")}"
     }
 
+    /** Use exactly the same URL, form and visibility checks. No credentials, events or DOM writes. */
+    fun probeScript(service: String, entry: GraderSessionPolicy.Entry): String =
+        fillScript(service, "", "", null, entry)
+
     /** Reserve before evaluation; the script never retries a click or supplies a verification factor. */
     fun fillScript(
         service: String,
@@ -156,6 +160,7 @@ internal object GraderCasLoginPolicy {
               (user.maxLength >= 0 && username.length > user.maxLength) ||
               (pass.maxLength >= 0 && password.length > pass.maxLength) ||
               (user.value && user.value !== username) || (pass.value && pass.value !== password)) return 'unsupported';
+          if (username === '' && password === '') return 'ready';
           var button = form.querySelector('#login_submit');
           var activated = false;
           function sameCredentials() { return user.value === username && pass.value === password; }

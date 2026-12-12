@@ -1,0 +1,182 @@
+package cn.limpu.hita.ui.notice
+
+import android.app.Activity
+import android.app.Application
+import android.app.Instrumentation
+import android.content.Intent
+import android.os.Bundle
+import android.os.SystemClock
+import android.view.View
+import android.view.ViewGroup
+import android.widget.TextView
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.ui.text.font.FontFamily
+import androidx.core.content.FileProvider
+import androidx.core.view.WindowCompat
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.test.core.app.ActivityScenario
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.uiautomator.By
+import androidx.test.uiautomator.UiDevice
+import androidx.test.uiautomator.Until
+import cn.limpu.hita.data.model.notice.CampusNotice
+import cn.limpu.hita.data.repository.CampusNoticeRepository
+import cn.limpu.hita.data.source.web.notice.CampusNoticeTransport
+import cn.limpu.hita.ui.design.HitaComposeTheme
+import cn.limpu.hita.ui.main.blog.CampusNoticeRow
+import com.limpu.style.ThemeTools
+import java.io.File
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+
+@RunWith(AndroidJUnit4::class)
+class CampusNoticeReaderInstrumentedTest {
+    private val instrumentation = InstrumentationRegistry.getInstrumentation()
+    private val device = UiDevice.getInstance(instrumentation)
+    private val app = instrumentation.targetContext.applicationContext as Application
+
+    @Test fun tapShenzhenRowThenCancelAndSaveAttachmentWithoutBrowser() {
+        val notice = CampusNotice("SHENZHEN", "fixture", "测试校内通知",
+            "http://info.hitsz.edu.cn/content.jsp?wbtreeid=1053&wbnewsid=123", 0L)
+        val label = "通知附件.pdf"
+        val page = """<form name="_newscontent_fromname"><div id="vsb_content"><p>原生阅读测试正文</p></div>
+            <ul class="attach"><li><a href="/system/_content/download.jsp?wbfileid=123">$label</a></li></ul></form>"""
+        val bytes = "%PDF-1.7\nfixture".toByteArray()
+        val requests = AtomicInteger()
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            val request = chain.request()
+            requests.incrementAndGet()
+            val body = if (request.url.encodedPath == "/content.jsp") {
+                page.toResponseBody("text/html; charset=utf-8".toMediaType())
+            } else {
+                check(request.url.encodedPath == "/system/_content/download.jsp")
+                check(request.header("Cookie") == "fixture=sample")
+                check(request.header("Referer") == notice.url)
+                bytes.toResponseBody("application/pdf".toMediaType())
+            }
+            Response.Builder().request(request).code(200).message("OK").protocol(Protocol.HTTP_1_1).body(body).build()
+        }.build()
+        val repo = CampusNoticeRepository(app, CampusNoticeTransport(client) { "fixture=sample" })
+        val current = AtomicReference<CampusNoticeReaderActivity?>()
+        // Use the real manifest activity, list row, HTML spans and document result code. Only the
+        // response transport and the destination picker are replaced. No network or student data.
+        val lifecycle = object : Application.ActivityLifecycleCallbacks {
+            override fun onActivityCreated(activity: Activity, state: Bundle?) {
+                if (activity !is CampusNoticeReaderActivity) return
+                current.set(activity)
+                ViewModelProvider(activity, object : ViewModelProvider.Factory {
+                    @Suppress("UNCHECKED_CAST")
+                    override fun <T : ViewModel> create(modelClass: Class<T>): T =
+                        CampusNoticeReaderViewModel(repo, app) as T
+                })[CampusNoticeReaderViewModel::class.java]
+            }
+            override fun onActivityStarted(activity: Activity) = Unit
+            override fun onActivityResumed(activity: Activity) = Unit
+            override fun onActivityPaused(activity: Activity) = Unit
+            override fun onActivityStopped(activity: Activity) = Unit
+            override fun onActivitySaveInstanceState(activity: Activity, state: Bundle) = Unit
+            override fun onActivityDestroyed(activity: Activity) = Unit
+        }
+        val target = File.createTempFile("notice-fixture-", ".pdf", app.cacheDir)
+        val uri = FileProvider.getUriForFile(app, "${app.packageName}.fileprovider", target)
+        val external = AtomicInteger()
+        val saves = AtomicInteger()
+        val name = AtomicReference<String?>()
+        val picker = object : Instrumentation.ActivityMonitor() {
+            override fun onStartActivity(intent: Intent): Instrumentation.ActivityResult? {
+                if (intent.action == Intent.ACTION_VIEW) {
+                    external.incrementAndGet()
+                    return Instrumentation.ActivityResult(Activity.RESULT_CANCELED, null)
+                }
+                if (intent.action != Intent.ACTION_CREATE_DOCUMENT) return null
+                name.set(intent.getStringExtra(Intent.EXTRA_TITLE))
+                if (saves.incrementAndGet() == 1) return Instrumentation.ActivityResult(Activity.RESULT_CANCELED, null)
+                return Instrumentation.ActivityResult(Activity.RESULT_OK, Intent().setData(uri))
+            }
+        }
+        val preferences = ThemeTools.getThemePreferences(app)
+        val originalMode = preferences.getString(ThemeTools.KEY_MODE, null)
+        app.registerActivityLifecycleCallbacks(lifecycle)
+        instrumentation.addMonitor(picker)
+        try {
+            ActivityScenario.launch(ComponentActivity::class.java).use { host ->
+                host.onActivity { activity ->
+                    activity.setContent { HitaComposeTheme { CampusNoticeRow(notice, FontFamily.Default) } }
+                }
+                requireNotNull(device.wait(Until.findObject(By.text(notice.title)), 8_000)).click()
+                assertTrue(device.wait(Until.hasObject(By.textContains("原生阅读测试正文")), 10_000))
+                val reader = requireNotNull(current.get())
+                for (mode in listOf(ThemeTools.MODE.LIGHT, ThemeTools.MODE.DARK)) {
+                    ThemeTools.setThemeMode(app, mode)
+                    val light = mode == ThemeTools.MODE.LIGHT
+                    await {
+                        var matches = false
+                        instrumentation.runOnMainSync {
+                            val bars = WindowCompat.getInsetsController(reader.window, reader.window.decorView)
+                            matches = bars.isAppearanceLightStatusBars == light &&
+                                bars.isAppearanceLightNavigationBars == light
+                        }
+                        matches
+                    }
+                }
+                tapLink(reader, label)
+                await { saves.get() == 1 }
+                instrumentation.waitForIdleSync()
+                assertEquals(label, name.get())
+                assertEquals(1, requests.get())
+                assertEquals(0L, target.length())
+                tapLink(reader, label)
+                await { target.length() == bytes.size.toLong() }
+                assertTrue(bytes.contentEquals(target.readBytes()))
+                assertEquals(2, saves.get())
+                assertEquals(0, external.get())
+                assertEquals(2, requests.get())
+                instrumentation.runOnMainSync { reader.finish() }
+                instrumentation.waitForIdleSync()
+            }
+        } finally {
+            app.unregisterActivityLifecycleCallbacks(lifecycle)
+            instrumentation.removeMonitor(picker)
+            instrumentation.runOnMainSync { current.get()?.takeUnless { it.isFinishing }?.finish() }
+            preferences.edit().putString(ThemeTools.KEY_MODE, originalMode).apply()
+            target.delete()
+        }
+    }
+
+    private fun await(test: () -> Boolean) {
+        val until = SystemClock.uptimeMillis() + 8_000
+        while (!test() && SystemClock.uptimeMillis() < until) SystemClock.sleep(40)
+        assertTrue(test())
+    }
+
+    private fun tapLink(reader: Activity, text: String) {
+        fun find(view: View): TextView? {
+            if (view is TextView && view.text.contains(text)) return view
+            if (view is ViewGroup) for (i in 0 until view.childCount) find(view.getChildAt(i))?.let { return it }
+            return null
+        }
+        val location = IntArray(2)
+        instrumentation.runOnMainSync {
+            val view = requireNotNull(find(reader.window.decorView))
+            val layout = requireNotNull(view.layout)
+            val offset = view.text.indexOf(text) + 1
+            val line = layout.getLineForOffset(offset)
+            view.getLocationOnScreen(location)
+            location[0] += view.totalPaddingLeft + layout.getPrimaryHorizontal(offset).toInt()
+            location[1] += view.totalPaddingTop + (layout.getLineTop(line) + layout.getLineBottom(line)) / 2
+        }
+        assertTrue(device.click(location[0], location[1]))
+    }
+}

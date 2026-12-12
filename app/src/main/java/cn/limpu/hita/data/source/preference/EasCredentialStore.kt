@@ -2,8 +2,6 @@ package cn.limpu.hita.data.source.preference
 
 import android.content.Context
 import android.content.SharedPreferences
-import androidx.security.crypto.EncryptedSharedPreferences
-import androidx.security.crypto.MasterKeys
 import cn.limpu.hita.data.model.eas.EASToken
 import cn.limpu.hita.utils.LogUtils
 
@@ -43,35 +41,24 @@ object EasCredentialStoreKeyPolicy {
  *
  * 契约：密码只落在 EncryptedSharedPreferences。Keystore 密钥或偏好文件损坏时，
  * 退回进程内内存偏好——自动填充本次运行仍可用，但不会把密码写进明文文件；
- * 同时删除无法解密的旧文件，避免每次启动都重复失败。
+ * 不因设备尚未解锁或临时异常删除旧文件，下次打开时仍可恢复。
  */
 class EasCredentialStore(context: Context) {
     private val appContext = context.applicationContext
-    private val preferences: SharedPreferences by lazy { openPreferences() }
-
-    private fun openPreferences(): SharedPreferences {
-        fun create() = EncryptedSharedPreferences.create(
-            PREFERENCE_NAME,
-            MasterKeys.getOrCreate(MasterKeys.AES256_GCM_SPEC),
-            appContext,
-            EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
-            EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
-        )
-        return runCatching { create() }.getOrElse { error ->
-            LogUtils.e("credential store unreadable, recreating encrypted prefs", error)
-            runCatching { appContext.deleteSharedPreferences(PREFERENCE_NAME) }
-            runCatching { create() }.getOrElse { retryError ->
-                LogUtils.e(
-                    "credential store unavailable; saved passwords stay in memory only",
-                    retryError
-                )
-                InMemorySharedPreferences()
-            }
-        }
+    private val preferences: SharedPreferences by lazy {
+        openEncryptedPrefs(appContext, PREFERENCE_NAME) ?: InMemorySharedPreferences()
     }
 
     @Synchronized
-    fun get(campus: EASToken.Campus, username: String? = null): EasCredential? {
+    fun get(campus: EASToken.Campus, username: String? = null): EasCredential? = try {
+        readCredential(campus, username)
+    } catch (_: Exception) {
+        // A single corrupt preference must not crash the login screen or erase other accounts.
+        LogUtils.w("Unable to read saved EAS credential")
+        null
+    }
+
+    private fun readCredential(campus: EASToken.Campus, username: String?): EasCredential? {
         val normalizedUsername = username?.trim()?.takeIf(String::isNotEmpty)
             ?: preferences.getString(lastUsernameKey(campus), null)
             ?: return null
@@ -116,6 +103,8 @@ class EasCredentialStore(context: Context) {
 
     @Synchronized
     fun migrateLegacyIfNeeded(legacy: EasPreferenceSource): Boolean {
+        // Never delete the only encrypted legacy password after a memory-only fallback.
+        if (preferences is InMemorySharedPreferences) return false
         if (preferences.getBoolean(LEGACY_MIGRATION_COMPLETE, false)) return true
         val legacyFields = runCatching { legacy.getLegacyCredentialFields() }.getOrNull() ?: return false
         val candidate = LegacyEasCredentialPolicy.migratableCredential(

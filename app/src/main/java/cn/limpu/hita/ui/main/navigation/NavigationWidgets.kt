@@ -34,7 +34,7 @@ import cn.limpu.hita.ui.design.hitaGlassCardModifier
 import cn.limpu.hita.ui.design.hitaStyleCardShape
 import cn.limpu.hita.ui.design.hitaSumiBrushUnderline
 
-/** 设置页共用的分组卡片与行组件，供导航页与独立的更多功能页复用。 */
+/** 设置页共用的分组卡片与行组件，供导航页与独立的底部功能页复用。 */
 
 @Composable
 internal fun NavigationGroup(

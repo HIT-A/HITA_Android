@@ -98,6 +98,8 @@ internal fun DataState<List<TermItem>>.mapTerms(transform: (List<TermItem>) -> L
     DataState<List<TermItem>>(state, message).also { copy ->
         copy.data = data?.let(transform)
         copy.fromCache = fromCache
+        copy.cachedAtMillis = cachedAtMillis
+        copy.refreshFailed = refreshFailed
         copy.listAction = listAction
         copy.stateRetried = stateRetried
     }

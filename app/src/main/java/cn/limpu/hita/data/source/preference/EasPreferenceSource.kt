@@ -24,7 +24,7 @@ private val LEGACY_TOKEN_STRING_KEYS = listOf(
     "grade", "className", "sfxsx", "email", "phone", "electronicExpToken"
 )
 
-private fun openEncryptedPrefs(context: Context, name: String): SharedPreferences? {
+internal fun openEncryptedPrefs(context: Context, name: String, discard: Boolean = false): SharedPreferences? {
     fun create(): SharedPreferences = EncryptedSharedPreferences.create(
         name,
         MasterKeys.getOrCreate(MasterKeys.AES256_GCM_SPEC),
@@ -32,29 +32,119 @@ private fun openEncryptedPrefs(context: Context, name: String): SharedPreference
         EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
         EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM,
     )
-    try {
-        return create()
-    } catch (error: Exception) {
-        LogUtils.e("encrypted prefs $name failed, recreating file", error)
-        runCatching { context.deleteSharedPreferences(name) }
+    // A temporary Keystore failure (e.g. while unlocking) must not delete a valid session.
+    repeat(2) { attempt ->
+        try {
+            return create()
+        } catch (error: Exception) {
+            // Recreate unreadable keysets only after a previous explicit logout or replacement.
+            if (attempt == 0 && discard) runCatching { context.deleteSharedPreferences(name) }
+            if (attempt == 1) {
+                LogUtils.e("encrypted prefs $name unavailable; using a temporary session", error)
+            }
+        }
     }
-    return try {
-        create()
-    } catch (error: Exception) {
-        LogUtils.e("encrypted prefs $name unavailable; session will not be persisted", error)
-        null
-    }
+    return null
 }
 
+// Explicit on-disk keys. Password migration is deliberately kept out of session snapshots.
+private val sessionStrings = listOf(
+    "accessToken" to EASToken::accessToken,
+    "refreshToken" to EASToken::refreshToken,
+    "username" to EASToken::username,
+    "webBaseUrl" to EASToken::webBaseUrl,
+    "name" to EASToken::name,
+    "picture" to EASToken::picture,
+    "id" to EASToken::id,
+    "stuId" to EASToken::stuId,
+    "school" to EASToken::school,
+    "major" to EASToken::major,
+    "grade" to EASToken::grade,
+    "className" to EASToken::className,
+    "sfxsx" to EASToken::sfxsx,
+    "email" to EASToken::email,
+    "phone" to EASToken::phone,
+    "electronicExpToken" to EASToken::electronicExpToken,
+)
+private val cookieJson = Gson()
+private const val DISCARD_OLD_SESSION = "discard_unavailable_session"
 
-class EasPreferenceSource(context: Context) {
-    private val preference: SharedPreferences = synchronized(EasPreferenceSource::class.java) {
-        val encryptedPrefs = openEncryptedPrefs(context, SP_NAME_EAS_TOKEN)
-        if (encryptedPrefs == null) {
+private fun EASToken.sessionCopy() = EASToken().also { copy ->
+    for ((_, field) in sessionStrings) field.set(copy, field.get(this))
+    copy.grade = grade.orEmpty()
+    copy.campus = campus
+    copy.stutype = stutype
+    copy.sessionGeneration = sessionGeneration
+    copy.cookies = HashMap(cookies)
+    copy.webCookies = HashMap(webCookies)
+}
+
+private fun readCookies(raw: String?): HashMap<String, String> {
+    val cookies = HashMap<String, String>()
+    if (raw.isNullOrBlank()) return cookies
+    val decoded = runCatching { cookieJson.fromJson(raw, HashMap::class.java) }.getOrNull()
+    decoded?.forEach { (key, value) ->
+        if (key is String && key.isNotBlank()) cookies[key] = value?.toString().orEmpty()
+    }
+    return cookies
+}
+
+private fun readPersistedToken(preferences: SharedPreferences) = EASToken().apply {
+    for ((key, field) in sessionStrings) field.set(this, preferences.getString(key, null))
+    grade = grade.orEmpty()
+    campus = preferences.getString("campus", null)?.let {
+        runCatching { EASToken.Campus.valueOf(it) }.getOrNull()
+    } ?: EASToken.Campus.SHENZHEN
+    stutype = if (preferences.getString("stutype", "1") == "1") EASToken.TYPE.UNDERGRAD else EASToken.TYPE.GRAD
+    sessionGeneration = preferences.getLong("sessionGeneration", 0L)
+    cookies = readCookies(preferences.getString("cookies", null))
+    webCookies = readCookies(preferences.getString("webCookies", null))
+}
+
+// Each editor encrypts both keys and values. Never touch Keystore or encode cookies on a no-op save.
+private fun SharedPreferences.writeChanges(previous: EASToken, next: EASToken): Boolean {
+    var pending: SharedPreferences.Editor? = null
+    fun editor() = pending ?: edit().also { pending = it }
+    for ((key, field) in sessionStrings) {
+        val value = field.get(next)
+        if (value != field.get(previous)) editor().putString(key, value)
+    }
+    if (previous.campus != next.campus) editor().putString("campus", next.campus.name)
+    if (previous.stutype != next.stutype) editor().putString("stutype", next.getStudentType())
+    if (previous.sessionGeneration != next.sessionGeneration) editor().putLong("sessionGeneration", next.sessionGeneration)
+    if (previous.cookies != next.cookies) editor().putString("cookies", cookieJson.toJson(next.cookies))
+    if (previous.webCookies != next.webCookies) editor().putString("webCookies", cookieJson.toJson(next.webCookies))
+    val changes = pending ?: return false
+    changes.apply()
+    return true
+}
+
+private fun SharedPreferences.clearSession(): Boolean = try {
+    edit().clear().putBoolean(KEY_MIGRATION_COMPLETE, true).commit()
+} catch (_: Exception) {
+    // EncryptedSharedPreferences enumerates and decrypts keys when clearing. Even one
+    // corrupt entry must not abort logout or leave the current account published.
+    false
+}
+
+private class SessionStore(context: Context, coordination: SharedPreferences) {
+    private fun open(context: Context, coordination: SharedPreferences): SharedPreferences {
+        val discard = coordination.getBoolean(DISCARD_OLD_SESSION, false)
+        var encryptedPrefs = openEncryptedPrefs(context, SP_NAME_EAS_TOKEN, discard) ?: run {
             LogUtils.e("EAS encrypted prefs unavailable; not persisting session or migrating secrets")
-            return@synchronized InMemorySharedPreferences()
+            return InMemorySharedPreferences()
         }
         runCatching { context.deleteSharedPreferences("${SP_NAME_EAS_TOKEN}_fallback") }
+        // A logout/account change while the keys were unavailable invalidates the old disk session.
+        if (discard) {
+            if (!encryptedPrefs.clearSession()) {
+                // Only a recorded user logout/replacement permits dropping a corrupt session.
+                if (!context.deleteSharedPreferences(SP_NAME_EAS_TOKEN)) return InMemorySharedPreferences()
+                encryptedPrefs = openEncryptedPrefs(context, SP_NAME_EAS_TOKEN) ?: return InMemorySharedPreferences()
+                if (!encryptedPrefs.clearSession()) return InMemorySharedPreferences()
+            }
+            coordination.edit().remove(DISCARD_OLD_SESSION).apply()
+        }
         if (!encryptedPrefs.getBoolean(KEY_MIGRATION_COMPLETE, false)) {
             val rawLegacy = context.getSharedPreferences(LEGACY_SP_NAME_EAS_TOKEN, Context.MODE_PRIVATE).all
             val hasEncryptedLegacy = rawLegacy.keys.any { it.startsWith(ENCRYPTED_PREFS_KEY_PREFIX) }
@@ -87,6 +177,12 @@ class EasPreferenceSource(context: Context) {
             } else {
                 null
             }
+            if (hasEncryptedLegacy && encryptedData == null) {
+                // A locked old keyset is not an empty account. Leave the migration pending so a
+                // subsequent process can retry, unless the user explicitly replaces the session.
+                LogUtils.w("EAS legacy keyset unavailable; deferring credential migration")
+                return InMemorySharedPreferences()
+            }
             val oldData = LegacyPreferenceMigration.preferredSource(plainData, encryptedData)
             val saved = LegacyPreferenceMigration.copyThenDelete(
                 oldData,
@@ -118,40 +214,47 @@ class EasPreferenceSource(context: Context) {
         } else {
             runCatching { context.deleteSharedPreferences(LEGACY_SP_NAME_EAS_TOKEN) }
         }
-        encryptedPrefs
+        return encryptedPrefs
     }
 
-    internal val querySessionState = EasQuerySessionState.forPreferences(
-        context.getSharedPreferences("eas_query_coordination", Context.MODE_PRIVATE),
-        ::getEasToken,
-    )
+    val preference: SharedPreferences
+    // Never expose or mutate a published EASToken. Readers only copy this one complete snapshot.
+    @Volatile var snapshot: EASToken
 
-    fun saveEasToken(token: EASToken) = synchronized(querySessionState.lock) {
-        preference.edit()
-            .putString("accessToken", token.accessToken)
-            .putString("refreshToken", token.refreshToken)
-            .putString("campus", token.campus.name)
-            .putString("username", token.username)
-            .putString("cookies", Gson().toJson(token.cookies))
-            .putString("webCookies", Gson().toJson(token.webCookies))
-            .putString("webBaseUrl", token.webBaseUrl)
-            .putLong("sessionGeneration", token.sessionGeneration)
-            .putString("name", token.name)
-            .putString("stutype", token.getStudentType())
-            .putString("picture", token.picture)
-            .putString("id", token.id)
-            .putString("stuId", token.stuId)
-            .putString("school", token.school)
-            .putString("major", token.major)
-            .putString("grade", token.grade)
-            .putString("className", token.className)
-            .putString("sfxsx", token.sfxsx)
-            .putString("email", token.email)
-            .putString("phone", token.phone)
-            .putString("electronicExpToken", token.electronicExpToken)
-            .apply()
-        querySessionState.publish(token)
+    init {
+        val initial = try {
+            val prefs = open(context, coordination)
+            prefs to readPersistedToken(prefs)
+        } catch (error: Exception) {
+            LogUtils.e("Could not read encrypted session; retaining original for recovery", error)
+            InMemorySharedPreferences() to EASToken().apply { grade = "" }
+        }
+        preference = initial.first
+        snapshot = initial.second
     }
+
+    val state = EasQuerySessionState.forPreferences(coordination) { snapshot }
+}
+
+class EasPreferenceSource(context: Context) {
+    private val coordination = context.applicationContext.getSharedPreferences("eas_query_coordination", Context.MODE_PRIVATE)
+    private val store = synchronized(stores) {
+        stores.getOrPut(coordination) { SessionStore(context.applicationContext, coordination) }
+    }
+    private val preference get() = store.preference
+    internal val querySessionState get() = store.state
+
+    /** False means a service callback returned the exact same persisted session. */
+    fun saveEasToken(token: EASToken): Boolean = synchronized(querySessionState.lock) {
+        val next = token.sessionCopy()
+        val changed = preference.writeChanges(store.snapshot, next)
+        if (changed && preference is InMemorySharedPreferences) invalidateUnavailableSession()
+        store.snapshot = next
+        querySessionState.publish(next)
+        changed
+    }
+
+    fun getEasToken(): EASToken = store.snapshot.sessionCopy()
 
     fun getLegacyCredentialFields(): LegacyEasCredentialFields {
         val campus = preference.getString("campus", EASToken.Campus.SHENZHEN.name)
@@ -164,65 +267,25 @@ class EasPreferenceSource(context: Context) {
         )
     }
 
-    fun clearLegacyPassword(): Boolean = preference.edit().remove("password").commit()
-
+    fun clearLegacyPassword(): Boolean = preference !is InMemorySharedPreferences &&
+        preference.edit().remove("password").commit()
 
     fun clearEasToken() = synchronized(querySessionState.lock) {
-        // Saved credentials live in EasCredentialStore; clear only session and cached identity.
-        preference.edit().clear().putBoolean(KEY_MIGRATION_COMPLETE, true).commit()
-        querySessionState.publish(getEasToken())
+        // Credentials live separately. An unavailable key must not undo an explicit logout on restart.
+        if (!preference.clearSession() || preference is InMemorySharedPreferences) invalidateUnavailableSession()
+        val empty = EASToken().apply { grade = "" }
+        store.snapshot = empty
+        querySessionState.publish(empty)
     }
 
-    fun getEasToken(): EASToken {
-        val result = EASToken()
-        result.accessToken = preference.getString("accessToken", null)
-        result.refreshToken = preference.getString("refreshToken", null)
-        result.campus = preference.getString("campus", EASToken.Campus.SHENZHEN.name)?.let {
-            runCatching { EASToken.Campus.valueOf(it) }.getOrNull()
-        } ?: EASToken.Campus.SHENZHEN
-        result.username = preference.getString("username", null)
-        result.name = preference.getString("name", null)
-        result.stutype = if (preference.getString("stutype", "1")
-                .equals("1")
-        ) EASToken.TYPE.UNDERGRAD else EASToken.TYPE.GRAD
-        result.picture = preference.getString("picture", null)
-        result.id = preference.getString("id", null)
-        result.stuId = preference.getString("stuId", null)
-        result.school = preference.getString("school", null)
-        result.major = preference.getString("major", null)
-        result.grade = preference.getString("grade", "")
-        result.className = preference.getString("className", null)
-        result.sfxsx = preference.getString("sfxsx", null)
-        result.email = preference.getString("email", null)
-        result.phone = preference.getString("phone", null)
-        result.electronicExpToken = preference.getString("electronicExpToken", null)
-        result.webBaseUrl = preference.getString("webBaseUrl", null)
-        result.sessionGeneration = preference.getLong("sessionGeneration", 0L)
-        val map = runCatching {
-            Gson().fromJson(preference.getString("cookies", "{}"), HashMap::class.java)
-        }.getOrNull() ?: HashMap<Any, Any>()
-        for (e in map.entries) {
-            @Suppress("UNNECESSARY_SAFE_CALL")
-            val key = e.key?.toString().orEmpty()
-            @Suppress("UNNECESSARY_SAFE_CALL")
-            val value = e.value?.toString().orEmpty()
-            if (key.isNotBlank()) {
-                result.cookies[key] = value
-            }
+    private fun invalidateUnavailableSession() {
+        if (!coordination.getBoolean(DISCARD_OLD_SESSION, false)) {
+            coordination.edit().putBoolean(DISCARD_OLD_SESSION, true).commit()
         }
-        val webMap = runCatching {
-            Gson().fromJson(preference.getString("webCookies", "{}"), HashMap::class.java)
-        }.getOrNull() ?: HashMap<Any, Any>()
-        for (e in webMap.entries) {
-            @Suppress("UNNECESSARY_SAFE_CALL")
-            val key = e.key?.toString().orEmpty()
-            @Suppress("UNNECESSARY_SAFE_CALL")
-            val value = e.value?.toString().orEmpty()
-            if (key.isNotBlank()) {
-                result.webCookies[key] = value
-            }
-        }
-        return result
     }
 
+    private companion object {
+        // Key by the same application preference file as the query coordinator (including isolated tests).
+        val stores = mutableMapOf<SharedPreferences, SessionStore>()
+    }
 }

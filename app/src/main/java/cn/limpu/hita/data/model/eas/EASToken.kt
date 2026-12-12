@@ -72,7 +72,7 @@ class EASToken {
     }
 
     override fun toString(): String {
-        return "EASToken(campus=$campus, accessToken=${accessToken?.take(10)}..., hasWebSession=${hasShenzhenWebSession()}, electronicExpToken=${electronicExpToken?.take(10)}..., username=$username, name=$name, stutype=${getStudentType()}, stuId=$stuId, school=$school)"
+        return "EASToken(campus=$campus, stutype=$stutype, hasWebSession=${hasShenzhenWebSession()})"
     }
 
 

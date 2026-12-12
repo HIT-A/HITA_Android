@@ -13,7 +13,9 @@ data class ShenzhenCreditProgress(
     val currentTerm: String = "",
     val categories: List<ShenzhenCreditRequirement> = emptyList(),
     val groups: List<ShenzhenCreditGroupProgress> = emptyList(),
-    val courseRecords: List<ShenzhenCreditCourseRecord> = emptyList()
+    val courseRecords: List<ShenzhenCreditCourseRecord> = emptyList(),
+    // Only a completed response may replace a previously cached full plan.
+    @Transient val loadingDetails: Boolean = false,
 ) {
     val completionRatio: Float
         get() = if (requiredCredits > 0.0) {

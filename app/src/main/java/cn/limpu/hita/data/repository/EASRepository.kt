@@ -166,6 +166,7 @@ class EASRepository @Inject internal constructor(
             )
         }
     private val easTokenLiveData = MutableLiveData(easPreferenceSource.getEasToken())
+    private val tokenDeliveryPending = AtomicBoolean(false)
     private val scoreListType = object : TypeToken<List<CourseScoreItem>>() {}.type
     private val courseSelectionExecutionTokens =
         CourseSelectionExecutionTokenStore(easPreferenceSource::getEasToken)
@@ -180,7 +181,7 @@ class EASRepository @Inject internal constructor(
         courseSelectionExecutionTokens = courseSelectionExecutionTokens,
         tokenStateLock = tokenStateLock,
         authEpoch = authEpoch,
-        publishEasToken = ::publishEasToken,
+        publishEasToken = { publishCurrentToken() },
         nextCredentialScopeGeneration = ::nextCredentialScopeGeneration,
         scoreCacheOwnerKey = ::scoreCacheOwnerKey,
     )
@@ -450,7 +451,7 @@ class EASRepository @Inject internal constructor(
             if (!hasDisplayInfo && attempt < LOGIN_ENRICH_MAX_RETRIES) {
                 LogUtils.w(
                     "login: personal info not ready, retry=${attempt + 1}, " +
-                        "state=${enrichedState.state}, message=${enrichedState.message}"
+                        "state=${enrichedState.state}"
                 )
                 Handler(Looper.getMainLooper()).postDelayed(
                     {
@@ -473,10 +474,7 @@ class EASRepository @Inject internal constructor(
             if (finalToken.electronicExpToken.isNullOrBlank()) {
                 finalToken.electronicExpToken = token.electronicExpToken
             }
-            LogUtils.d(
-                "login: saving token campus=$campus name=${finalToken.name} " +
-                    "stuId=${finalToken.stuId} electronic=${!finalToken.electronicExpToken.isNullOrBlank()}"
-            )
+            LogUtils.d("login: saving token campus=$campus hasDisplayInfo=$hasDisplayInfo")
             if (saveEasToken(finalToken, expectedEpoch, credentialsToSave, verifiedBenbuLogin = campus == EASToken.Campus.BENBU)) {
                 result.value = DataState(true, DataState.STATE.SUCCESS)
             } else {
@@ -536,7 +534,7 @@ class EASRepository @Inject internal constructor(
                 } else {
                     checkedToken
                 }
-                LogUtils.d("loginCheck: saving enriched token name=${finalToken.name}")
+                LogUtils.d("loginCheck: saving enriched token")
                 if (saveEasToken(finalToken, expectedEpoch)) {
                     result.value = DataState(true, DataState.STATE.SUCCESS)
                 } else {
@@ -839,6 +837,9 @@ class EASRepository @Inject internal constructor(
                 ensureTicket()
                 emit(DataState(cached, DataState.STATE.SUCCESS).setFromCache(true).apply {
                     this.cachedAtMillis = cachedAt
+                    if (!session.loggedIn) {
+                        setStale(cachedAt, null).setRetryState(DataState.STATE.NOT_LOGGED_IN)
+                    }
                 })
             }
 
@@ -881,7 +882,7 @@ class EASRepository @Inject internal constructor(
                         ensureTicket()
                         emit(DataState(cached, DataState.STATE.SUCCESS).setFromCache(true).apply {
                             this.cachedAtMillis = cachedAt
-                            setStale(cachedAt, state.message)
+                            setStale(cachedAt, state.message).setRetryState(state.state)
                         })
                     } else if (cached == null && !emittedRemote) {
                         ensureTicket()
@@ -1040,15 +1041,7 @@ class EASRepository @Inject internal constructor(
     /** 页面级缓存（考试快照等）按账号隔离时要用的 key；未登录时返回 null。 */
     fun cacheOwnerKey(): String? = scoreCacheOwnerKey(easPreferenceSource.getEasToken())
 
-    private fun scoreCacheOwnerKey(token: EASToken): String? {
-        val identity = token.stuId
-            ?.trim()
-            ?.takeIf { it.isNotEmpty() }
-            ?: token.id?.trim()?.takeIf { it.isNotEmpty() }
-            ?: token.username?.trim()?.takeIf { it.isNotEmpty() }
-            ?: return null
-        return "${token.campus.name}:$identity"
-    }
+    private fun scoreCacheOwnerKey(token: EASToken): String? = EasQueryScope.termCacheOwnerKey(token)
 
     private fun saveScoreTermsCache(ownerKey: String, terms: List<TermItem>) {
         val cachedAt = System.currentTimeMillis()
@@ -1294,7 +1287,8 @@ class EASRepository @Inject internal constructor(
         credentialsToSave?.let { easCredentialStore.save(it.campus, it.username, it.password) }
         token.password = null
         val storedToken = easPreferenceSource.getEasToken()
-        val accountChanged = replacesLoggedInAccount(storedToken, token)
+        val accountChanged = storedToken.isLogin() && token.isLogin() &&
+            EasSessionGenerationGuard.blocksStoredSessionInheritance(storedToken, token)
         token.sessionGeneration = EasSessionGenerationGuard.resolveCredentialScopeGeneration(
             storedToken = storedToken,
             incomingToken = token,
@@ -1305,31 +1299,30 @@ class EASRepository @Inject internal constructor(
             nextGeneration = ::nextCredentialScopeGeneration
         )
         authEpoch.set(token.sessionGeneration)
-        val mergedToken = mergeWithStoredEasToken(token).withDerivedGrade()
+        val mergedToken = mergeWithStoredEasToken(token, storedToken).withDerivedGrade()
         if (accountChanged) {
             timetableImportRepository.clearIgnoredTimetableChangeFingerprints()
             disconnectShenzhenTunnelAfterLogout(storedToken)
         }
         easPreferenceSource.saveEasToken(mergedToken)
         acceptServiceTokenRefresh = mergedToken.isLogin()
-        publishEasToken(mergedToken)
+        publishCurrentToken()
         true
     }
 
     private fun saveRefreshedEasToken(token: EASToken) {
         synchronized(tokenStateLock) {
+            val storedToken = easPreferenceSource.getEasToken()
             if (!EasSessionGenerationGuard.acceptsServiceRefresh(
                     refreshEnabled = acceptServiceTokenRefresh,
                     tokenGeneration = token.sessionGeneration,
                     currentGeneration = authEpoch.get(),
-                    storedSessionLoggedIn = easPreferenceSource.getEasToken().isLogin()
-                )
+                    storedSessionLoggedIn = storedToken.isLogin()
+                ) || EasSessionGenerationGuard.blocksStoredSessionInheritance(storedToken, token)
             ) {
-                LogUtils.d("saveRefreshedEasToken: ignored stale refresh after logout")
+                LogUtils.d("saveRefreshedEasToken: ignored stale or mismatched session")
                 return
             }
-            val storedToken = easPreferenceSource.getEasToken()
-            val accountChanged = replacesLoggedInAccount(storedToken, token)
             token.password = null
             token.sessionGeneration = EasSessionGenerationGuard.resolveCredentialScopeGeneration(
                 storedToken = storedToken,
@@ -1338,13 +1331,8 @@ class EASRepository @Inject internal constructor(
                 nextGeneration = ::nextCredentialScopeGeneration
             )
             authEpoch.set(token.sessionGeneration)
-            val mergedToken = mergeWithStoredEasToken(token)
-            if (accountChanged) {
-                timetableImportRepository.clearIgnoredTimetableChangeFingerprints()
-                disconnectShenzhenTunnelAfterLogout(storedToken)
-            }
-            easPreferenceSource.saveEasToken(mergedToken)
-            publishEasToken(mergedToken)
+            val mergedToken = mergeWithStoredEasToken(token, storedToken)
+            if (easPreferenceSource.saveEasToken(mergedToken)) publishCurrentToken()
         }
     }
 
@@ -1352,34 +1340,20 @@ class EASRepository @Inject internal constructor(
         saveEasToken(token)
     }
 
-    private fun publishEasToken(token: EASToken) {
+    // Read the latest detached snapshot on delivery. A queued refresh must never republish a
+    // previous account over a synchronous logout, nor expose the transport's mutable cookie jars.
+    private fun publishCurrentToken() {
         if (Looper.myLooper() == Looper.getMainLooper()) {
-            easTokenLiveData.value = token
-        } else {
-            easTokenLiveData.postValue(token)
+            easTokenLiveData.value = easPreferenceSource.getEasToken()
+        } else if (tokenDeliveryPending.compareAndSet(false, true)) {
+            Handler(Looper.getMainLooper()).post {
+                tokenDeliveryPending.set(false)
+                easTokenLiveData.value = easPreferenceSource.getEasToken()
+            }
         }
     }
 
-    /**
-     * 已登录账号被另一个账号替换。同一账号的 cookie 续期、个人信息补齐和
-     * 静默续期都返回 false：它们不能清掉用户记住的课表变更。任一侧还没有
-     * 账号标识时也保留，避免登录中途的空字段被误判为换号。
-     */
-    private fun replacesLoggedInAccount(stored: EASToken, incoming: EASToken): Boolean {
-        if (!stored.isLogin() || !incoming.isLogin()) return false
-        if (stored.campus != incoming.campus) return true
-        if (stored.campus == EASToken.Campus.WEIHAI && stored.stutype != incoming.stutype) return true
-        val storedAccount = stored.username?.takeIf(String::isNotBlank)
-            ?: stored.stuId?.takeIf(String::isNotBlank)
-            ?: stored.id?.takeIf(String::isNotBlank)
-        val incomingAccount = incoming.username?.takeIf(String::isNotBlank)
-            ?: incoming.stuId?.takeIf(String::isNotBlank)
-            ?: incoming.id?.takeIf(String::isNotBlank)
-        return storedAccount != null && incomingAccount != null && storedAccount != incomingAccount
-    }
-
-    private fun mergeWithStoredEasToken(token: EASToken): EASToken {
-        val stored = easPreferenceSource.getEasToken()
+    private fun mergeWithStoredEasToken(token: EASToken, stored: EASToken): EASToken {
         if (!stored.isLogin() ||
             stored.campus != token.campus ||
             EasSessionGenerationGuard.blocksStoredSessionInheritance(stored, token)
@@ -1428,7 +1402,7 @@ class EASRepository @Inject internal constructor(
             authEpoch.set(nextCredentialScopeGeneration())
             acceptServiceTokenRefresh = false
             easPreferenceSource.clearEasToken()
-            publishEasToken(easPreferenceSource.getEasToken())
+            publishCurrentToken()
         }
         scoreCacheOwnerKey(previousToken)?.let { ownerKey ->
             queryCoordinator.scheduleCleanup(ownerKey, scoreCacheDao)

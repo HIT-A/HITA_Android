@@ -49,6 +49,34 @@ internal class GeniusTaStore(private val read: () -> String?, private val commit
         ))
     }
 
+    /** Merge by assignment ID within this account. Course titles are not unique. */
+    fun replacePartial(
+        connection: GeniusTaConnection,
+        assignments: List<GeniusTaAssignment>,
+        failedCourses: Set<String>,
+    ): GeniusTaSnapshot {
+        val before = load()
+        val previous = before.cache[connection.accountId]?.assignments.orEmpty()
+        val freshIds = assignments.mapTo(mutableSetOf()) { it.id }
+        // Legacy rows have no course ID. Keep only unmatched ones until a complete read,
+        // allowing newer rows to replace them and acquire their course ID on the first retry.
+        val retained = previous.filter {
+            (it.courseId == null || it.courseId in failedCourses) && it.id !in freshIds
+        }
+        val merged = assignments + retained
+        if (before.activeAccountId == connection.accountId && before.session === connection.session && merged == previous) {
+            return before
+        }
+        return replace(connection, merged)
+    }
+
+    /** Persist a newly verified session for a retry, without reviving a deliberately parked cache. */
+    fun retainVerifiedSession(connection: GeniusTaConnection): GeniusTaSnapshot? {
+        val before = load()
+        if (before.disconnected) return null
+        return replace(connection, before.cache[connection.accountId]?.assignments.orEmpty())
+    }
+
     fun setCompleted(accountId: String, id: String, completed: Boolean): GeniusTaSnapshot? {
         val before = load()
         if (accountId != before.activeAccountId) return null
@@ -108,6 +136,7 @@ internal class GeniusTaStore(private val read: () -> String?, private val commit
                                 addProperty("id", assignment.id)
                                 addProperty("title", assignment.title)
                                 addProperty("course_title", assignment.courseTitle)
+                                assignment.courseId?.let { addProperty("course_id", it) }
                                 addProperty("due_at", assignment.dueAt)
                             })
                         }
@@ -133,7 +162,10 @@ internal class GeniusTaStore(private val read: () -> String?, private val commit
             val row = value.asJsonObject
             val assignments = row.getAsJsonArray("assignments").map { element ->
                 val assignment = element.asJsonObject
-                GeniusTaAssignment(assignment.id("id"), assignment.text("title"), assignment.text("course_title"), assignment.timestamp("due_at"))
+                GeniusTaAssignment(
+                    assignment.id("id"), assignment.text("title"), assignment.text("course_title"),
+                    assignment.timestamp("due_at"), if (assignment.has("course_id")) assignment.id("course_id") else null,
+                )
             }
             val completed = row.getAsJsonArray("completed").mapTo(mutableSetOf()) { element ->
                 require(element.isJsonPrimitive && element.asJsonPrimitive.isString)

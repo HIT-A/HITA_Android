@@ -41,7 +41,7 @@ class HomeworkBoardTest {
             board.pending.map { it.key },
         )
         assertEquals("2026-11-08 00:15", board.pending.first().deadlineText)
-        assertEquals(mapOf(date to 4), board.pendingByDate)
+        assertEquals(mapOf(date to 4), board.pending.mapNotNull { it.date }.groupingBy { it }.eachCount())
         assertEquals(5, board.pending.map { it.key.listKey }.distinct().size)
     }
 
@@ -100,7 +100,7 @@ class HomeworkBoardTest {
 
         val afterPendingExpiry = buildHomeworkBoard(local, imports, zone, now + 1)
         assertEquals(listOf("old-personal"), afterPendingExpiry.pending.map { it.key.id })
-        assertEquals(mapOf("2025-11-08" to 1), afterPendingExpiry.pendingByDate)
+        assertEquals(mapOf("2025-11-08" to 1), afterPendingExpiry.pending.mapNotNull { it.date }.groupingBy { it }.eachCount())
         assertEquals(now + 1, afterPendingExpiry.nextImportedDeadline)
 
         val afterBothExpire = buildHomeworkBoard(local, imports, zone, now + 2)

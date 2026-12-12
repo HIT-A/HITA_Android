@@ -11,5 +11,6 @@ internal object ScoreQueryStatePolicy {
     ): DataState<ScoreQueryResult> =
         DataState(successfulResult, DataState.STATE.SUCCESS).apply {
             this.message = message
+            stateRetried = DataState.STATE.NOT_LOGGED_IN
         }
 }

@@ -18,8 +18,7 @@ import cn.limpu.hita.R
 import com.limpu.component.data.DataState
 
 internal fun DataState<*>?.requiresAcademicLogin(): Boolean =
-    this != null && (state.isAuthenticationFailure() ||
-        (refreshFailed && stateRetried.isAuthenticationFailure()))
+    this != null && (state.isAuthenticationFailure() || stateRetried.isAuthenticationFailure())
 
 private fun DataState.STATE.isAuthenticationFailure(): Boolean =
     this == DataState.STATE.NOT_LOGGED_IN || this == DataState.STATE.TOKEN_INVALID

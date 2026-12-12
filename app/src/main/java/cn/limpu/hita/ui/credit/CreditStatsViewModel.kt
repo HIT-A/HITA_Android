@@ -17,13 +17,11 @@ import cn.limpu.hita.data.source.preference.CreditGoalStore
 import cn.limpu.hita.ui.eas.EASViewModel
 import cn.limpu.hita.ui.eas.TermQueryLiveData
 import cn.limpu.hita.ui.eas.mapTerms
-import cn.limpu.hita.ui.eas.sessionBoundData
 import cn.limpu.hita.ui.eas.TermSelectionDisplaySource
 import cn.limpu.hita.ui.eas.reconcileSelectedTerm
 import cn.limpu.hita.ui.eas.sameTermKey
 import cn.limpu.hita.utils.TermUtils
 import com.limpu.component.data.DataState
-import cn.limpu.hita.ui.eas.requiresAcademicLogin
 import cn.limpu.hita.ui.eas.withAcademicLoading
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
@@ -37,6 +35,7 @@ class CreditStatsViewModel @Inject constructor(
 
     private val refreshTrigger = MutableLiveData(true)
     private val officialRefreshTrigger = MutableLiveData<Boolean>()
+    private var termScope = easRepo.querySessions.value
 
     val officialSupported: Boolean
         get() = easRepo.getEasToken().campus == EASToken.Campus.SHENZHEN
@@ -51,9 +50,16 @@ class CreditStatsViewModel @Inject constructor(
             TermUtils.filterTermsForStudent(it, session.grade, session.calendarYear, session.calendarMonth)
         } },
         onSessionChanged = {
-            selectedTermLiveData.value = null
-            selectedTermDisplay.updateOptions(emptyList())
-            officialRefreshTrigger.value = true
+            val current = easRepo.querySessions.value
+            val onlyGradeChanged = termScope.copy(grade = current.grade) == current
+            val accountChanged = current.campus != termScope.campus || current.ownerKey != termScope.ownerKey ||
+                current.studentType != termScope.studentType
+            termScope = current
+            if (accountChanged) {
+                selectedTermLiveData.value = null
+                selectedTermDisplay.updateOptions(emptyList())
+            }
+            if (!onlyGradeChanged) officialRefreshTrigger.value = true
         },
         onResult = { _, state -> if (state.state == DataState.STATE.SUCCESS) reconcileTerms(state.data.orEmpty()) },
     )
@@ -67,7 +73,7 @@ class CreditStatsViewModel @Inject constructor(
                 return@switchMap MutableLiveData(DataState(DataState.STATE.NOTHING))
             }
             val operation = UsageAnalyticsClient.begin(UsageAnalyticsEvent.CREDIT_SUMMARY_LOAD_STARTED)
-            easRepo.sessionBoundData { easRepo.getShenzhenCreditProgress(selectedTermDisplay.current()) }.map { result ->
+            easRepo.getShenzhenCreditProgress(selectedTermDisplay.current()).map { result ->
                 when (result.state) {
                     DataState.STATE.SUCCESS -> UsageAnalyticsClient.finish(operation, UsageAnalyticsEvent.CREDIT_SUMMARY_LOAD_SUCCEEDED)
                     DataState.STATE.NOTHING, DataState.STATE.LOADING -> Unit
@@ -93,10 +99,7 @@ class CreditStatsViewModel @Inject constructor(
 
     fun retryOfficial(): Boolean {
         if (!officialSupported) return false
-        val terms = termsLiveData.value
-        if (selectedTermLiveData.value == null || terms.requiresAcademicLogin() ||
-            terms?.state != DataState.STATE.SUCCESS || terms.refreshFailed
-        ) {
+        if (selectedTermLiveData.value == null) {
             termQueries.refresh()
             return true
         }

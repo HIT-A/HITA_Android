@@ -3,7 +3,10 @@ package cn.limpu.hita.ui.main
 import android.app.Application
 import android.content.Intent
 import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
+import cn.limpu.hita.utils.WallpaperColorAnalyzer
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -83,6 +86,35 @@ class MainWallpaperInstrumentedTest {
         } finally { loader.close(); image.recycle() }
     }
 
+    @Test fun largeImagesAreBoundedWithoutUpscalingSmallOriginals() {
+        val strategy = WallpaperDownsample
+        assertEquals(1f, strategy.getScaleFactor(100, 100, 1080, 2400), 0f)
+        assertEquals(0.5f, strategy.getScaleFactor(2160, 4800, 1080, 2400), 0.001f)
+        val huge = strategy.getScaleFactor(6400, 4800, 1440, 3200)
+        assertTrue(huge * huge * 6400 * 4800 <= 3_000_001f)
+        assertTrue(strategy.getScaleFactor(35000, 130, 1440, 3200) * 35000 <= 4096.01f)
+    }
+
+    @Test fun samplingNeverRecyclesTheSourceAndUsesTheVisibleCrop() {
+        val tiny = Bitmap.createBitmap(intArrayOf(Color.BLACK), 1, 1, Bitmap.Config.ARGB_8888)
+        val wide = Bitmap.createBitmap(400, 100, Bitmap.Config.ARGB_8888)
+        try {
+            repeat(2) {
+                assertEquals(Color.WHITE, WallpaperColorAnalyzer.sampleRegion(tiny, 0f, 0f, 1f, 1f))
+                assertFalse(tiny.isRecycled)
+            }
+            wide.eraseColor(Color.BLACK)
+            Canvas(wide).drawRect(150f, 0f, 250f, 12f, Paint().apply { color = Color.WHITE })
+            assertEquals(Color.rgb(51, 51, 51),
+                WallpaperColorAnalyzer.sampleRegion(wide, 0f, 0f, 1f, 0.12f, viewportRatio = 1f))
+            assertEquals(Color.WHITE,
+                WallpaperColorAnalyzer.sampleRegion(wide, 0f, 0.12f, 0.08f, 0.88f, viewportRatio = 1f))
+        } finally {
+            tiny.recycle()
+            wide.recycle()
+        }
+    }
+
     @Test fun actualActivityScopedGlideLoadsFileSamplesColorsAndCloses() {
         val app = ApplicationProvider.getApplicationContext<Application>()
         val file = File.createTempFile("main-glide-fixture", ".png", app.cacheDir)
@@ -101,7 +133,10 @@ class MainWallpaperInstrumentedTest {
                 }
                 assertTrue("Glide did not load local fixture", ready.await(10, TimeUnit.SECONDS))
                 scenario.onActivity {
-                    assertNotNull(result?.bitmap)
+                    val loaded = requireNotNull(result?.bitmap)
+                    assertEquals(100, loaded.width)
+                    assertEquals(100, loaded.height)
+                    assertNotEquals(Bitmap.Config.HARDWARE, loaded.config)
                     assertTrue(result?.visible == true)
                     assertEquals(Color.rgb(0x33, 0x33, 0x33), result?.title)
                     assertEquals(result?.title, result?.label)

@@ -10,7 +10,7 @@
 -keepattributes *Annotation*
 
 # ====== Kotlin Core ======
--keep class kotlin.** { *; }
+# Let R8 and the libraries' consumer rules trim unused Kotlin and Compose code.
 -keep class kotlin.Metadata { *; }
 -dontwarn kotlin.**
 
@@ -31,8 +31,8 @@
     ** Companion;
     ** Companion$;
 }
--keep class **$Companion { *; }
--keep class **$Companion$* { *; }
+-keep class com.limpu.**$Companion { *; }
+-keep class com.limpu.**$Companion$* { *; }
 
 # Kotlin data classes
 -keepclassmembers class * {
@@ -76,15 +76,15 @@
 -keep class cn.limpu.hita.data.AppDatabase { *; }
 -keep class cn.limpu.hita.data.AppDatabase$* { *; }
 -keep class cn.limpu.hita.data.AppDatabase_Impl { *; }
--keep class com.limpu.stupiduser.data.UserDatabase { *; }
--keep class com.limpu.stupiduser.data.UserDatabase$* { *; }
--keep class com.limpu.stupiduser.data.UserDatabase_Impl { *; }
+-keep class com.limpu.hitauser.data.UserDatabase { *; }
+-keep class com.limpu.hitauser.data.UserDatabase$* { *; }
+-keep class com.limpu.hitauser.data.UserDatabase_Impl { *; }
 
 # Keep all model classes used by Room/Gson in ALL modules
 -keep class cn.limpu.hita.data.model.** { *; }
--keep class com.limpu.stupiduser.data.model.** { *; }
+-keep class com.limpu.hitauser.data.model.** { *; }
 -keep class cn.limpu.hita.data.source.dao.** { *; }
--keep class com.limpu.stupiduser.data.source.dao.** { *; }
+-keep class com.limpu.hitauser.data.source.dao.** { *; }
 
 # ====== Gson / JSON Parsing (Critical) ======
 -keep class com.google.gson.** { *; }
@@ -115,7 +115,7 @@
 -keep interface cn.limpu.hita.data.source.web.** { *; }
 -keep interface cn.limpu.hita.agent.remote.** { *; }
 -keep interface com.limpu.component.**.** { *; }
--keep interface com.limpu.stupiduser.data.source.web.** { *; }
+-keep interface com.limpu.hitauser.data.source.web.** { *; }
 
 # ====== PDFBox (Reflection-heavy) ======
 -keep class com.tom_roush.pdfbox.** { *; }
@@ -156,10 +156,6 @@
     public *;
 }
 -dontwarn com.bumptech.glide.load.resource.bitmap.VideoDecoder**
-
-# ====== Jetpack Compose ======
--keep class androidx.compose.** { *; }
--dontwarn androidx.compose.**
 
 # ====== JSoup ======
 -keep class org.jsoup.** { *; }
@@ -206,7 +202,7 @@
 # ====== Keep ALL application classes (conservative fallback) ======
 -keep class cn.limpu.hita.** { *; }
 -keep class com.limpu.component.** { *; }
--keep class com.limpu.stupiduser.** { *; }
+-keep class com.limpu.hitauser.** { *; }
 -keep class com.limpu.style.** { *; }
 -keep class com.limpu.hita.theta.** { *; }
 

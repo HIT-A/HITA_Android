@@ -1,6 +1,13 @@
 package cn.limpu.hita.data.repository
 
+import androidx.lifecycle.LiveData
+import androidx.lifecycle.Observer
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import cn.limpu.hita.data.model.eas.EASToken
+import cn.limpu.hita.data.model.eas.ScoreDetailCacheEntity
+import cn.limpu.hita.data.model.eas.ShenzhenCreditProgress
+import cn.limpu.hita.data.source.web.service.EASShenzhenService
+import java.lang.reflect.Proxy
 import cn.limpu.hita.data.model.eas.ScoreCacheEntity
 import cn.limpu.hita.data.source.web.service.EASService
 import com.google.gson.Gson
@@ -24,6 +31,52 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class ScoreQueryFlowInstrumentedTest {
+    @Test
+    fun partialRefreshKeepsCompleteCreditProgressAndOriginalCacheTime() = runBlocking {
+        val remote = BackgroundTermConsumerHarness.ObservedValue<DataState<ShenzhenCreditProgress>>()
+        val service = Proxy.newProxyInstance(
+            EASShenzhenService::class.java.classLoader, arrayOf(EASShenzhenService::class.java)
+        ) { _, method, _ ->
+            check(method.name == "getShenzhenCreditProgress")
+            remote
+        } as EASShenzhenService
+        BackgroundTermConsumerHarness(service).use { h ->
+            h.preferences.saveEasToken(BackgroundTermConsumerHarness.account().apply {
+                campus = EASToken.Campus.SHENZHEN
+                webCookies["SESSION"] = "fixture"
+            })
+            val term = BackgroundTermConsumerHarness.term()
+            val complete = ShenzhenCreditProgress(20.0, 10.0, 10.0)
+            val partial = ShenzhenCreditProgress(20.0, 1.0, 19.0)
+            val row = ScoreDetailCacheEntity(
+                "SHENZHEN:student", "credit-progress:${term.id}", Gson().toJson(complete), 1234L
+            )
+            val dao = h.database.scoreCacheDao()
+            dao.saveDetailSync(row)
+            val results = mutableListOf<DataState<ShenzhenCreditProgress>>()
+            val observer = Observer<DataState<ShenzhenCreditProgress>> { results += it }
+            lateinit var live: LiveData<DataState<ShenzhenCreditProgress>>
+            BackgroundTermConsumerHarness.main {
+                live = h.repository.getShenzhenCreditProgress(term)
+                live.observeForever(observer)
+            }
+            try {
+                withTimeout(10_000) { remote.active.await() }
+                BackgroundTermConsumerHarness.main {
+                    remote.value = DataState(partial.copy(loadingDetails = true))
+                    remote.value = DataState(partial).setRetryState(DataState.STATE.NOT_LOGGED_IN)
+                }
+                assertEquals(listOf(complete, complete), results.map { it.data })
+                assertEquals(DataState.STATE.NOT_LOGGED_IN, results.last().stateRetried)
+                assertTrue(results.last().refreshFailed)
+                assertEquals(row.cachedAt, results.last().cachedAtMillis)
+                assertEquals(row, dao.getDetailSync(row.ownerKey, row.cacheKey))
+            } finally {
+                BackgroundTermConsumerHarness.main { live.removeObserver(observer) }
+            }
+        }
+    }
+
     @Test
     fun cacheThenRemoteEmitsOrderedStatesAndPersistsRemoteRows() = runBlocking {
         BackgroundTermConsumerHarness().use { harness ->

@@ -57,6 +57,32 @@ class GeniusTaParserTest {
         assertEquals(listOf(grouped, GeniusTaCourse("ungrouped-course", "Ungrouped Course", null)), GeniusTaParser.courses(json))
     }
 
+    @Test fun optionalSectionFieldsAndNumericSectionsKeepTheApplicableDeadline() {
+        val courses = GeniusTaParser.courses("""{"data":[
+            {"public_id":"a","name":"Course A","current_user_role":"student"},
+            {"public_id":"b","name":"Course B","current_user_role":"student","current_user_section_id":42}
+        ]}""")
+        assertEquals(null, courses.first().sectionId)
+        val course = courses.last()
+        assertEquals("42", course.sectionId)
+        val missing = row().replace("\"section_schedules\":[],", "")
+        for (assignment in listOf(missing, row(sections = "null"))) {
+            assertEquals(Instant.parse(baseDue).toEpochMilli(),
+                GeniusTaParser.assignments(envelope(assignment), course).single().dueAt)
+        }
+        val semesterSchedule = row(sections = """[{"section_id":42,"due_date":"2026-05-01T12:00:00+08:00"}]""")
+        assertEquals(Instant.parse("2026-05-01T04:00:00Z").toEpochMilli(),
+            GeniusTaParser.assignments(envelope(semesterSchedule), course).single().dueAt)
+    }
+
+    @Test fun invalidScheduleStructureOrAmbiguousSectionStillFails() {
+        for (sections in listOf("{}", """[{"section_id":1.5}]""", """[{"section_id":"group-a"},{"section_id":"group-a"}]""")) {
+            assertThrows(GeniusTaInvalidResponseException::class.java) {
+                GeniusTaParser.assignments(envelope(row(sections = sections)), grouped)
+            }
+        }
+    }
+
     @Test fun malformedDeadlineOrEnvelopeDoesNotLookLikeSuccessfulEmptyRefresh() {
         assertThrows(GeniusTaInvalidResponseException::class.java) {
             GeniusTaParser.assignments(envelope(row(due = "2026-04-09T00:00:00")), grouped)

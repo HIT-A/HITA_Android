@@ -2,6 +2,7 @@ package cn.limpu.hita.data.repository.geniusta
 
 import androidx.arch.core.executor.ArchTaskExecutor
 import androidx.arch.core.executor.TaskExecutor
+import cn.limpu.hita.data.source.preference.TodoLoginCredential
 import cn.limpu.hita.data.source.web.geniusta.GeniusTaAssignment
 import cn.limpu.hita.data.source.web.geniusta.GeniusTaConnection
 import cn.limpu.hita.data.source.web.geniusta.GeniusTaSession
@@ -96,23 +97,40 @@ class GeniusTaRepositoryTest {
         assertFalse(disk.orEmpty().contains("synthetic-test-user"))
     }
 
-    @Test fun partialRefreshKeepsOldSnapshotOnDiskAndInUi() = runBlocking {
-        seed()
-        val durable = disk
+    @Test fun partialRefreshMergesLegacySnapshotByIdOnDiskAndInUiUntilCompleteRead() = runBlocking {
+        val connection = GeniusTaConnection(accountId, GeniusTaSession(sessionId, cookieValue, Long.MAX_VALUE))
+        store().replace(connection, listOf(previous, previous.copy(id = "new-assignment")))
+        var secondAvailable = false
         val repository = repository { request ->
             when (request.url.encodedPath) {
                 "/api/v1/auth/me" -> response(request, identity(accountId))
                 "/api/v1/courses" -> response(request, courses("first-course", "second-course"))
                 "/api/v1/courses/first-course/assignments" -> response(request, newAssignments())
-                "/api/v1/courses/second-course/assignments" -> response(request, "{}", 503)
+                "/api/v1/courses/second-course/assignments" -> if (secondAvailable) response(request, """{"data":[]}""")
+                    else response(request, "{}", 503)
                 else -> error("Unexpected request route")
             }
         }
         assertTrue(repository.reload())
+        assertTrue(repository.setCompleted(accountId, "new-assignment", true))
         assertFalse(repository.refresh())
-        assertEquals(GeniusTaError.NETWORK, repository.state.value?.error)
-        assertEquals(previous.id, repository.state.value?.tasks?.single()?.id)
-        assertEquals(durable, disk)
+        assertEquals(GeniusTaError.PARTIAL, repository.state.value?.error)
+        val partial = requireNotNull(repository.state.value)
+        assertFalse(partial.needsLogin)
+        assertEquals(listOf("new-assignment", previous.id), partial.tasks.map { it.id })
+        assertTrue(partial.tasks.first().completed)
+        val persisted = store().load()
+        assertEquals(partial.tasks, persisted.tasks)
+        val rows = persisted.cache.getValue(accountId).assignments
+        assertEquals("first-course", rows.first().courseId)
+        assertEquals("Synthetic Assignment", rows.first().title)
+        assertEquals(previous, rows.last())
+
+        secondAvailable = true
+        assertTrue(repository.refresh())
+        assertNull(repository.state.value?.error)
+        assertEquals("new-assignment", store().load().tasks.single().id)
+        assertTrue(store().load().tasks.single().completed)
     }
 
     @Test fun mismatchedAuthenticatedIdentityDurablyInvalidatesSessionWithoutChangingCache() = runBlocking {
@@ -134,7 +152,7 @@ class GeniusTaRepositoryTest {
         assertFalse(restarted.refresh())
     }
 
-    @Test fun failedReconnectRestoresOnlyCacheForProvenSameAccount() = runBlocking {
+    @Test fun verifiedLoginRetainsSessionButNeverSharesCachedTasksAcrossAccounts() = runBlocking {
         seed()
         var candidate = accountId
         val repository = repository { request ->
@@ -147,20 +165,114 @@ class GeniusTaRepositoryTest {
         }
         assertTrue(repository.reload())
         assertTrue(repository.setCompleted(accountId, previous.id, true))
-        assertFalse(repository.connect("synthetic-user", "synthetic-password"))
+        assertTrue(repository.connect("synthetic-user", "synthetic-password"))
         val recovered = requireNotNull(repository.state.value)
         assertEquals(accountId, recovered.accountId)
         assertEquals(previous.id, recovered.tasks.single().id)
         assertTrue(recovered.tasks.single().completed)
-        assertTrue(recovered.needsLogin)
-        assertNull(store().load().session)
+        assertFalse(recovered.needsLogin)
+        assertEquals(GeniusTaError.NETWORK, recovered.error)
+        assertEquals(sessionId, store().load().session?.id)
 
         candidate = "test-account-b"
-        assertFalse(repository.connect("synthetic-other-user", "synthetic-password"))
-        assertNull(repository.state.value?.accountId)
+        assertTrue(repository.connect("synthetic-other-user", "synthetic-password"))
+        assertEquals(candidate, repository.state.value?.accountId)
         assertTrue(requireNotNull(repository.state.value).tasks.isEmpty())
         assertFalse(repository.setCompleted(accountId, previous.id, false))
-        assertNull(store().load().accountId)
+        assertEquals(candidate, store().load().activeAccountId)
+        assertEquals(setOf(previous.id), store().load().cache[accountId]?.completed)
+    }
+
+    @Test fun firstReadContinuesPastBrokenCourseAndRetryReusesVerifiedSession() = runBlocking {
+        val requests = mutableListOf<String>()
+        var blocked = true
+        val repository = repository { request ->
+            val path = request.url.encodedPath
+            requests += path
+            when (path) {
+                "/api/v1/auth/login" -> loginResponse(request, accountId)
+                "/api/v1/auth/me" -> response(request, identity(accountId))
+                "/api/v1/courses" -> response(request, courses("closed", "available"))
+                "/api/v1/courses/closed/assignments" -> if (blocked) response(request, "{}", 403)
+                    else response(request, newAssignments().replace("new-assignment", "restored"))
+                "/api/v1/courses/available/assignments" -> response(request, newAssignments())
+                else -> error("Unexpected request route")
+            }
+        }
+        assertTrue(repository.connect("synthetic-user", "synthetic-password"))
+        val partial = requireNotNull(repository.state.value)
+        assertEquals(GeniusTaError.PARTIAL, partial.error)
+        assertFalse(partial.needsLogin)
+        assertEquals("new-assignment", partial.tasks.single().id)
+        assertTrue(repository.setCompleted(accountId, "new-assignment", true))
+        blocked = false
+        assertTrue(repository.refresh())
+        assertEquals(1, requests.count { it.endsWith("/auth/login") })
+        assertNull(repository.state.value?.error)
+        val restored = store().load()
+        assertEquals(setOf("closed", "available"), restored.cache[accountId]?.assignments?.map { it.courseId }?.toSet())
+        assertTrue(restored.tasks.single { it.id == "new-assignment" }.completed)
+    }
+
+    @Test fun malformedCoursePreservesOnlyItsOwnRowsAndAllowsOtherCoursesToChange() = runBlocking {
+        val cached = listOf(previous.copy(courseId = "failed"), previous.copy(id = "removed", courseId = "ok"))
+        store().replace(GeniusTaConnection(accountId, GeniusTaSession(sessionId, cookieValue, Long.MAX_VALUE)), cached)
+        val repository = repository { request ->
+            when (request.url.encodedPath) {
+                "/api/v1/auth/me" -> response(request, identity(accountId))
+                "/api/v1/courses" -> response(request, courses("failed", "ok"))
+                "/api/v1/courses/failed/assignments" -> response(request, """{"data":{}}""")
+                "/api/v1/courses/ok/assignments" -> response(request, newAssignments())
+                else -> error("Unexpected request route")
+            }
+        }
+        assertTrue(repository.reload())
+        assertTrue(repository.setCompleted(accountId, previous.id, true))
+        assertFalse(repository.refresh())
+        assertEquals(GeniusTaError.PARTIAL, repository.state.value?.error)
+        assertEquals(setOf(previous.id, "new-assignment"), store().load().tasks.map { it.id }.toSet())
+        assertTrue(store().load().tasks.single { it.id == previous.id }.completed)
+    }
+
+    @Test fun rateLimitingStopsRequestsButKeepsSuccessfulReadsAndUnvisitedCourses() = runBlocking {
+        store().replace(GeniusTaConnection(accountId, GeniusTaSession(sessionId, cookieValue, Long.MAX_VALUE)),
+            listOf(previous.copy(courseId = "unvisited")))
+        val repository = repository { request ->
+            when (request.url.encodedPath) {
+                "/api/v1/auth/me" -> response(request, identity(accountId))
+                "/api/v1/courses" -> response(request, courses("ok", "limited", "unvisited"))
+                "/api/v1/courses/ok/assignments" -> response(request, newAssignments())
+                "/api/v1/courses/limited/assignments" -> response(request, "{}", 429)
+                else -> error("Stop contacting the service when rate limited")
+            }
+        }
+        assertFalse(repository.refresh())
+        assertEquals(GeniusTaError.PARTIAL, repository.state.value?.error)
+        assertEquals(setOf(previous.id, "new-assignment"), store().load().tasks.map { it.id }.toSet())
+        assertEquals(sessionId, store().load().session?.id)
+    }
+
+    @Test fun permissionDeniedCanRetryWithoutPasswordButUnauthorizedStopsAndExpiresSession() = runBlocking {
+        seed()
+        var code = 403
+        val repository = repository { request ->
+            when (request.url.encodedPath) {
+                "/api/v1/auth/me" -> response(request, identity(accountId))
+                "/api/v1/courses" -> response(request, courses("a"))
+                "/api/v1/courses/a/assignments" -> response(request, "{}", code)
+                else -> error("Unexpected request route")
+            }
+        }
+        assertFalse(repository.refresh())
+        assertEquals(GeniusTaError.COURSE_ACCESS, repository.state.value?.error)
+        assertFalse(requireNotNull(repository.state.value).needsLogin)
+        assertEquals(sessionId, store().load().session?.id)
+        code = 401
+        assertFalse(repository.refresh())
+        assertTrue(requireNotNull(repository.state.value).needsLogin)
+        assertEquals(GeniusTaError.AUTHENTICATION, repository.state.value?.error)
+        assertNull(store().load().session)
+        assertEquals(previous.id, store().load().tasks.single().id)
     }
 
     @Test fun localLogoutSupersedesAnInFlightRefresh() = runBlocking {
@@ -304,6 +416,109 @@ class GeniusTaRepositoryTest {
         assertEquals(1, requests.count { it == "/api/v1/auth/login" })
         assertEquals(accountId, repository.state.value?.accountId)
         assertFalse(requireNotNull(repository.state.value).needsLogin)
+    }
+
+    @Test fun homeAndBoardShareOneRefreshAndNeverWakeDisconnectedAccount() = runBlocking {
+        seed(expiresAt = 1L)
+        val requests = mutableListOf<String>()
+        val repository = repository { request ->
+            val path = request.url.encodedPath
+            requests += path
+            when (path) {
+                "/api/v1/auth/login" -> loginResponse(request, accountId)
+                "/api/v1/auth/me" -> response(request, identity(accountId))
+                "/api/v1/courses" -> response(request, courses("a"))
+                "/api/v1/courses/a/assignments" -> response(request, newAssignments())
+                else -> error("Unexpected request route")
+            }
+        }
+        val credential = TodoLoginCredential("synthetic-user", "synthetic-password", accountId)
+        val home = async { repository.refreshActiveAccount { credential } }
+        val board = async { repository.refreshActiveAccount { credential } }
+        home.await()
+        board.await()
+        assertEquals(1, requests.count { it.endsWith("/auth/login") })
+        assertEquals(1, requests.count { it.endsWith("/courses") })
+        repository.refreshActiveAccount(force = true) { error("Use the verified session for manual refresh") }
+        assertEquals(2, requests.count { it.endsWith("/courses") })
+        assertTrue(repository.disconnect())
+        requests.clear()
+        repository.refreshActiveAccount(force = true) { error("Must not read credentials after local logout") }
+        assertTrue(requests.isEmpty())
+    }
+
+    @Test fun automaticRefreshBacksOffAfterRateLimitWhileManualRetryCanImmediatelyRead() = runBlocking {
+        seed()
+        var reads = 0
+        val repository = repository { request ->
+            when (request.url.encodedPath) {
+                "/api/v1/auth/me" -> response(request, identity(accountId))
+                "/api/v1/courses" -> response(request, courses("a", "b"))
+                "/api/v1/courses/a/assignments" -> {
+                    reads++
+                    if (reads == 1) response(request, "{}", 429) else response(request, newAssignments())
+                }
+                "/api/v1/courses/b/assignments" -> if (reads == 2) response(request, "{}", 429)
+                    else response(request, """{"data":[]}""")
+                else -> error("Unexpected request route")
+            }
+        }
+        repeat(2) { repository.refreshActiveAccount { error("A rate limit is not a login failure") } }
+        assertEquals(1, reads)
+        assertEquals(GeniusTaError.NETWORK, repository.state.value?.error)
+        repository.refreshActiveAccount(force = true) { error("Session should be reused") }
+        repository.refreshActiveAccount { error("Partial read should back off too") }
+        assertEquals(2, reads)
+        assertEquals(GeniusTaError.PARTIAL, repository.state.value?.error)
+        repository.refreshActiveAccount(force = true) { error("Session should be reused") }
+        assertEquals(3, reads)
+        assertNull(repository.state.value?.error)
+        assertEquals("new-assignment", store().load().tasks.single().id)
+    }
+
+    @Test fun savedLoginCannotCrossAccountsOrRepeatAfterRejection() = runBlocking {
+        seed(expiresAt = 1L)
+        var attempts = 0
+        val repository = repository { request ->
+            attempts++
+            assertEquals("/api/v1/auth/login", request.url.encodedPath)
+            response(request, "{}", 401)
+        }
+        repository.refreshActiveAccount { TodoLoginCredential("other", "synthetic-password", "other-account") }
+        assertEquals(0, attempts)
+        repeat(2) {
+            repository.refreshActiveAccount { TodoLoginCredential("synthetic", "synthetic-password", accountId) }
+        }
+        assertEquals(1, attempts)
+        assertTrue(requireNotNull(repository.state.value).needsLogin)
+    }
+
+    @Test fun failedStageIsReportedAndUnverifiedIdentityIsNeverRetained() = runBlocking {
+        val phases = mapOf(
+            "/api/v1/auth/login" to GeniusTaStep.LOGIN,
+            "/api/v1/auth/me" to GeniusTaStep.IDENTITY,
+            "/api/v1/courses" to GeniusTaStep.COURSES,
+            "/api/v1/courses/a/assignments" to GeniusTaStep.ASSIGNMENTS,
+        )
+        for ((path, step) in phases) {
+            disk = null
+            val repository = repository { request ->
+                when (request.url.encodedPath) {
+                    path -> response(request, "{}", 503)
+                    "/api/v1/auth/login" -> loginResponse(request, accountId)
+                    "/api/v1/auth/me" -> response(request, identity(accountId))
+                    "/api/v1/courses" -> response(request, courses("a"))
+                    else -> error("Unexpected request route")
+                }
+            }
+            val verified = step == GeniusTaStep.COURSES || step == GeniusTaStep.ASSIGNMENTS
+            assertEquals(verified, repository.connect("synthetic-user", "synthetic-password"))
+            val state = requireNotNull(repository.state.value)
+            assertEquals(GeniusTaError.NETWORK, state.error)
+            assertEquals(step, state.failedAt)
+            assertEquals(verified, store().load().session != null)
+            assertEquals(!verified, state.needsLogin)
+        }
     }
 
     @Test fun loginRejectsUnpairedOrInsecureCookie() = runBlocking {

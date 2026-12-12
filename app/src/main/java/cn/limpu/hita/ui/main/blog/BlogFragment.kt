@@ -265,7 +265,6 @@ private fun CampusNoticeScreen(
     val refreshing = feed.refreshing
     val error = feed.error
     val lxgw = rememberLxgwFontFamily()
-    val context = LocalContext.current
     LaunchedEffect(campus) {
         if (refreshOnEnter) viewModel.syncOnPageOpen(campus)
     }
@@ -346,12 +345,7 @@ private fun CampusNoticeScreen(
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         items(notices, key = { "${it.campus}:${it.id}" }) { notice ->
-                            CampusNoticeRow(
-                                notice = notice,
-                                fontFamily = lxgw,
-                                onOpen = { CampusNoticeReaderActivity.open(context, notice) },
-                                onCopy = { copyNoticeLink(context, notice.title, notice.url) },
-                            )
+                            CampusNoticeRow(notice, lxgw)
                         }
                     }
                 }
@@ -395,18 +389,20 @@ private fun SyncFailureCaption(
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun CampusNoticeRow(
+internal fun CampusNoticeRow(
     notice: CampusNotice,
     fontFamily: FontFamily,
-    onOpen: () -> Unit,
-    onCopy: () -> Unit,
 ) {
+    val context = LocalContext.current
     val shape = hitaStyleCardShape(roundedRadius = 12.dp, cyberCut = 8.dp)
     Card(
         modifier = Modifier
             .fillMaxWidth()
             .hitaGlassCardModifier(shape, elevation = 6.dp)
-            .combinedClickable(onClick = onOpen, onLongClick = onCopy),
+            .combinedClickable(
+                onClick = { CampusNoticeReaderActivity.open(context, notice) },
+                onLongClick = { copyNoticeLink(context, notice.title, notice.url) },
+            ),
         shape = shape,
         colors = hitaGlassCardColors(glassAlpha = 0.46f),
         border = hitaGlassCardBorder(alpha = 0.28f),

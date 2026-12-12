@@ -22,6 +22,7 @@ import cn.limpu.hita.data.source.preference.ExamMemoStore
 import cn.limpu.hita.ui.eas.EASViewModel
 import cn.limpu.hita.ui.eas.TermQueryLiveData
 import cn.limpu.hita.ui.eas.TermSelectionDisplaySource
+import cn.limpu.hita.ui.eas.requiresAcademicLogin
 import cn.limpu.hita.ui.eas.sameTermKey
 import cn.limpu.hita.utils.LogUtils
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -50,9 +51,14 @@ class ExamViewModel internal constructor(
     private val termLoadGate = ExamTermLoadGate()
     private val examQueries = ExamQueryCoordinator(viewModelScope)
     private var termSession = easRepo.captureQuerySession()
+    private var termToRestore: TermItem? = null
 
     private val termQueries = TermQueryLiveData(viewModelScope, easRepo.querySessions, inputs.getTerms,
         onSessionChanged = {
+            val next = easRepo.querySessions.value
+            termToRestore = if (next.ownerKey != null && next.ownerKey == termSession.ownerKey &&
+                next.campus == termSession.campus && next.studentType == termSession.studentType
+            ) selectedTermDisplay.current() ?: termToRestore else null
             examQueries.cancel()
             termLoadGate.begin()
             previousTerm = null
@@ -115,6 +121,8 @@ class ExamViewModel internal constructor(
     }
     fun startRefresh() = refresh(refreshTerms = true)
 
+    fun refreshAfterWebLogin() = refresh(refreshTerms = true, bypassThrottle = true)
+
     fun filterTermOptions(terms: List<TermItem>): List<TermItem> =
         if (termSession.campus == EASToken.Campus.WEIHAI &&
             termSession.studentType == EASToken.TYPE.GRAD
@@ -126,7 +134,7 @@ class ExamViewModel internal constructor(
             )
         }
 
-    private fun refresh(refreshTerms: Boolean) {
+    private fun refresh(refreshTerms: Boolean, bypassThrottle: Boolean = false) {
         LogUtils.d("=== 🔄 startRefresh called ===", "ExamViewModel")
 
         val currentTime = inputs.nowMillis()
@@ -136,11 +144,20 @@ class ExamViewModel internal constructor(
         LogUtils.d("🌐 current selected term: ${selectedTerm?.name}, previous term: ${previousTerm?.name}, termJustChanged: $termJustChanged", "ExamViewModel")
 
         // 防止重复调用，但如果学期刚变化了则允许刷新
-        if (!termJustChanged && currentTime - lastRefreshTime < 1000) {
+        val previous = rawExamLiveData.value
+        val canRetry = previous.requiresAcademicLogin() || previous?.refreshFailed == true ||
+            previous?.state == DataState.STATE.NOT_AVAILABLE ||
+            previous?.state == DataState.STATE.FETCH_FAILED ||
+            previous?.stateRetried == DataState.STATE.FETCH_FAILED
+        if (!bypassThrottle && !canRetry && !termJustChanged && currentTime - lastRefreshTime in 0L..999L) {
             LogUtils.d("⚠️ Refresh called too frequently, skipping", "ExamViewModel")
             return
         }
         lastRefreshTime = currentTime
+        if (!sameTermKey(selectedTerm, previousTerm)) {
+            lastRemoteExams = emptyList()
+            lastRemoteFetchedAtMillis = null
+        }
         previousTerm = selectedTerm
         val refreshGeneration = examQueries.cancel()
         remoteRefreshFailure.value = false
@@ -170,10 +187,25 @@ class ExamViewModel internal constructor(
         LogUtils.d("🌐 calling getExamInfo API with term: ${selectedTerm.name}", "ExamViewModel")
 
         val operation = inputs.beginOperation(UsageAnalyticsEvent.EXAMS_REFRESH_STARTED)
+        val requestScope = easRepo.querySessions.value
         val request = inputs.createExamQueryRequest(selectedTerm)
         if (!examQueries.isCurrent(refreshGeneration)) return
         examQueries.start(request) { result ->
-            remoteRefreshFailure.value = result.state == DataState.STATE.FETCH_FAILED
+            // The main-thread delivery may be queued when the account changes.
+            if (requestScope != easRepo.querySessions.value) return@start
+            val failedWithData = result.state == DataState.STATE.SUCCESS &&
+                (result.refreshFailed || result.requiresAcademicLogin() || result.stateRetried == DataState.STATE.FETCH_FAILED)
+            remoteRefreshFailure.value = result.state == DataState.STATE.FETCH_FAILED || failedWithData
+            if (failedWithData) {
+                // A stale success is a fallback, not a new sync. Never move its timestamp forward.
+                inputs.finishOperation(operation, UsageAnalyticsEvent.EXAMS_REFRESH_FAILED, mapOf("error_category" to "unknown"))
+                result.data?.let { lastRemoteExams = it.filterNot(ExamItem::isMemo) }
+                lastRemoteFetchedAtMillis = result.cachedAtMillis ?: lastRemoteFetchedAtMillis
+                rawExamLiveData.value = mergeExamDataState(lastRemoteExams, examMemoStore.getAll(), result).apply {
+                    if (lastRemoteFetchedAtMillis != null) setFromCache(true).setStale(lastRemoteFetchedAtMillis, result.message)
+                }
+                return@start
+            }
             when (result.state) {
                 DataState.STATE.SUCCESS -> inputs.finishOperation(operation, UsageAnalyticsEvent.EXAMS_REFRESH_SUCCEEDED, emptyMap())
                 DataState.STATE.NOTHING, DataState.STATE.LOADING -> Unit
@@ -182,17 +214,24 @@ class ExamViewModel internal constructor(
             when (result.state) {
                 DataState.STATE.SUCCESS -> {
                     lastRemoteExams = result.data.orEmpty().filterNot(ExamItem::isMemo)
-                    lastRemoteFetchedAtMillis = System.currentTimeMillis()
-                    easRepo.cacheOwnerKey()?.let { ownerKey ->
-                        examCacheStore.save(ownerKey, selectedTerm.id, lastRemoteExams)
+                    if (result.fromCache) {
+                        lastRemoteFetchedAtMillis = result.cachedAtMillis
+                    } else {
+                        lastRemoteFetchedAtMillis = System.currentTimeMillis()
+                        requestScope.ownerKey?.let { ownerKey ->
+                            examCacheStore.save(ownerKey, selectedTerm.id, lastRemoteExams)
+                        }
                     }
                     rawExamLiveData.value = mergeExamDataState(lastRemoteExams, examMemoStore.getAll(), result)
                 }
-                DataState.STATE.FETCH_FAILED, DataState.STATE.NOT_LOGGED_IN -> {
+                DataState.STATE.FETCH_FAILED, DataState.STATE.NOT_LOGGED_IN, DataState.STATE.TOKEN_INVALID -> {
                     rawExamLiveData.value = mergeExamDataState(lastRemoteExams, examMemoStore.getAll(), result).apply {
                         // 还有旧数据可看时只标记「数据是旧的」，页面提示刷新失败但仍展示列表。
-                        if (state == DataState.STATE.SUCCESS && lastRemoteExams.isNotEmpty()) {
-                            setStale(lastRemoteFetchedAtMillis, result.message)
+                        if (result.stateRetried != DataState.STATE.NOT_LOGGED_IN &&
+                            result.stateRetried != DataState.STATE.TOKEN_INVALID
+                        ) setRetryState(result.state)
+                        if (lastRemoteFetchedAtMillis != null) {
+                            setFromCache(true).setStale(lastRemoteFetchedAtMillis, result.message)
                         }
                     }
                 }
@@ -201,7 +240,7 @@ class ExamViewModel internal constructor(
         }
     }
 
-    /** 先用上次成功的快照填上，避免进页面只看得到加载圈；没有快照时保留内存里的数据。 */
+    /** 先显示这个学期的快照；没有落盘快照时保留同一学期的内存结果。 */
     private fun seedFromCache(term: TermItem) {
         val ownerKey = easRepo.cacheOwnerKey() ?: return
         val cached = examCacheStore.read(ownerKey, term.id) ?: return
@@ -212,7 +251,9 @@ class ExamViewModel internal constructor(
     private fun handleTermLoad(state: DataState<List<TermItem>>) {
         when (val outcome = termLoadGate.consume(state)) {
             is ExamTermLoadOutcome.Selected -> {
-                selectedTermLiveData.value = outcome.term
+                val preferred = termToRestore
+                termToRestore = null
+                selectedTermLiveData.value = state.data?.firstOrNull { sameTermKey(it, preferred) } ?: outcome.term
                 refresh(refreshTerms = false)
             }
             is ExamTermLoadOutcome.Failed -> {
@@ -259,14 +300,27 @@ class ExamViewModel internal constructor(
             memoUpdatePosted = false
             // Memo edits remain independent of remote cancellation. Compute at delivery so an
             // earlier queued query cannot be overwritten by an old remote-list snapshot.
-            rawExamLiveData.value = mergeExamDataState(lastRemoteExams, examMemoStore.getAll(), null)
+            val current = rawExamLiveData.value
+            rawExamLiveData.value = DataState(
+                ExamMemoCodec.merge(lastRemoteExams, examMemoStore.getAll()),
+                current?.state?.takeUnless { it == DataState.STATE.LOADING }
+                    ?: DataState.STATE.SUCCESS,
+            ).apply {
+                message = current?.message
+                if (current != null) {
+                    fromCache = current.fromCache
+                    cachedAtMillis = current.cachedAtMillis
+                    refreshFailed = current.refreshFailed
+                    stateRetried = current.stateRetried
+                }
+            }
         }
     }
 
     private fun publishFilteredExamState() {
         val state = rawExamLiveData.value ?: return
         val data = state.data
-        if (state.state != DataState.STATE.SUCCESS || data.isNullOrEmpty()) {
+        if (data.isNullOrEmpty()) {
             examInfoLiveData.value = state
             return
         }
@@ -388,20 +442,17 @@ internal fun mergeExamDataState(
     remoteState: DataState<List<ExamItem>>?
 ): DataState<List<ExamItem>> {
     val merged = ExamMemoCodec.merge(remoteExams, memoExams)
-    if (remoteState?.state == DataState.STATE.NOT_LOGGED_IN) {
-        return DataState(merged, DataState.STATE.NOT_LOGGED_IN).apply {
-            message = remoteState.message
-        }
+    if (remoteState == null) return DataState(merged)
+    if (merged.isEmpty() && remoteState.state != DataState.STATE.SUCCESS && !remoteState.requiresAcademicLogin()) {
+        return remoteState
     }
-    return if (
-        merged.isNotEmpty() ||
-        remoteState == null ||
-        remoteState.state == DataState.STATE.SUCCESS
-    ) {
-        DataState(merged, DataState.STATE.SUCCESS).apply {
-            message = remoteState?.message
-        }
-    } else {
-        remoteState
+    val state = if (remoteState.requiresAcademicLogin()) remoteState.state else DataState.STATE.SUCCESS
+    return DataState(merged, state).apply {
+        message = remoteState.message
+        fromCache = remoteState.fromCache
+        cachedAtMillis = remoteState.cachedAtMillis
+        refreshFailed = remoteState.refreshFailed
+        stateRetried = remoteState.stateRetried
+        listAction = remoteState.listAction
     }
 }

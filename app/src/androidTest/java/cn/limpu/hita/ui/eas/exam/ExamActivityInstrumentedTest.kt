@@ -1,6 +1,14 @@
 package cn.limpu.hita.ui.eas.exam
 
+import android.app.Activity
 import android.app.Application
+import android.app.Instrumentation
+import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.uiautomator.By
+import androidx.test.uiautomator.UiDevice
+import androidx.test.uiautomator.Until
+import cn.limpu.hita.R
+import cn.limpu.hita.ui.eas.login.WebViewLoginActivity
 import android.content.Intent
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ActivityScenario
@@ -24,6 +32,33 @@ import org.junit.runner.RunWith
 class ExamActivityInstrumentedTest {
 
     private val app = ApplicationProvider.getApplicationContext<Application>()
+
+    @Test
+    fun manualReloginIsAvailableWithoutWaitingForAnExpiryAndSurvivesCancellation() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val device = UiDevice.getInstance(instrumentation)
+        val entry = By.text(app.getString(R.string.eas_relogin_entry))
+        // Intercept the activity before any real sign-in page or network request can start.
+        val monitor = instrumentation.addMonitor(
+            WebViewLoginActivity::class.java.name,
+            Instrumentation.ActivityResult(Activity.RESULT_CANCELED, null),
+            true,
+        )
+        try {
+            ActivityScenario.launch<ExamActivity>(Intent(app, ExamActivity::class.java)).use { scenario ->
+                repeat(2) { attempt ->
+                    val button = requireNotNull(device.wait(Until.findObject(entry), 8_000))
+                    assertEquals(1, device.findObjects(entry).size)
+                    button.click()
+                    instrumentation.waitForIdleSync()
+                    assertEquals(attempt + 1, monitor.hits)
+                    if (attempt == 0) scenario.recreate()
+                }
+            }
+        } finally {
+            instrumentation.removeMonitor(monitor)
+        }
+    }
 
     @Test
     fun recreationKeepsViewModelExamTypeAndCampusDerivedFilter() {

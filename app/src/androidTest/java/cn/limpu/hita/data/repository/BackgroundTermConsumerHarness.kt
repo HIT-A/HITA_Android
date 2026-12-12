@@ -33,6 +33,7 @@ import cn.limpu.hita.data.source.preference.EasPreferenceSource
 import cn.limpu.hita.data.source.preference.ScoreReminderStore
 import cn.limpu.hita.data.source.preference.TimetablePreferenceSource
 import cn.limpu.hita.data.source.web.service.EASService
+import cn.limpu.hita.data.source.web.service.EASShenzhenService
 import com.limpu.component.data.DataState
 import java.io.Closeable
 import java.io.File
@@ -49,7 +50,9 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlin.coroutines.resume
 
 /** Real repository/Room/preferences with scripted remote results, never a campus account. */
-internal class BackgroundTermConsumerHarness : Closeable {
+internal class BackgroundTermConsumerHarness(
+    shenzhenService: EASShenzhenService? = null,
+) : Closeable {
     val application = IsolatedApplication(ApplicationProvider.getApplicationContext())
     val preferences = EasPreferenceSource(application).also { it.saveEasToken(account()) }
     val database = Room.inMemoryDatabaseBuilder(application, AppDatabase::class.java).build()
@@ -130,7 +133,12 @@ internal class BackgroundTermConsumerHarness : Closeable {
         application, preferences, EasCredentialStore(application),
         TimetablePreferenceSource(application, preferences), TimetableChangeStore(application),
         TimetableMutationLock(), database,
-        EasRepositoryServiceFactories(benbu = { service }, weihai = { service }),
+        EasRepositoryServiceFactories(
+            benbu = { service }, weihai = { service },
+            shenzhen = { refreshed, credentials ->
+                shenzhenService ?: LegacyEasRepositorySourceFactory.shenzhen(refreshed, credentials)
+            },
+        ),
     )
 
     fun input(actionInput: String = "{\"week\":2}") = ReActToolInput(

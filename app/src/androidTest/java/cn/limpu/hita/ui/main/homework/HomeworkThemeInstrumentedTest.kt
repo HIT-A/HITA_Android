@@ -49,7 +49,7 @@ class HomeworkThemeInstrumentedTest {
                 ThemeTools.setThemeMode(context, mode)
                 ActivityScenario.launch(HomeworkActivity::class.java).use { scenario ->
                     requireNotNull(device.wait(Until.findObject(By.desc(backLabel)), 5_000))
-                    requireNotNull(device.wait(Until.findObject(By.clazz(EditText::class.java)), 5_000))
+                    requireNotNull(device.wait(Until.findObject(By.desc(context.getString(R.string.homework_actions))), 5_000))
                     val page = capture(scenario)
                     try {
                         scenario.onActivity { activity ->
@@ -93,6 +93,8 @@ class HomeworkThemeInstrumentedTest {
     @Test
     fun standaloneRetainsDraftOnRecreationAndToolbarNavigatesBack() {
         ActivityScenario.launch(HomeworkActivity::class.java).use { scenario ->
+            requireNotNull(device.wait(Until.findObject(By.desc(context.getString(R.string.homework_actions))), 5_000)).click()
+            requireNotNull(device.wait(Until.findObject(By.text(context.getString(R.string.homework_add)).enabled(true)), 5_000)).click()
             val editor = By.clazz(EditText::class.java)
             val draft = "fixture unsaved todo"
             val draftField = By.clazz(EditText::class.java).text(draft)
@@ -101,6 +103,8 @@ class HomeworkThemeInstrumentedTest {
 
             scenario.recreate()
             requireNotNull(device.wait(Until.findObject(draftField), 5_000))
+            requireNotNull(device.wait(Until.findObject(By.text(context.getString(R.string.homework_cancel))), 5_000)).click()
+            requireNotNull(device.wait(Until.findObject(By.text(context.getString(R.string.homework_discard))), 5_000)).click()
             val destroyed = CountDownLatch(1)
             scenario.onActivity { activity ->
                 activity.lifecycle.addObserver(object : DefaultLifecycleObserver {

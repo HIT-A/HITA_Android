@@ -142,7 +142,7 @@ class BenbuEASWebSource internal constructor(
                         this.username = this.username ?: extractLoginIdentity(cookiesMap)
                         this.password = password.ifBlank { username }
                     }
-                    LogUtils.success("login: Benbu login ok, username=${token.username}")
+                    LogUtils.success("login: Benbu login ok")
                     result.postValue(DataState(token, DataState.STATE.SUCCESS))
                 } else {
                     LogUtils.e("login: Benbu login failed, status=${response.statusCode()}")

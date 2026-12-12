@@ -38,11 +38,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.livedata.observeAsState
 import androidx.compose.runtime.mutableStateOf
@@ -66,7 +64,6 @@ import cn.limpu.hita.data.analytics.UsageAnalyticsClient
 import cn.limpu.hita.data.analytics.UsageAnalyticsEvent
 import cn.limpu.hita.data.model.eas.CourseScoreItem
 import cn.limpu.hita.data.model.eas.ScoreSummary
-import cn.limpu.hita.data.model.eas.EASToken
 import cn.limpu.hita.data.model.eas.TermItem
 import cn.limpu.hita.data.source.preference.ScoreReminderStore
 import cn.limpu.hita.data.source.web.service.EASService
@@ -74,8 +71,9 @@ import cn.limpu.hita.data.work.ScoreReminderScheduler
 import cn.limpu.hita.ui.base.ComposeViewBinding
 import cn.limpu.hita.ui.design.HitaComposeTheme
 import cn.limpu.hita.ui.design.HitaTheme
-import cn.limpu.hita.ui.design.StaleDataBanner
+import cn.limpu.hita.ui.eas.AcademicRefreshFeedback
 import cn.limpu.hita.ui.eas.EASActivity
+import cn.limpu.hita.ui.eas.academicRefreshFailure
 import cn.limpu.hita.utils.TermNameFormatter
 import cn.limpu.hita.utils.WeightedScoreCalculator
 import cn.limpu.hita.utils.formatCredits
@@ -88,9 +86,7 @@ class ScoreInquiryActivity :
     EASActivity<ScoreInquiryViewModel, ComposeViewBinding>() {
 
     override val viewModel: ScoreInquiryViewModel by viewModels()
-    override val autoLaunchWebLoginForSessionRecovery = false
     private lateinit var scoreReminderStore: ScoreReminderStore
-    private var scoreQueryInFlight = false
     private var isRefreshing by mutableStateOf(false)
     private var showEmpty by mutableStateOf(false)
     private var scoreReminderEnabled by mutableStateOf(false)
@@ -117,63 +113,28 @@ class ScoreInquiryActivity :
 
     private fun bindLiveData() {
         viewModel.termsLiveData.observe(this) { data ->
+            recoverAcademicSession(data)
             when (data.state) {
-                DataState.STATE.NOT_LOGGED_IN -> {
-                    if (!handleSessionExpired {
-                            scoreQueryInFlight = true
-                            isRefreshing = true
-                            viewModel.startRefresh()
-                            true
-                        }) {
-                        scoreQueryInFlight = false
-                    }
-                }
-
-                DataState.STATE.SUCCESS, DataState.STATE.NOTHING, DataState.STATE.LOADING -> Unit
-
-                else -> {
+                DataState.STATE.SUCCESS -> if (viewModel.selectedTermsLiveData.value.isNullOrEmpty()) {
                     isRefreshing = false
                     showEmpty = true
                 }
+                DataState.STATE.NOTHING, DataState.STATE.LOADING -> Unit
+                else -> isRefreshing = false
             }
         }
-        viewModel.selectedTermsLiveData.observe(this) { terms ->
-            if (terms.isNotEmpty()) {
-                isRefreshing = true
-            }
-        }
+        // The score flow emits LOADING on every query. Replaying the selected filters
+        // after recreation must not hide a completed result or its retry action.
         viewModel.scoresLiveData.observe(this) {
             if (it.state == DataState.STATE.LOADING) {
                 isRefreshing = true
                 return@observe
             }
             isRefreshing = false
-            val latestItems = it.data ?: emptyList()
-            when (it.state) {
-                DataState.STATE.SUCCESS -> {
-                    scoreQueryInFlight = false
-                    resetSessionRetryState()
-                }
-
-                DataState.STATE.NOT_LOGGED_IN -> {
-                    if (!handleSessionExpired { retryCurrentScoreQuery() }) {
-                        scoreQueryInFlight = false
-                    }
-                }
-
-                else -> {
-                    scoreQueryInFlight = false
-                    resetSessionRetryState()
-                }
-            }
-            showEmpty = latestItems.isEmpty()
+            recoverAcademicSession(it)
+            showEmpty = it.data.isNullOrEmpty()
         }
         viewModel.localScoreLiveData.observe(this) { }
-        viewModel.selectedTestTypeLiveData.observe(this) {
-            if (it != null) {
-                isRefreshing = true
-            }
-        }
     }
 
     override fun initViews() {
@@ -184,7 +145,6 @@ class ScoreInquiryActivity :
         bindLiveData()
         viewModel.ensureDefaultTestType()
         (binding.root as ComposeView).setContent {
-            val session by easRepository.querySessions.collectAsState()
             HitaComposeTheme() {
                 ScoreInquiryScreen(
                     viewModel = viewModel,
@@ -193,11 +153,8 @@ class ScoreInquiryActivity :
                     reminderEnabled = scoreReminderEnabled,
                     getDisplayTermName = ::getDisplayTermName,
                     onBack = { onBackPressedDispatcher.onBackPressed() },
-                    onRefresh = {
-                        refresh()
-                        viewModel.retryCurrentQuery()
-                    },
-                    onRelogin = if (session.campus == EASToken.Campus.BENBU) ::launchCurrentWebLogin else null,
+                    onRefresh = ::refresh,
+                    onRelogin = ::launchCurrentWebLogin,
                     onPickStartTerm = { pickTerm(isStart = true) },
                     onPickEndTerm = { pickTerm(isStart = false) },
                     onPickTestType = { pickTestType() },
@@ -239,19 +196,9 @@ class ScoreInquiryActivity :
             .setTitle(getString(R.string.pick_test_type))
             .setOnConfirmListener(object : PopUpCheckableList.OnConfirmListener<EASService.TestType> {
                 override fun OnConfirm(title: String?, key: EASService.TestType) {
-                    scoreQueryInFlight = true
                     viewModel.selectTestType(key)
                 }
             }).show(supportFragmentManager, "types")
-    }
-
-    private fun retryCurrentScoreQuery(): Boolean {
-        if (viewModel.retryCurrentQuery()) {
-            scoreQueryInFlight = true
-            isRefreshing = true
-            return true
-        }
-        return false
     }
 
     private fun getDisplayTermName(term: TermItem): String {
@@ -260,8 +207,7 @@ class ScoreInquiryActivity :
 
     override fun refresh() {
         isRefreshing = true
-        scoreQueryInFlight = true
-        viewModel.startRefresh()
+        viewModel.refreshGrades()
     }
 
     private fun updateScoreReminderEnabled(enabled: Boolean) {
@@ -302,7 +248,7 @@ private fun ScoreInquiryScreen(
     getDisplayTermName: (TermItem) -> String,
     onBack: () -> Unit,
     onRefresh: () -> Unit,
-    onRelogin: (() -> Unit)?,
+    onRelogin: () -> Unit,
     onPickStartTerm: () -> Unit,
     onPickEndTerm: () -> Unit,
     onPickTestType: () -> Unit,
@@ -317,11 +263,7 @@ private fun ScoreInquiryScreen(
     val selectedTestType by viewModel.selectedTestTypeLiveData.observeAsState()
     val scoresState by viewModel.scoresLiveData.observeAsState()
     val termsState by viewModel.termsLiveData.observeAsState()
-    val queryMessage = termsState?.takeIf { it.state == DataState.STATE.FETCH_FAILED }?.message
-        ?: scoresState?.takeIf { it.state == DataState.STATE.FETCH_FAILED }?.message
-    val queryFailed = listOf(termsState?.state, scoresState?.state).any {
-        it == DataState.STATE.FETCH_FAILED || it == DataState.STATE.NOT_LOGGED_IN
-    }
+    val refreshFailure = academicRefreshFailure(scoresState, termsState)
     val summary by viewModel.scoreSummaryLiveData.observeAsState()
     val localEstimate by viewModel.localScoreLiveData.observeAsState()
     val scores = scoresState?.data.orEmpty()
@@ -381,21 +323,13 @@ private fun ScoreInquiryScreen(
             onPickEndTerm = onPickEndTerm,
             onPickTestType = onPickTestType
         )
-        if (!isRefreshing && queryFailed && onRelogin != null) {
-            TextButton(modifier = Modifier.padding(horizontal = tokens.spacing.lg), onClick = onRelogin) {
-                Text(stringResource(R.string.eas_relogin_entry))
-            }
-        }
         Box(modifier = Modifier.fillMaxSize()) {
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(bottom = tokens.spacing.xl)
             ) {
-                if (scoresState?.refreshFailed == true && !isRefreshing) {
-                    // 刷新失败但还有上次成绩可看（可能只剩官方汇总，列表为空）：提示数据是旧的。
-                    item {
-                        StaleDataBanner(cachedAtMillis = scoresState?.cachedAtMillis, onRetry = onRefresh)
-                    }
+                if (refreshFailure != null && !isRefreshing) {
+                    item { AcademicRefreshFeedback(refreshFailure, onRefresh, onRelogin) }
                 }
                 item {
                     ScoreSummaryCard(summary = summary, localEstimate = localEstimate)
@@ -412,9 +346,9 @@ private fun ScoreInquiryScreen(
                         onChange = onReminderChange
                     )
                 }
-                if (showEmpty && scores.isEmpty() && !isRefreshing) {
+                if (showEmpty && scores.isEmpty() && !isRefreshing && refreshFailure == null) {
                     item {
-                        ScoreEmptyView(queryMessage)
+                        ScoreEmptyView(null)
                     }
                 }
                 if (scores.isNotEmpty()) {

@@ -659,7 +659,7 @@ class EASWebSource internal constructor(
                 }
             }
         }
-        LogUtils.e("loginCore: ALL login attempts failed, username=$username")
+        LogUtils.e("loginCore: ALL login attempts failed")
         return token
     }
 
@@ -1279,10 +1279,14 @@ class EASWebSource internal constructor(
         term: TermItem?,
         useWebSession: Boolean,
         checkCancelled: () -> Unit = {},
-    ): DataState<List<ExamItem>> = if (useWebSession) {
-        requestShenzhenWebExamItems(token, term, checkCancelled)
-    } else {
-        requestShenzhenApiExamItems(token, term, checkCancelled)
+    ): DataState<List<ExamItem>> {
+        if (useWebSession) return requestShenzhenWebExamItems(token, term, checkCancelled)
+        val apiResult = requestShenzhenApiExamItems(token, term, checkCancelled)
+        if (apiResult.state == DataState.STATE.NOT_LOGGED_IN && token.hasShenzhenWebSession()) {
+            checkCancelled()
+            return requestShenzhenWebExamItems(token, term, checkCancelled)
+        }
+        return apiResult
     }
 
     private fun requestShenzhenApiExamItems(
