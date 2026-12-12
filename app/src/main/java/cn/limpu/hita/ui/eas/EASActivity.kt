@@ -33,13 +33,14 @@ abstract class EASActivity<T : EASViewModel, V : ViewBinding> : HiltBaseActivity
     protected abstract val viewModel: T
     private val sessionRecovery = EasSessionRecoveryState()
     private var waitingForWebLogin = false
-    private var verifyingWebSession = false
+    private val verifyingWebSession get() = viewModel.pendingWebSession != null
     private var silentLoginAttempted = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         waitingForWebLogin = savedInstanceState?.getBoolean(STATE_WAITING_FOR_WEB_LOGIN) == true
         silentLoginAttempted = savedInstanceState?.getBoolean(STATE_SILENT_LOGIN_ATTEMPTED) == true
         super.onCreate(savedInstanceState)
+        observePendingWebSession()
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -56,7 +57,7 @@ abstract class EASActivity<T : EASViewModel, V : ViewBinding> : HiltBaseActivity
     protected open val autoLaunchWebLoginForSessionRecovery: Boolean = true
 
     override fun onStart() {
-        val recoveringOnEntry = sessionRecovery.isRecovering
+        val recoveringOnEntry = sessionRecovery.isRecovering || verifyingWebSession
         super.onStart()
         // The login result owns the retry when returning from the authentication WebView.
         if (recoveringOnEntry || sessionRecovery.isRecovering ||
@@ -179,8 +180,7 @@ abstract class EASActivity<T : EASViewModel, V : ViewBinding> : HiltBaseActivity
         if (requestCode == REQUEST_CODE_DIRECT_WEB_LOGIN) {
             waitingForWebLogin = false
             if (resultCode != Activity.RESULT_OK || data == null) return
-            // 网页登录已把 cookie 交回来；落库交给宿主页面自己的 refresh 触发校验，
-            // 这里只负责把 Web 会话写进 token，失败时下一次 refresh 会再次提示。
+            if (verifyingWebSession) return
             val cookiesJson = data.getStringExtra("cookies") ?: return
             val campusName = data.getStringExtra(WebViewLoginActivity.EXTRA_CAMPUS)
             val campus = runCatching { EASToken.Campus.valueOf(campusName.orEmpty()) }.getOrNull()
@@ -189,26 +189,29 @@ abstract class EASActivity<T : EASViewModel, V : ViewBinding> : HiltBaseActivity
                 data.getStringExtra(WebViewLoginActivity.EXTRA_STUDENT_TYPE) ==
                 ShenzhenWebAutoLogin.POSTGRAD
             ) EASToken.TYPE.GRAD else EASToken.TYPE.UNDERGRAD
-            verifyingWebSession = true
-            val loginResult = easRepository.loginWithWebSession(
+            viewModel.pendingWebSession = easRepository.loginWithWebSession(
                 cookiesJson = cookiesJson,
                 webBaseUrl = data.getStringExtra("web_base_url"),
                 electronicExpToken = data.getStringExtra("electronic_exp_token"),
                 campus = campus,
                 studentType = studentType,
             )
-            loginResult.observe(this) { state ->
-                if (state.state == DataState.STATE.NOTHING || state.state == DataState.STATE.LOADING) {
-                    return@observe
-                }
-                loginResult.removeObservers(this)
-                verifyingWebSession = false
-                if (state.state == DataState.STATE.SUCCESS && state.data == true) {
-                    easRepository.clearSessionExpired()
-                    onWebSessionRestored()
-                } else {
-                    LogUtils.w("direct web login failed: state=${state.state}")
-                }
+            observePendingWebSession()
+        }
+    }
+
+    private fun observePendingWebSession() {
+        val loginResult = viewModel.pendingWebSession ?: return
+        loginResult.observe(this) { state ->
+            if (state.state == DataState.STATE.NOTHING || state.state == DataState.STATE.LOADING) return@observe
+            loginResult.removeObservers(this)
+            if (viewModel.pendingWebSession !== loginResult) return@observe
+            viewModel.pendingWebSession = null
+            if (state.state == DataState.STATE.SUCCESS && state.data == true) {
+                easRepository.clearSessionExpired()
+                onWebSessionRestored()
+            } else {
+                LogUtils.w("direct web login failed: state=${state.state}")
             }
         }
     }

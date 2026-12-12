@@ -123,11 +123,8 @@ class ScoreInquiryActivity :
                 else -> isRefreshing = false
             }
         }
-        viewModel.selectedTermsLiveData.observe(this) { terms ->
-            if (terms.isNotEmpty()) {
-                isRefreshing = true
-            }
-        }
+        // The score flow emits LOADING on every query. Replaying the selected filters
+        // after recreation must not hide a completed result or its retry action.
         viewModel.scoresLiveData.observe(this) {
             if (it.state == DataState.STATE.LOADING) {
                 isRefreshing = true
@@ -138,11 +135,6 @@ class ScoreInquiryActivity :
             showEmpty = it.data.isNullOrEmpty()
         }
         viewModel.localScoreLiveData.observe(this) { }
-        viewModel.selectedTestTypeLiveData.observe(this) {
-            if (it != null) {
-                isRefreshing = true
-            }
-        }
     }
 
     override fun initViews() {
