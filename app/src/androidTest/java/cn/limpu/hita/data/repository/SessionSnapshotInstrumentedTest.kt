@@ -6,6 +6,7 @@ import android.content.SharedPreferences
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import cn.limpu.hita.data.model.eas.EASToken
+import cn.limpu.hita.data.source.preference.EasCredentialStore
 import cn.limpu.hita.data.source.preference.EasPreferenceSource
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -104,6 +105,62 @@ class SessionSnapshotInstrumentedTest {
             assertFalse(second.querySessionState.current().loggedIn)
             assertFalse(second.getEasToken().isLogin())
             assertFalse(reopen(context).getEasToken().isLogin())
+        }
+    }
+
+    @Test fun temporarilyUnavailableCredentialFileSurvivesUntilTheNextOpen() {
+        BackgroundTermConsumerHarness.IsolatedApplication(target).use { context ->
+            val campus = EASToken.Campus.SHENZHEN
+            val credentials = "local_eas_credentials"
+            EasCredentialStore(context).save(campus, "fixture", "test-secret")
+            val original = context.getSharedPreferences(credentials, Context.MODE_PRIVATE).all
+            assertTrue(original.isNotEmpty())
+            val unavailable = object : ContextWrapper(context) {
+                override fun getApplicationContext(): Context = this
+                override fun getSharedPreferences(name: String, mode: Int): SharedPreferences {
+                    if (name == credentials) throw IllegalStateException("simulate locked preferences")
+                    return super.getSharedPreferences(name, mode)
+                }
+            }
+            val fallback = EasCredentialStore(unavailable)
+            assertNull(fallback.get(campus))
+            fallback.save(campus, "temporary", "transient-secret")
+            assertFalse(fallback.migrateLegacyIfNeeded(EasPreferenceSource(context)))
+            assertEquals(original, context.getSharedPreferences(credentials, Context.MODE_PRIVATE).all)
+            val reopened = EasCredentialStore(context)
+            assertEquals("test-secret", reopened.get(campus)?.password)
+            assertNull(reopened.get(campus, "temporary"))
+        }
+    }
+
+    @Test fun unreadableEncryptedLegacyIsNotReplacedByAnEmptyMigration() {
+        BackgroundTermConsumerHarness.IsolatedApplication(target).use { context ->
+            val old = context.getSharedPreferences("local_eas_token", Context.MODE_PRIVATE)
+            val key = "__androidx_security_crypto_encrypted_prefs_key_keyset__"
+            old.edit().putString(key, "malformed-keyset").commit()
+            val first = EasPreferenceSource(context)
+            assertFalse(first.getEasToken().isLogin())
+            assertFalse(first.saveEasToken(first.getEasToken()))
+            assertFalse(first.querySessionState.storage.contains("discard_unavailable_session"))
+            assertEquals("malformed-keyset", old.getString(key, null))
+            // Simulate successful recovery of the old preferences on the next open.
+            old.edit().clear().putString("username", "legacy-fixture").commit()
+            assertEquals("legacy-fixture", reopen(context).getEasToken().username)
+        }
+    }
+
+    @Test fun logoutWithACorruptEntryDoesNotBlockTheNextLogin() {
+        BackgroundTermConsumerHarness.IsolatedApplication(target).use { context ->
+            val source = EasPreferenceSource(context)
+            source.saveEasToken(BackgroundTermConsumerHarness.account())
+            context.getSharedPreferences("local_eas_token_secure_v2", Context.MODE_PRIVATE)
+                .edit().putString("invalid-raw-entry", "unreadable").commit()
+            source.clearEasToken()
+            assertFalse(source.getEasToken().isLogin())
+            val next = reopen(context)
+            assertFalse(next.getEasToken().isLogin())
+            next.saveEasToken(BackgroundTermConsumerHarness.account().apply { username = "new" })
+            assertEquals("new", reopen(context).getEasToken().username)
         }
     }
 

@@ -24,7 +24,7 @@ private val LEGACY_TOKEN_STRING_KEYS = listOf(
     "grade", "className", "sfxsx", "email", "phone", "electronicExpToken"
 )
 
-private fun openEncryptedPrefs(context: Context, name: String, discard: Boolean): SharedPreferences? {
+internal fun openEncryptedPrefs(context: Context, name: String, discard: Boolean = false): SharedPreferences? {
     fun create(): SharedPreferences = EncryptedSharedPreferences.create(
         name,
         MasterKeys.getOrCreate(MasterKeys.AES256_GCM_SPEC),
@@ -119,21 +119,30 @@ private fun SharedPreferences.writeChanges(previous: EASToken, next: EASToken): 
     return true
 }
 
-private fun SharedPreferences.clearSession(): Boolean =
+private fun SharedPreferences.clearSession(): Boolean = try {
     edit().clear().putBoolean(KEY_MIGRATION_COMPLETE, true).commit()
+} catch (_: Exception) {
+    // EncryptedSharedPreferences enumerates and decrypts keys when clearing. Even one
+    // corrupt entry must not abort logout or leave the current account published.
+    false
+}
 
 private class SessionStore(context: Context, coordination: SharedPreferences) {
     private fun open(context: Context, coordination: SharedPreferences): SharedPreferences {
         val discard = coordination.getBoolean(DISCARD_OLD_SESSION, false)
-        val encryptedPrefs = openEncryptedPrefs(context, SP_NAME_EAS_TOKEN, discard)
-        if (encryptedPrefs == null) {
+        var encryptedPrefs = openEncryptedPrefs(context, SP_NAME_EAS_TOKEN, discard) ?: run {
             LogUtils.e("EAS encrypted prefs unavailable; not persisting session or migrating secrets")
             return InMemorySharedPreferences()
         }
         runCatching { context.deleteSharedPreferences("${SP_NAME_EAS_TOKEN}_fallback") }
         // A logout/account change while the keys were unavailable invalidates the old disk session.
         if (discard) {
-            if (!encryptedPrefs.clearSession()) return InMemorySharedPreferences()
+            if (!encryptedPrefs.clearSession()) {
+                // Only a recorded user logout/replacement permits dropping a corrupt session.
+                if (!context.deleteSharedPreferences(SP_NAME_EAS_TOKEN)) return InMemorySharedPreferences()
+                encryptedPrefs = openEncryptedPrefs(context, SP_NAME_EAS_TOKEN) ?: return InMemorySharedPreferences()
+                if (!encryptedPrefs.clearSession()) return InMemorySharedPreferences()
+            }
             coordination.edit().remove(DISCARD_OLD_SESSION).apply()
         }
         if (!encryptedPrefs.getBoolean(KEY_MIGRATION_COMPLETE, false)) {
@@ -167,6 +176,12 @@ private class SessionStore(context: Context, coordination: SharedPreferences) {
                 }
             } else {
                 null
+            }
+            if (hasEncryptedLegacy && encryptedData == null) {
+                // A locked old keyset is not an empty account. Leave the migration pending so a
+                // subsequent process can retry, unless the user explicitly replaces the session.
+                LogUtils.w("EAS legacy keyset unavailable; deferring credential migration")
+                return InMemorySharedPreferences()
             }
             val oldData = LegacyPreferenceMigration.preferredSource(plainData, encryptedData)
             val saved = LegacyPreferenceMigration.copyThenDelete(
@@ -232,8 +247,8 @@ class EasPreferenceSource(context: Context) {
     /** False means a service callback returned the exact same persisted session. */
     fun saveEasToken(token: EASToken): Boolean = synchronized(querySessionState.lock) {
         val next = token.sessionCopy()
-        if (preference is InMemorySharedPreferences) invalidateUnavailableSession()
         val changed = preference.writeChanges(store.snapshot, next)
+        if (changed && preference is InMemorySharedPreferences) invalidateUnavailableSession()
         store.snapshot = next
         querySessionState.publish(next)
         changed
