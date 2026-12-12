@@ -10,8 +10,7 @@ import javax.inject.Inject
 class CampusNoticeViewModel @Inject constructor(
     private val repository: CampusNoticeRepository,
 ) : ViewModel() {
-    val refreshing = repository.refreshing
-    val syncError = repository.syncError
+    internal fun feedFor(campus: EASToken.Campus) = repository.observeFeed(campus)
 
     fun noticesFor(campus: EASToken.Campus) = repository.observeNotices(campus)
 
