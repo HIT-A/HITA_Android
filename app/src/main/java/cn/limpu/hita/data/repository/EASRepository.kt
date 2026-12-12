@@ -450,7 +450,7 @@ class EASRepository @Inject internal constructor(
             if (!hasDisplayInfo && attempt < LOGIN_ENRICH_MAX_RETRIES) {
                 LogUtils.w(
                     "login: personal info not ready, retry=${attempt + 1}, " +
-                        "state=${enrichedState.state}, message=${enrichedState.message}"
+                        "state=${enrichedState.state}"
                 )
                 Handler(Looper.getMainLooper()).postDelayed(
                     {
@@ -473,10 +473,7 @@ class EASRepository @Inject internal constructor(
             if (finalToken.electronicExpToken.isNullOrBlank()) {
                 finalToken.electronicExpToken = token.electronicExpToken
             }
-            LogUtils.d(
-                "login: saving token campus=$campus name=${finalToken.name} " +
-                    "stuId=${finalToken.stuId} electronic=${!finalToken.electronicExpToken.isNullOrBlank()}"
-            )
+            LogUtils.d("login: saving token campus=$campus hasDisplayInfo=$hasDisplayInfo")
             if (saveEasToken(finalToken, expectedEpoch, credentialsToSave, verifiedBenbuLogin = campus == EASToken.Campus.BENBU)) {
                 result.value = DataState(true, DataState.STATE.SUCCESS)
             } else {
@@ -536,7 +533,7 @@ class EASRepository @Inject internal constructor(
                 } else {
                     checkedToken
                 }
-                LogUtils.d("loginCheck: saving enriched token name=${finalToken.name}")
+                LogUtils.d("loginCheck: saving enriched token")
                 if (saveEasToken(finalToken, expectedEpoch)) {
                     result.value = DataState(true, DataState.STATE.SUCCESS)
                 } else {

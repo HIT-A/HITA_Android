@@ -659,7 +659,7 @@ class EASWebSource internal constructor(
                 }
             }
         }
-        LogUtils.e("loginCore: ALL login attempts failed, username=$username")
+        LogUtils.e("loginCore: ALL login attempts failed")
         return token
     }
 
