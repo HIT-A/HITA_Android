@@ -20,6 +20,9 @@ internal object CampusNoticeArticleParser {
     )
     private val format = Safelist.basic().apply {
         addTags("div", "h1", "h2", "h3", "h4", "u")
+        addTags("table", "caption", "thead", "tbody", "tfoot", "tr", "th", "td")
+        addAttributes("th", "rowspan", "colspan", "scope")
+        addAttributes("td", "rowspan", "colspan")
         removeProtocols("a", "href", "ftp", "mailto")
     }
 
@@ -119,7 +122,8 @@ internal object CampusNoticeArticleParser {
                 if (!link.hasText()) link.text(link.attr("title").ifBlank { fileName(url, "") ?: url })
             }
         }
-        return Jsoup.clean(content.html(), pageUrl, format).takeIf { html ->
+        val body = if (content.normalName() == "table") content.outerHtml() else content.html()
+        return Jsoup.clean(body, pageUrl, format).takeIf { html ->
             Jsoup.parseBodyFragment(html).body().hasText()
         }
     }

@@ -26,7 +26,9 @@ import androidx.test.uiautomator.By
 import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.Until
 import cn.limpu.hita.data.model.notice.CampusNotice
+import cn.limpu.hita.data.repository.CampusNoticeArticleResult
 import cn.limpu.hita.data.repository.CampusNoticeRepository
+import cn.limpu.hita.data.source.web.notice.CampusNoticeArticleParser
 import cn.limpu.hita.data.source.web.notice.CampusNoticeTransport
 import cn.limpu.hita.ui.design.HitaComposeTheme
 import cn.limpu.hita.ui.main.blog.CampusNoticeRow
@@ -49,6 +51,40 @@ class CampusNoticeReaderInstrumentedTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val device = UiDevice.getInstance(instrumentation)
     private val app = instrumentation.targetContext.applicationContext as Application
+
+    @Test fun tableKeepsRowsAndColumnsAndRoutesAttachmentToTheReader() {
+        val page = """<div id="vsb_content"><table>
+            <thead><tr><th>学部</th><th>姓名</th><th>参赛课程名称</th><th>赛道</th></tr></thead>
+            <tbody><tr><td rowspan="2">信息学部</td><td>张同学</td><td>操作系统</td><td>第一组</td></tr>
+            <tr><td>李同学</td><td>电路与电子学</td><td>第二组</td></tr>
+            <tr><td colspan="4"><a href="/files/result.pdf">表内附件.pdf</a></td></tr></tbody>
+            </table><p>表后说明</p></div>"""
+        val html = checkNotNull(CampusNoticeArticleParser.parse(
+            page, "https://info.hitsz.edu.cn/content.jsp?wbnewsid=123",
+        ))
+        val clicked = AtomicReference<Pair<String, String>?>()
+        ActivityScenario.launch(ComponentActivity::class.java).use { host ->
+            host.onActivity { activity ->
+                activity.setContent {
+                    HitaComposeTheme {
+                        NoticeReader("校内公示", CampusNoticeArticleResult.Ready(html),
+                            {}, {}, {}, {}, false) { url, label -> clicked.set(url to label) }
+                    }
+                }
+            }
+            fun item(text: String) = checkNotNull(device.wait(Until.findObject(By.text(text)), 8_000)) { text }
+            val name = item("张同学").visibleBounds
+            val course = item("操作系统").visibleBounds
+            val next = item("李同学").visibleBounds
+            // WebView rounds adjacent accessibility bounds outwards to whole pixels.
+            assertTrue("姓名 $name 课程 $course", name.centerX() < course.left && name.centerY() in course.top..course.bottom)
+            assertTrue("第一行 $name 第二行 $next", name.centerY() < next.top && name.centerX() in next.left..next.right)
+            assertTrue(item("表后说明").visibleBounds.top > next.bottom)
+            item("表内附件.pdf").click()
+            await { clicked.get() != null }
+            assertEquals("https://info.hitsz.edu.cn/files/result.pdf" to "表内附件.pdf", clicked.get())
+        }
+    }
 
     @Test fun tapShenzhenRowThenCancelAndSaveAttachmentWithoutBrowser() {
         val notice = CampusNotice("SHENZHEN", "fixture", "测试校内通知",

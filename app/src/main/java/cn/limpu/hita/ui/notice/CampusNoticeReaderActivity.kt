@@ -184,6 +184,11 @@ internal fun NoticeReader(
             },
         )
     }) { insets ->
+        // HtmlCompat ignores table structure. Only documents with tables need a layout engine.
+        if (article is CampusNoticeArticleResult.Ready && "<table" in article.html) {
+            NoticeTableArticle(title, article.html, onClickLink, Modifier.fillMaxSize().padding(insets))
+            return@Scaffold
+        }
         Column(
             Modifier.fillMaxSize().padding(insets).verticalScroll(rememberScrollState()).padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
