@@ -2195,6 +2195,8 @@
     <string name="today_retained">本地记录</string>
     <string name="today_retry">重新读取</string>
     <string name="today_collapse">收起</string>
+    <string name="today_summary_collapse">收起%1$s</string>
+    <string name="today_summary_expand">展开%1$s</string>
     <string name="today_empty">今天暂无安排</string>
     <string name="today_finished_count">已结束 %1$d 项安排</string>
     <string name="today_source_status">%1$s：%2$s</string>
