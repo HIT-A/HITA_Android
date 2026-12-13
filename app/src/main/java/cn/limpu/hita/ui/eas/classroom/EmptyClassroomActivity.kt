@@ -60,20 +60,21 @@ import cn.limpu.hita.data.model.eas.TermItem
 import cn.limpu.hita.ui.base.ComposeViewBinding
 import cn.limpu.hita.ui.design.HitaComposeTheme
 import cn.limpu.hita.ui.design.HitaTheme
-import cn.limpu.hita.ui.design.StaleDataBanner
 import cn.limpu.hita.ui.eas.EASActivity
 import cn.limpu.hita.ui.eas.classroom.detail.EmptyClassroomDetailFragment
 import cn.limpu.hita.utils.TermNameFormatter
 import cn.limpu.hita.utils.TimeTools
 import com.limpu.style.widgets.PopUpCheckableList
 import dagger.hilt.android.AndroidEntryPoint
+import cn.limpu.hita.ui.eas.AcademicRefreshFeedback
+import cn.limpu.hita.ui.eas.academicRefreshFailure
+import cn.limpu.hita.ui.eas.AcademicReloginButton
 
 @AndroidEntryPoint
 class EmptyClassroomActivity :
     EASActivity<EmptyClassroomViewModel, ComposeViewBinding>() {
 
     override val viewModel: EmptyClassroomViewModel by viewModels()
-    private var classroomQueryInFlight = false
     private var isRefreshing by mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -85,46 +86,14 @@ class EmptyClassroomActivity :
     }
 
     private fun bindLiveData() {
-        viewModel.termsLiveData.observe(this) { data ->
-            when (data.state) {
-                DataState.STATE.SUCCESS -> {
-                    Unit
-                }
-
-                DataState.STATE.NOT_LOGGED_IN -> {
-                    if (classroomQueryInFlight) {
-                        if (!handleSessionExpired { retryCurrentClassroomQuery() }) {
-                            classroomQueryInFlight = false
-                            isRefreshing = false
-                        }
-                    }
-                }
-
-                else -> {
-                    isRefreshing = false
-                }
-            }
+        fun onOptions(state: DataState<*>) {
+            recoverAcademicSession(state)
+            if (academicRefreshFailure(state) != null ||
+                (state.state == DataState.STATE.SUCCESS && (state.data as? List<*>)?.isEmpty() == true)
+            ) isRefreshing = false
         }
-        viewModel.buildingsLiveData.observe(this) { data ->
-            when (data.state) {
-                DataState.STATE.SUCCESS -> {
-                    Unit
-                }
-
-                DataState.STATE.NOT_LOGGED_IN -> {
-                    if (classroomQueryInFlight) {
-                        if (!handleSessionExpired { retryCurrentClassroomQuery() }) {
-                            classroomQueryInFlight = false
-                            isRefreshing = false
-                        }
-                    }
-                }
-
-                else -> {
-                    isRefreshing = false
-                }
-            }
-        }
+        viewModel.termsLiveData.observe(this, ::onOptions)
+        viewModel.buildingsLiveData.observe(this, ::onOptions)
         viewModel.selectedBuildingLiveData.observe(this) {
             isRefreshing = true
         }
@@ -135,32 +104,13 @@ class EmptyClassroomActivity :
             isRefreshing = true
         }
         viewModel.classroomLiveData.observe(this) {
-            isRefreshing = false
-            when (it.state) {
-                DataState.STATE.SUCCESS -> {
-                    classroomQueryInFlight = false
-                    resetSessionRetryState()
-                }
-
-                DataState.STATE.NOT_LOGGED_IN -> {
-                    if (classroomQueryInFlight) {
-                        if (!handleSessionExpired { retryCurrentClassroomQuery() }) {
-                            classroomQueryInFlight = false
-                        }
-                    }
-                }
-
-                else -> {
-                    classroomQueryInFlight = false
-                    resetSessionRetryState()
-                }
-            }
+            isRefreshing = it.state == DataState.STATE.LOADING
+            recoverAcademicSession(it)
         }
     }
 
     override fun refresh() {
         isRefreshing = true
-        classroomQueryInFlight = true
         viewModel.startRefresh()
     }
 
@@ -174,7 +124,8 @@ class EmptyClassroomActivity :
                     isRefreshing = isRefreshing,
                     getDisplayTermName = ::getDisplayTermName,
                     onBack = { onBackPressedDispatcher.onBackPressed() },
-                    onRefresh = { refresh() },
+                    onRefresh = ::refresh,
+                    onRelogin = ::launchCurrentWebLogin,
                     onPickTerm = { pickTerm() },
                     onPickBuilding = { pickBuilding() },
                     onPickWeek = { pickWeek() },
@@ -208,7 +159,6 @@ class EmptyClassroomActivity :
                 .setTitle(getString(R.string.pick_quety_term))
                 .setOnConfirmListener(object : PopUpCheckableList.OnConfirmListener<TermItem> {
                     override fun OnConfirm(title: String?, key: TermItem) {
-                        classroomQueryInFlight = true
                         viewModel.selectTerm(key)
                     }
                 }).show(supportFragmentManager, "terms")
@@ -224,7 +174,6 @@ class EmptyClassroomActivity :
                 .setTitle(getString(R.string.pick_query_building))
                 .setOnConfirmListener(object : PopUpCheckableList.OnConfirmListener<BuildingItem> {
                     override fun OnConfirm(title: String?, key: BuildingItem) {
-                        classroomQueryInFlight = true
                         viewModel.selectBuilding(key)
                     }
                 }).show(supportFragmentManager, "building")
@@ -238,21 +187,9 @@ class EmptyClassroomActivity :
             .setTitle(getString(R.string.pick_query_week))
             .setOnConfirmListener(object : PopUpCheckableList.OnConfirmListener<Int> {
                 override fun OnConfirm(title: String?, key: Int) {
-                    classroomQueryInFlight = true
                     viewModel.selectWeek(key)
                 }
             }).show(supportFragmentManager, "weeks")
-    }
-
-    private fun retryCurrentClassroomQuery(): Boolean {
-        val started = viewModel.retryCurrentQuery()
-        if (started) {
-            classroomQueryInFlight = true
-            isRefreshing = true
-        } else {
-            refresh()
-        }
-        return true
     }
 
     private fun getDisplayTermName(term: TermItem): String {
@@ -268,6 +205,7 @@ private fun EmptyClassroomScreen(
     getDisplayTermName: (TermItem) -> String,
     onBack: () -> Unit,
     onRefresh: () -> Unit,
+    onRelogin: () -> Unit,
     onPickTerm: () -> Unit,
     onPickBuilding: () -> Unit,
     onPickWeek: () -> Unit,
@@ -278,6 +216,8 @@ private fun EmptyClassroomScreen(
     val selectedTerm = selectedTermDisplay?.toTermItem()
     val selectedBuilding by viewModel.selectedBuildingLiveData.observeAsState()
     val selectedWeek by viewModel.selectedWeekLiveData.observeAsState()
+    val termState by viewModel.termsLiveData.observeAsState()
+    val buildingsState by viewModel.buildingsLiveData.observeAsState()
     val classroomState by viewModel.classroomLiveData.observeAsState()
     val structureState by viewModel.timetableStructureLiveData.observeAsState()
 
@@ -307,6 +247,7 @@ private fun EmptyClassroomScreen(
                 }
             },
             actions = {
+                AcademicReloginButton(onRelogin)
                 IconButton(onClick = onRefresh) {
                     if (isRefreshing) {
                         CircularProgressIndicator(
@@ -336,9 +277,8 @@ private fun EmptyClassroomScreen(
             onPickWeek = onPickWeek
         )
         val classrooms = classroomState?.data.orEmpty()
-        if (classroomState?.refreshFailed == true && classrooms.isNotEmpty() && !isRefreshing) {
-            // 刷新失败但还有上次结果可看：提示数据是旧的，不挡住网格。
-            StaleDataBanner(cachedAtMillis = classroomState?.cachedAtMillis, onRetry = onRefresh)
+        academicRefreshFailure(classroomState, termState, buildingsState)?.let {
+            AcademicRefreshFeedback(it, onRefresh, onRelogin = null)
         }
         // 占用状态依赖"当前节次"，不能跨时间缓存；但同一次组合内完全一致，
         // 因此按教室一次性求值，避免卡片在滚动/重组时各自重跑 Calendar 与 JSON 解析。

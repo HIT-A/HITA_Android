@@ -5,8 +5,36 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import cn.limpu.hita.data.model.eas.EASToken
 
 class CatalogUiStateProjectionTest {
+
+    @Test
+    fun catalogKeepsCampusAndStudentTypeWhenCredentialsExpire() {
+        val token = EASToken()
+        for (campus in EASToken.Campus.values()) for (type in EASToken.TYPE.values()) {
+            token.campus = campus
+            token.stutype = type
+            val expected = when {
+                campus == EASToken.Campus.SHENZHEN -> CourseCatalogMode.SHENZHEN
+                campus == EASToken.Campus.WEIHAI && type == EASToken.TYPE.GRAD -> CourseCatalogMode.WEIHAI_GRADUATE
+                else -> null
+            }
+            assertEquals(expected, token.courseCatalogMode())
+        }
+    }
+
+    @Test
+    fun expiryHasPriorityOverCachedContentAndLateSuccess() {
+        val success = DataState("ok")
+        for (failure in listOf(DataState.STATE.NOT_LOGGED_IN, DataState.STATE.TOKEN_INVALID)) {
+            val cache = DataState("cached").setFromCache(true).setStale(20L).setRetryState(failure)
+            assertTrue(CatalogUiStateProjection.current(cache, success, true, true) is CatalogUiState.NeedsWebLogin)
+            assertTrue(CatalogUiStateProjection.current(success, cache, true, true) is CatalogUiState.NeedsWebLogin)
+        }
+        val offline = DataState("cached").setFromCache(true).setStale(20L).setRetryState(DataState.STATE.FETCH_FAILED)
+        assertTrue(CatalogUiStateProjection.current(success, offline, true, true) is CatalogUiState.Ready)
+    }
 
     private fun state(
         state: DataState.STATE,
@@ -33,7 +61,7 @@ class CatalogUiStateProjectionTest {
     @Test
     fun `term unavailable states use their own fallback`() {
         assertEquals(
-            CatalogUiState.Error("学期列表暂不可用"),
+            CatalogUiState.NeedsWebLogin(null),
             CatalogUiStateProjection.fromTerms(state(DataState.STATE.TOKEN_INVALID)),
         )
         assertEquals(

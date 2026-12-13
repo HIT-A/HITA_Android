@@ -13,6 +13,7 @@ import cn.limpu.hita.ui.eas.EASViewModel
 import com.limpu.component.data.DataState
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
+import cn.limpu.hita.ui.eas.withAcademicLoading
 
 private data class RecommendationRequest(
     val term: TermItem,
@@ -25,8 +26,11 @@ class ShenzhenCourseRecommendationViewModel @Inject constructor(
 ) : EASViewModel(easRepo) {
     private val request = MutableLiveData<RecommendationRequest>()
 
+    private val trackRefresh = MutableLiveData<Unit>()
     val tracks: LiveData<DataState<List<ShenzhenRecommendationTrack>>> =
-        easRepo.getShenzhenRecommendationTracks()
+        trackRefresh.switchMap { easRepo.getShenzhenRecommendationTracks().withAcademicLoading() }
+
+    fun refreshTracks() { trackRefresh.value = Unit }
 
     val recommendations: LiveData<DataState<ShenzhenCourseRecommendationResult>> =
         request.switchMap { value ->
@@ -34,7 +38,7 @@ class ShenzhenCourseRecommendationViewModel @Inject constructor(
                 value.term,
                 ShenzhenSelectionPools.all,
                 value.options
-            )
+            ).withAcademicLoading()
         }
 
     fun generate(term: TermItem, options: ShenzhenRecommendationOptions) {

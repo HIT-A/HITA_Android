@@ -1332,7 +1332,9 @@ internal class ShenzhenAcademicWebSource(
                     val body = response?.takeIf { it.statusCode() == 200 }?.body()
                     val root = body?.let { JsonUtils.getJsonObject(it) }
                     if (root == null || (paged && root.optJSONObject("content")?.optJSONArray("list") == null)) {
-                        detailFailure = DataState.STATE.FETCH_FAILED
+                        if (detailFailure != DataState.STATE.NOT_LOGGED_IN) {
+                            detailFailure = DataState.STATE.FETCH_FAILED
+                        }
                         return null
                     }
                     return body

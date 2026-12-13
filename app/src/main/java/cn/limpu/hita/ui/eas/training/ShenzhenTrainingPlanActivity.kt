@@ -51,7 +51,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cn.limpu.hita.R
-import cn.limpu.hita.data.model.eas.EASToken
 import cn.limpu.hita.data.model.eas.ShenzhenTrainingPlan
 import cn.limpu.hita.data.model.eas.ShenzhenTrainingPlanCategory
 import cn.limpu.hita.data.model.eas.ShenzhenTrainingPlanCourse
@@ -63,11 +62,15 @@ import cn.limpu.hita.ui.design.hitaGlassCardBorder
 import cn.limpu.hita.ui.design.hitaGlassCardColors
 import cn.limpu.hita.ui.design.hitaGlassCardModifier
 import cn.limpu.hita.ui.eas.EASActivity
-import cn.limpu.hita.ui.eas.login.PopUpLoginEAS
 import cn.limpu.hita.utils.ActivityUtils
 import com.limpu.component.data.DataState
 import dagger.hilt.android.AndroidEntryPoint
 import java.util.Locale
+import cn.limpu.hita.ui.eas.AcademicRefreshFeedback
+import cn.limpu.hita.ui.eas.academicRefreshFailure
+import cn.limpu.hita.ui.eas.isAcademicLoading
+import cn.limpu.hita.ui.eas.AcademicReloginButton
+import androidx.compose.ui.res.stringResource
 
 @AndroidEntryPoint
 class ShenzhenTrainingPlanActivity :
@@ -85,11 +88,8 @@ class ShenzhenTrainingPlanActivity :
                 TrainingPlanScreen(
                     viewModel = viewModel,
                     onBack = ::finish,
-                    onRefresh = {
-                        if (viewModel.selectedPlan.value == null) viewModel.retryPlans()
-                        else viewModel.retryDetail()
-                    },
-                    onConnectWeb = ::connectWebSession
+                    onRefresh = ::refresh,
+                    onConnectWeb = ::launchCurrentWebLogin
                 )
             }
         }
@@ -97,31 +97,21 @@ class ShenzhenTrainingPlanActivity :
 
     private fun bindState() {
         viewModel.plans.observe(this) { state ->
-            when (state.state) {
-                DataState.STATE.SUCCESS -> {
-                    viewModel.reconcilePlans(state.data.orEmpty())
-                    resetSessionRetryState()
-                }
-                DataState.STATE.NOT_LOGGED_IN -> handleSessionExpired(viewModel::retryPlans)
-                else -> Unit
-            }
+            recoverAcademicSession(state)
+            if (state.state == DataState.STATE.SUCCESS) viewModel.reconcilePlans(state.data.orEmpty())
         }
-        viewModel.detail.observe(this) { state ->
-            when (state.state) {
-                DataState.STATE.SUCCESS -> resetSessionRetryState()
-                DataState.STATE.NOT_LOGGED_IN -> handleSessionExpired(viewModel::retryDetail)
-                else -> Unit
-            }
-        }
+        viewModel.detail.observe(this, ::recoverAcademicSession)
     }
 
-    override fun refresh() {
+    override fun onWebSessionRestored() {
+        viewModel.selectedPlan.value = null
         viewModel.refreshPlans()
     }
 
-    private fun connectWebSession() {
-        // 直接打开网页登录，不再弹校区/账号选择框。
-        launchDirectWebLogin(EASToken.Campus.SHENZHEN, EASToken.TYPE.UNDERGRAD)
+    override fun refresh() {
+        if (academicRefreshFailure(viewModel.plans.value) != null || !viewModel.retryDetail()) {
+            viewModel.refreshPlans()
+        }
     }
 }
 
@@ -137,8 +127,9 @@ private fun TrainingPlanScreen(
     val detailState by viewModel.detail.observeAsState()
     val selectedPlan by viewModel.selectedPlan.observeAsState()
     val plans = plansState?.data.orEmpty()
-    val activeState = detailState ?: plansState
-    val loading = activeState == null || activeState?.state == DataState.STATE.NOTHING
+    val activeState = if (selectedPlan == null) plansState else detailState
+    val failure = academicRefreshFailure(activeState, plansState)
+    val loading = activeState.isAcademicLoading() && failure == null
 
     Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.statusBars)) {
         TopAppBar(
@@ -153,6 +144,7 @@ private fun TrainingPlanScreen(
                 }
             },
             actions = {
+                AcademicReloginButton(onConnectWeb)
                 IconButton(onClick = onRefresh) {
                     if (loading) {
                         CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
@@ -169,24 +161,24 @@ private fun TrainingPlanScreen(
             )
         )
 
+        if (failure != null) AcademicRefreshFeedback(failure, onRefresh, onRelogin = null)
         when {
-            activeState?.state == DataState.STATE.NOT_LOGGED_IN -> PlanState(
-                activeState?.message ?: "请先连接深圳 Web 教务",
-                "连接 Web 教务",
-                onConnectWeb
+            failure != null && activeState?.data == null -> Unit
+            plansState?.state == DataState.STATE.SUCCESS && plans.isEmpty() -> PlanState(
+                stringResource(R.string.academic_plans_empty), stringResource(R.string.stale_data_retry), onRefresh
             )
-            activeState?.state == DataState.STATE.FETCH_FAILED -> PlanState(
-                activeState?.message ?: "培养方案加载失败",
-                "重试",
-                onRefresh
-            )
-            detailState?.state == DataState.STATE.SUCCESS && detailState?.data != null ->
+            selectedPlan != null && detailState?.state == DataState.STATE.SUCCESS && detailState?.data != null ->
                 TrainingPlanContent(
                     plans = plans,
                     selectedPlan = selectedPlan,
                     detail = requireNotNull(detailState?.data),
                     onPlanSelected = viewModel::selectPlan
                 )
+            !loading && failure != null -> Unit
+            !loading -> PlanState(
+                activeState?.message ?: stringResource(R.string.eas_refresh_failed),
+                stringResource(R.string.stale_data_retry), onRefresh
+            )
             else -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 CircularProgressIndicator()
             }

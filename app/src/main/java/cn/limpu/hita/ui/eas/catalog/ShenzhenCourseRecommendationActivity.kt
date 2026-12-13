@@ -77,6 +77,9 @@ import cn.limpu.hita.utils.TermNameFormatter
 import com.limpu.component.data.DataState
 import dagger.hilt.android.AndroidEntryPoint
 import java.util.Locale
+import cn.limpu.hita.ui.eas.AcademicRefreshFeedback
+import cn.limpu.hita.ui.eas.academicRefreshFailure
+import cn.limpu.hita.ui.eas.AcademicReloginButton
 
 @AndroidEntryPoint
 class ShenzhenCourseRecommendationActivity :
@@ -118,13 +121,8 @@ class ShenzhenCourseRecommendationActivity :
 
     override fun initViews() {
         super.initViews()
-        viewModel.recommendations.observe(this) { state ->
-            if (state.state == DataState.STATE.NOT_LOGGED_IN) {
-                handleSessionExpired(viewModel::retry)
-            } else if (state.state == DataState.STATE.SUCCESS) {
-                resetSessionRetryState()
-            }
-        }
+        viewModel.recommendations.observe(this, ::recoverAcademicSession)
+        viewModel.tracks.observe(this, ::recoverAcademicSession)
         (binding.root as ComposeView).setContent {
             HitaComposeTheme {
                 RecommendationScreen(
@@ -136,13 +134,15 @@ class ShenzhenCourseRecommendationActivity :
                         options = selected
                         viewModel.generate(term, selected)
                     },
-                    onRetry = { viewModel.retry() }
+                    onRetry = ::refresh,
+                    onRelogin = ::launchCurrentWebLogin
                 )
             }
         }
     }
 
     override fun refresh() {
+        viewModel.refreshTracks()
         if (!viewModel.retry()) viewModel.generate(term, options)
     }
 }
@@ -155,11 +155,13 @@ private fun RecommendationScreen(
     initialOptions: ShenzhenRecommendationOptions,
     onBack: () -> Unit,
     onGenerate: (ShenzhenRecommendationOptions) -> Unit,
-    onRetry: () -> Unit
+    onRetry: () -> Unit,
+    onRelogin: () -> Unit
 ) {
     val state by viewModel.recommendations.observeAsState()
     val trackState by viewModel.tracks.observeAsState()
     val tracks = trackState?.data.orEmpty()
+    val failure = academicRefreshFailure(state, trackState)
     var minCreditsText by remember {
         mutableStateOf(formatCreditInput(initialOptions.minAdditionalCredits))
     }
@@ -206,11 +208,13 @@ private fun RecommendationScreen(
                     )
                 }
             },
+            actions = { AcademicReloginButton(onRelogin) },
             colors = TopAppBarDefaults.topAppBarColors(
                 containerColor = MaterialTheme.colorScheme.background
             )
         )
 
+        if (failure != null) AcademicRefreshFeedback(failure, onRetry, onRelogin = null)
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(16.dp),
@@ -267,6 +271,7 @@ private fun RecommendationScreen(
             }
 
             when {
+                failure != null && state?.data == null -> Unit
                 loading -> item {
                     Box(Modifier.fillMaxWidth().padding(48.dp), contentAlignment = Alignment.Center) {
                         CircularProgressIndicator()

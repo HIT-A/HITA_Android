@@ -84,7 +84,6 @@ import cn.limpu.hita.R
 import cn.limpu.hita.data.model.eas.CourseSelectionCourseStatus
 import cn.limpu.hita.data.model.eas.CourseSelectionJob
 import cn.limpu.hita.data.model.eas.CourseSelectionJobStatus
-import cn.limpu.hita.data.model.eas.EASToken
 import cn.limpu.hita.data.model.eas.GraduateFilterOptions
 import cn.limpu.hita.data.model.eas.GraduateSelectionCategory
 import cn.limpu.hita.data.model.eas.ShenzhenCourseCatalogItem
@@ -102,12 +101,10 @@ import cn.limpu.hita.data.work.CourseSelectionAlarmScheduler
 import cn.limpu.hita.ui.base.ComposeViewBinding
 import cn.limpu.hita.ui.design.HitaComposeTheme
 import cn.limpu.hita.ui.design.HitaTheme
-import cn.limpu.hita.ui.design.StaleDataBanner
 import cn.limpu.hita.ui.design.hitaGlassCardBorder
 import cn.limpu.hita.ui.design.hitaGlassCardColors
 import cn.limpu.hita.ui.design.hitaGlassCardModifier
 import cn.limpu.hita.ui.eas.EASActivity
-import cn.limpu.hita.ui.eas.login.PopUpLoginEAS
 import cn.limpu.hita.utils.ActivityUtils
 import cn.limpu.hita.utils.TermNameFormatter
 import cn.limpu.hita.utils.TermUtils
@@ -118,6 +115,10 @@ import java.util.Calendar
 import java.util.Locale
 import java.util.TimeZone
 import javax.inject.Inject
+import cn.limpu.hita.ui.eas.AcademicReloginButton
+import cn.limpu.hita.ui.eas.AcademicRefreshFeedback
+import cn.limpu.hita.ui.eas.academicRefreshFailure
+import cn.limpu.hita.ui.eas.requiresAcademicLogin
 
 @AndroidEntryPoint
 class ShenzhenCourseCatalogActivity :
@@ -127,8 +128,6 @@ class ShenzhenCourseCatalogActivity :
     @Inject
     lateinit var courseSelectionAlarmScheduler: CourseSelectionAlarmScheduler
 
-    private var terms by mutableStateOf<List<TermItem>>(emptyList())
-    private var uiState by mutableStateOf<CatalogUiState>(CatalogUiState.Loading)
     private var attachmentDialog by mutableStateOf<CourseAttachmentDialogState?>(null)
     private var historicalFailureDialog by mutableStateOf<HistoricalFailureDialogState?>(null)
     private var isShowingCoursePlanPreview by mutableStateOf(false)
@@ -193,6 +192,7 @@ class ShenzhenCourseCatalogActivity :
                     val pool by viewModel.selectedPoolLiveData.observeAsState()
                     val studentType by viewModel.studentTypeLiveData.observeAsState("1")
                     val query by viewModel.queryLiveData.observeAsState()
+                    val termState by viewModel.termsLiveData.observeAsState()
                     val pageState by viewModel.coursesLiveData.observeAsState()
                     val followedSectionIds by viewModel.followedSectionIdsLiveData.observeAsState(emptySet())
                     val coursePlanDraft by viewModel.courseSelectionDraftLiveData.observeAsState()
@@ -206,14 +206,18 @@ class ShenzhenCourseCatalogActivity :
                     val graduateMode = viewModel.isGraduateCatalog
 
                     ShenzhenCourseCatalogScreen(
-                        uiState = uiState,
+                        uiState = CatalogUiStateProjection.current(
+                            termState, pageState, query != null, !pageState?.data?.items.isNullOrEmpty()
+                        ),
                         source = source,
                         term = term,
                         pool = pool,
                         studentType = studentType,
                         query = query,
                         page = pageState?.data,
-                        staleCachedAtMillis = pageState?.takeIf { it.refreshFailed }?.cachedAtMillis,
+                        refreshFailure = academicRefreshFailure(
+                            pageState, termState, selectedCoursesState?.takeIf { it.requiresAcademicLogin() },
+                        )?.takeIf { it.requiresAcademicLogin() || it.refreshFailed },
                         followedSectionIds = followedSectionIds,
                         coursePlanDraft = coursePlanDraft,
                         selectedCourses = selectedCoursesState?.data.orEmpty(),
@@ -227,7 +231,7 @@ class ShenzhenCourseCatalogActivity :
                         exactAlarmPermissionReturn = exactAlarmPermissionReturn,
                         onBack = { finish() },
                         onRefresh = { refresh() },
-                        onConnectWeb = { connectWebSession() },
+                        onConnectWeb = ::launchCurrentWebLogin,
                         onSelectSource = viewModel::selectSource,
                         onSearch = viewModel::search,
                         onPreviousPage = viewModel::previousPage,
@@ -305,27 +309,18 @@ class ShenzhenCourseCatalogActivity :
     }
 
     private fun bindLiveData() {
-        viewModel.termsLiveData.observe(this) { state ->
-            if (state.state == DataState.STATE.SUCCESS) {
-                terms = state.data.orEmpty()
-                uiState = CatalogUiState.Ready(refreshing = viewModel.coursesLiveData.value?.state in
-                    listOf(null, DataState.STATE.NOTHING, DataState.STATE.LOADING))
-                viewModel.reconcileTerms(terms)
-                return@observe
-            }
-            CatalogUiStateProjection.fromTerms(state)?.let { uiState = it }
-        }
-        viewModel.queryLiveData.observe(this) {
-            uiState = CatalogUiState.Ready(refreshing = true)
-        }
-        viewModel.coursesLiveData.observe(this) { state ->
-            if (state.state == DataState.STATE.SUCCESS) resetSessionRetryState()
-            CatalogUiStateProjection.fromCourses(state, hasItems = !state.data?.items.isNullOrEmpty())?.let {
-                uiState = it
-            }
-        }
+        // Term reconciliation belongs to the ViewModel. Do not let a late term event
+        // overwrite the current course failure or a cached page's login requirement.
+        viewModel.termsLiveData.observe(this, ::recoverAcademicSession)
+        viewModel.coursesLiveData.observe(this, ::recoverAcademicSession)
+        viewModel.selectedCoursesLiveData.observe(this, ::recoverAcademicSession)
         viewModel.attachmentsLiveData.observe(this) { state ->
             val dialog = attachmentDialog ?: return@observe
+            if (state.requiresAcademicLogin()) {
+                attachmentDialog = dialog.copy(loading = false, error = getString(R.string.eas_session_expired), login = true)
+                recoverAcademicSession(state)
+                return@observe
+            }
             when (state.state) {
                 DataState.STATE.SUCCESS -> {
                     attachmentDialog = dialog.copy(
@@ -334,18 +329,6 @@ class ShenzhenCourseCatalogActivity :
                         error = null
                     )
                     resetSessionRetryState()
-                }
-                DataState.STATE.NOT_LOGGED_IN -> {
-                    if (!handleSessionExpired {
-                            attachmentDialog = attachmentDialog?.copy(loading = true, error = null)
-                            viewModel.retryAttachments()
-                        }
-                    ) {
-                        attachmentDialog = dialog.copy(
-                            loading = false,
-                            error = state.message ?: "深圳 Web 会话已失效"
-                        )
-                    }
                 }
                 DataState.STATE.FETCH_FAILED -> {
                     attachmentDialog = dialog.copy(
@@ -364,6 +347,11 @@ class ShenzhenCourseCatalogActivity :
         }
         viewModel.historicalFailureLiveData.observe(this) { state ->
             val dialog = historicalFailureDialog ?: return@observe
+            if (state.requiresAcademicLogin()) {
+                historicalFailureDialog = dialog.copy(loading = false, error = getString(R.string.eas_session_expired), login = true)
+                recoverAcademicSession(state)
+                return@observe
+            }
             when (state.state) {
                 DataState.STATE.SUCCESS -> {
                     historicalFailureDialog = dialog.copy(
@@ -372,21 +360,6 @@ class ShenzhenCourseCatalogActivity :
                         error = null
                     )
                     resetSessionRetryState()
-                }
-                DataState.STATE.NOT_LOGGED_IN -> {
-                    if (!handleSessionExpired {
-                            historicalFailureDialog = historicalFailureDialog?.copy(
-                                loading = true,
-                                error = null
-                            )
-                            viewModel.retryHistoricalFailureRates()
-                        }
-                    ) {
-                        historicalFailureDialog = dialog.copy(
-                            loading = false,
-                            error = state.message ?: "深圳 Web 会话已失效"
-                        )
-                    }
                 }
                 DataState.STATE.FETCH_FAILED -> {
                     historicalFailureDialog = dialog.copy(
@@ -492,19 +465,15 @@ class ShenzhenCourseCatalogActivity :
         }
     }
 
-    override fun refresh() {
-        uiState = CatalogUiState.Loading
-        viewModel.startRefresh()
+    override fun onWebSessionRestored() {
+        // A restored identity must never show a previous account's modal or submit its selection.
+        attachmentDialog = null
+        historicalFailureDialog = null
+        refresh()
     }
 
-    private fun connectWebSession() {
-        // 直接打开网页登录：校区/学历已由当前身份决定，不需要再让用户选一次。
-        val token = easRepository.getEasToken()
-        val graduate = token.campus == EASToken.Campus.WEIHAI && token.stutype == EASToken.TYPE.GRAD
-        launchDirectWebLogin(
-            campus = if (graduate) EASToken.Campus.WEIHAI else EASToken.Campus.SHENZHEN,
-            studentType = if (graduate) EASToken.TYPE.GRAD else EASToken.TYPE.UNDERGRAD,
-        )
+    override fun refresh() {
+        viewModel.startRefresh()
     }
 
     private fun hasNotificationPermission(): Boolean =
@@ -531,6 +500,7 @@ class ShenzhenCourseCatalogActivity :
     }
 
     private fun showTermPicker() {
+        val terms = viewModel.termsLiveData.value?.data.orEmpty()
         if (terms.isEmpty()) return
         PopUpCheckableList<TermItem>()
             .setTitle("选择学期")
@@ -641,6 +611,7 @@ class ShenzhenCourseCatalogActivity :
 
 private data class CourseAttachmentDialogState(
     val course: ShenzhenCourseCatalogItem,
+    val login: Boolean = false,
     val loading: Boolean = false,
     val attachments: List<ShenzhenCourseAttachment> = emptyList(),
     val error: String? = null
@@ -648,6 +619,7 @@ private data class CourseAttachmentDialogState(
 
 private data class HistoricalFailureDialogState(
     val course: ShenzhenCourseCatalogItem,
+    val login: Boolean = false,
     val loading: Boolean = false,
     val report: ShenzhenHistoricalFailureReport? = null,
     val error: String? = null
@@ -665,7 +637,7 @@ private fun ShenzhenCourseCatalogScreen(
     studentType: String,
     query: ShenzhenCourseCatalogQuery?,
     page: ShenzhenCourseCatalogPage?,
-    staleCachedAtMillis: Long? = null,
+    refreshFailure: DataState<*>?,
     followedSectionIds: Set<String>,
     coursePlanDraft: CourseSelectionDraft?,
     selectedCourses: List<ShenzhenCourseCatalogItem>,
@@ -734,8 +706,8 @@ private fun ShenzhenCourseCatalogScreen(
         (uiState is CatalogUiState.Ready && uiState.refreshing)
     val errorMessage = when (uiState) {
         is CatalogUiState.Error -> uiState.message
-        is CatalogUiState.Ready -> uiState.message
-        is CatalogUiState.NeedsWebLogin -> uiState.message
+        is CatalogUiState.Ready -> if (query == null) stringResource(R.string.academic_terms_empty) else uiState.message
+        is CatalogUiState.NeedsWebLogin -> null
         CatalogUiState.Loading -> null
     }
     var keyword by remember(query?.keyword) { mutableStateOf(query?.keyword.orEmpty()) }
@@ -801,7 +773,9 @@ private fun ShenzhenCourseCatalogScreen(
         CourseAttachmentDialog(
             state = state,
             onDismiss = onDismissAttachments,
-            onRetry = onRetryAttachments,
+            onRetry = if (state.login) {
+                { onDismissAttachments(); onConnectWeb() }
+            } else onRetryAttachments,
             onDownload = onDownloadAttachment
         )
     }
@@ -809,7 +783,9 @@ private fun ShenzhenCourseCatalogScreen(
         HistoricalFailureDialog(
             state = state,
             onDismiss = onDismissHistoricalFailure,
-            onRetry = onRetryHistoricalFailure
+            onRetry = if (state.login) {
+                { onDismissHistoricalFailure(); onConnectWeb() }
+            } else onRetryHistoricalFailure
         )
     }
     if (showImmediateConfirmation) {
@@ -866,7 +842,7 @@ private fun ShenzhenCourseCatalogScreen(
         TopAppBar(
             title = {
                 Text(
-                    text = "深圳课程浏览",
+                    text = stringResource(if (graduateMode) R.string.graduate_catalog_entry_title else R.string.shenzhen_course_catalog_title),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -881,6 +857,7 @@ private fun ShenzhenCourseCatalogScreen(
                 }
             },
             actions = {
+                AcademicReloginButton(onConnectWeb)
                 IconButton(onClick = onRefresh) {
                     if (isLoading) {
                         CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.dp)
@@ -897,10 +874,8 @@ private fun ShenzhenCourseCatalogScreen(
             )
         )
 
-        if (
-            uiState is CatalogUiState.NeedsWebLogin ||
-            (uiState is CatalogUiState.Error && page == null)
-        ) {
+        if (refreshFailure != null) AcademicRefreshFeedback(refreshFailure, onRefresh, onRelogin = null)
+        if (page == null && (uiState is CatalogUiState.NeedsWebLogin || uiState is CatalogUiState.Error)) {
             LazyColumn(
                 modifier = Modifier.weight(1f),
                 contentPadding = PaddingValues(tokens.spacing.lg),
@@ -912,26 +887,11 @@ private fun ShenzhenCourseCatalogScreen(
                     onCancel = onCancelSelectionJob,
                     onReconfirm = onConfirmSelectionJob
                 )
-                item {
-                    when (uiState) {
-                        is CatalogUiState.NeedsWebLogin -> WebLoginRequiredCard(
-                            message = uiState.message,
-                            onConnectWeb = onConnectWeb
-                        )
-                        is CatalogUiState.Error -> CatalogErrorCard(
-                            message = uiState.message,
-                            onRetry = onRefresh
-                        )
-                        else -> Unit
-                    }
+                if (uiState is CatalogUiState.Error) item {
+                    CatalogErrorCard(message = uiState.message, onRetry = onRefresh)
                 }
             }
             return@Column
-        }
-
-        if (staleCachedAtMillis != null && page != null) {
-            // 刷新失败但还有上次的列表可看：提示数据是旧的，页面照常展示。
-            StaleDataBanner(cachedAtMillis = staleCachedAtMillis, onRetry = onRefresh)
         }
 
         Row(
@@ -1608,40 +1568,6 @@ private fun formatSelectionTime(timeMillis: Long): String =
     SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(timeMillis)
 
 @Composable
-private fun WebLoginRequiredCard(
-    message: String?,
-    onConnectWeb: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val tokens = HitaTheme.tokens
-    val shape = RoundedCornerShape(tokens.radius.lg)
-    Card(
-        modifier = modifier
-            .fillMaxWidth()
-            .hitaGlassCardModifier(shape),
-        shape = shape,
-        colors = hitaGlassCardColors(),
-        border = hitaGlassCardBorder(),
-        elevation = CardDefaults.cardElevation(0.dp)
-    ) {
-        Column(modifier = Modifier.padding(tokens.spacing.lg)) {
-            Text("需要深圳 Web 会话", fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
-            Text(
-                text = message ?: "教务选课池和全校课表属于 Web 教务独占接口，需要通过统一身份认证连接。",
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(top = tokens.spacing.sm)
-            )
-            Button(
-                onClick = onConnectWeb,
-                modifier = Modifier.padding(top = tokens.spacing.lg)
-            ) {
-                Text("连接深圳 Web 教务")
-            }
-        }
-    }
-}
-
-@Composable
 private fun CatalogErrorCard(
     message: String,
     onRetry: () -> Unit,
@@ -1979,7 +1905,7 @@ private fun CourseAttachmentDialog(
                         onClick = onRetry,
                         modifier = Modifier.padding(top = tokens.spacing.sm)
                     ) {
-                        Text("重试")
+                        Text(stringResource(if (state.login) R.string.eas_relogin_entry else R.string.stale_data_retry))
                     }
                 }
                 state.attachments.isEmpty() -> Text(
@@ -2074,7 +2000,7 @@ private fun HistoricalFailureDialog(
                 state.error != null -> Column {
                     Text(state.error, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     TextButton(onClick = onRetry, modifier = Modifier.padding(top = 8.dp)) {
-                        Text("重试")
+                        Text(stringResource(if (state.login) R.string.eas_relogin_entry else R.string.stale_data_retry))
                     }
                 }
                 report == null -> Text("尚未生成查询结果")

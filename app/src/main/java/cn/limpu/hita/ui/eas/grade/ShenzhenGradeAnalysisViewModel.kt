@@ -23,6 +23,7 @@ import com.limpu.component.data.DataState
 import com.limpu.component.data.Trigger
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
+import cn.limpu.hita.ui.eas.withAcademicLoading
 
 @HiltViewModel
 class ShenzhenGradeAnalysisViewModel @Inject constructor(
@@ -48,13 +49,13 @@ class ShenzhenGradeAnalysisViewModel @Inject constructor(
     internal val selectedTermDisplay = TermSelectionDisplaySource(selectedTerm)
     private val courseRefresh = MutableLiveData<Trigger>()
     val courses: LiveData<DataState<List<ShenzhenGradeCourse>>> = courseRefresh.switchMap {
-        selectedTermDisplay.current()?.let { term -> easRepo.sessionBoundData { easRepo.getShenzhenGradeCourses(term) } }
+        selectedTermDisplay.current()?.let { term -> easRepo.sessionBoundData { easRepo.getShenzhenGradeCourses(term) }.withAcademicLoading() }
             ?: MutableLiveData(DataState(DataState.STATE.NOTHING))
     }
 
     val selectedCourse = MutableLiveData<ShenzhenGradeCourse?>()
     val analysis: LiveData<DataState<ShenzhenGradeAnalysis>> = selectedCourse.switchMap { course ->
-        course?.let { selected -> easRepo.sessionBoundData { easRepo.getShenzhenGradeAnalysis(selected) } }
+        course?.let { selected -> easRepo.sessionBoundData { easRepo.getShenzhenGradeAnalysis(selected) }.withAcademicLoading() }
             ?: MutableLiveData(DataState(DataState.STATE.NOTHING))
     }
     private val peerTeacherRequest = MutableLiveData<Pair<TermItem, ShenzhenGradeCourse>?>()
