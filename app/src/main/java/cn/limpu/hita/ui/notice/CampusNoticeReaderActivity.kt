@@ -2,19 +2,15 @@ package cn.limpu.hita.ui.notice
 
 import android.content.Context
 import android.content.Intent
-import android.net.Uri
 import android.os.Bundle
 import android.text.SpannableString
 import android.text.style.ClickableSpan
 import android.text.style.URLSpan
 import android.view.View
-import android.view.ViewConfiguration
-import androidx.activity.compose.BackHandler
 import android.text.method.LinkMovementMethod
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.activity.result.contract.ActivityResultContracts
@@ -60,7 +56,12 @@ import cn.limpu.hita.data.source.web.notice.CampusNoticeArticleParser
 import cn.limpu.hita.ui.design.HitaComposeTheme
 import cn.limpu.hita.ui.design.HitaTheme
 import dagger.hilt.android.AndroidEntryPoint
-import kotlinx.coroutines.delay
+import cn.limpu.hita.ui.main.blog.ArticleSection
+import cn.limpu.hita.ui.main.blog.installArticleBack
+import cn.limpu.hita.ui.main.blog.openArticleInBrowser
+import cn.limpu.hita.ui.main.blog.rememberArticleLauncher
+import androidx.compose.ui.platform.ComposeView
+import cn.limpu.hita.ui.main.blog.returnFromArticle
 
 @AndroidEntryPoint
 class CampusNoticeReaderActivity : AppCompatActivity() {
@@ -71,22 +72,20 @@ class CampusNoticeReaderActivity : AppCompatActivity() {
         }
     }
 
-    private fun external(url: String) {
-        if (!CampusNoticeArticleParser.isWebLink(url)) return
-        runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
-            .onFailure { Toast.makeText(this, R.string.campus_notice_link_failed, Toast.LENGTH_SHORT).show() }
-    }
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val url = intent.getStringExtra(EXTRA_URL).orEmpty()
         if (!CampusNoticeArticleParser.isCampusArticle(url)) {
-            finish()
+            returnFromArticle(ArticleSection.NOTICES)
             return
         }
         val title = intent.getStringExtra(EXTRA_TITLE).orEmpty()
+        installArticleBack(ArticleSection.NOTICES)
         enableEdgeToEdge()
-        setContent {
+        // A restored AppCompat window may have no android.R.id.content yet.
+        // Install our own view without probing the previous window's content.
+        val reader = ComposeView(this)
+        reader.setContent {
             HitaComposeTheme {
                 // The user's HITA theme can differ from the device's day/night setting.
                 val dark = HitaTheme.isDark
@@ -118,10 +117,10 @@ class CampusNoticeReaderActivity : AppCompatActivity() {
                     title = title,
                     article = model.article,
                     saving = status == AttachmentState.SAVING,
-                    onBack = { finish() },
+                    onBack = { onBackPressedDispatcher.onBackPressed() },
                     onLogin = { login.launch(Intent(this, InfoPortalLoginActivity::class.java)) },
                     onRetry = { model.load(url, reload = true) },
-                    onOpenOriginal = { external(url) },
+                    onOpenOriginal = { openArticleInBrowser(url) },
                     onClickLink = { link, label ->
                         val name = CampusNoticeArticleParser.fileName(link, label)
                         when {
@@ -134,12 +133,13 @@ class CampusNoticeReaderActivity : AppCompatActivity() {
                                     Toast.makeText(this, R.string.campus_notice_file_failed, Toast.LENGTH_SHORT).show()
                                 }
                             }
-                            link != url -> external(link)
+                            link != url -> openArticleInBrowser(link)
                         }
                     },
                 )
             }
         }
+        setContentView(reader)
     }
 
     companion object {
@@ -153,28 +153,13 @@ class CampusNoticeReaderActivity : AppCompatActivity() {
     }
 }
 
-/** A second back event during the reader transition must not reach the caller's Home action. */
 @Composable
 internal fun rememberNoticeOpener(): (String, String) -> Unit {
     val context = LocalContext.current
-    var opening by remember { mutableStateOf(false) }
-    var returning by remember { mutableStateOf(false) }
-    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
-        opening = false
-        returning = true
-    }
-    // Scope the short double-tap guard to this particular child, including nested articles.
-    BackHandler(enabled = opening || returning) { returning = false }
-    LaunchedEffect(returning) {
-        if (returning) {
-            delay(ViewConfiguration.getDoubleTapTimeout().toLong())
-            returning = false
-        }
-    }
+    val launch = rememberArticleLauncher()
     return { url, title ->
-        if (!opening && CampusNoticeArticleParser.isCampusArticle(url)) {
-            opening = true
-            launcher.launch(CampusNoticeReaderActivity.intentFor(context, url, title))
+        if (CampusNoticeArticleParser.isCampusArticle(url)) {
+            launch(CampusNoticeReaderActivity.intentFor(context, url, title))
         }
     }
 }

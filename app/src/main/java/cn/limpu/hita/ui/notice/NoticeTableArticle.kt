@@ -2,7 +2,6 @@ package cn.limpu.hita.ui.notice
 
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
-import android.webkit.WebViewClient
 import androidx.compose.foundation.layout.Box
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -14,11 +13,12 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toArgb
-import androidx.compose.ui.viewinterop.AndroidView
 import cn.limpu.hita.data.source.web.notice.CampusNoticeArticleParser
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.jsoup.Jsoup
+import cn.limpu.hita.ui.main.blog.ArticleWebView
+import cn.limpu.hita.ui.main.blog.ArticleWebViewClient
 
 internal class NoticeTableDocument private constructor(
     val html: String,
@@ -95,9 +95,9 @@ internal fun NoticeTableArticle(
         return
     }
     key(page) {
-        AndroidView(
+        ArticleWebView(
             modifier = modifier,
-            factory = { context ->
+            factory = { context, onGone ->
                 WebView(context).apply {
                     setBackgroundColor(background)
                     settings.apply {
@@ -106,7 +106,7 @@ internal fun NoticeTableArticle(
                         allowContentAccess = false
                         blockNetworkLoads = true
                     }
-                    webViewClient = object : WebViewClient() {
+                    webViewClient = object : ArticleWebViewClient(onGone) {
                         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                             if (request.isForMainFrame && request.hasGesture()) {
                                 page.links[request.url.toString()]?.let { click(it.url, it.label) }
@@ -117,8 +117,6 @@ internal fun NoticeTableArticle(
                     loadDataWithBaseURL(null, page.html, "text/html", "utf-8", null)
                 }
             },
-            onReset = null,
-            onRelease = { it.destroy() },
         )
     }
 }

@@ -1655,6 +1655,8 @@
     <string name="campus_notice_empty">暂无校园通知</string>
     <string name="campus_notice_reader_title">校园通知</string>
     <string name="campus_notice_reader_back">返回资讯</string>
+    <string name="article_reload">阅读页面已中断，点击重新加载</string>
+    <string name="blog_article_missing">本地没有这篇文章的正文，请打开原文阅读</string>
     <string name="campus_notice_reader_unavailable">暂时无法读取正文，你可以重试或查看原文</string>
     <string name="campus_notice_reader_open_original">浏览器打开原文</string>
     <string name="campus_notice_link_failed">无法打开此链接</string>
