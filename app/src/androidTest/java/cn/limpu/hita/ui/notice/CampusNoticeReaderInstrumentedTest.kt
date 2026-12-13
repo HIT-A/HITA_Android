@@ -25,6 +25,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.Until
+import cn.limpu.hita.R
 import cn.limpu.hita.data.model.notice.CampusNotice
 import cn.limpu.hita.data.repository.CampusNoticeArticleResult
 import cn.limpu.hita.data.repository.CampusNoticeRepository
@@ -90,7 +91,8 @@ class CampusNoticeReaderInstrumentedTest {
         val notice = CampusNotice("SHENZHEN", "fixture", "测试校内通知",
             "http://info.hitsz.edu.cn/content.jsp?wbtreeid=1053&wbnewsid=123", 0L)
         val label = "通知附件.pdf"
-        val page = """<form name="_newscontent_fromname"><div id="vsb_content"><p>原生阅读测试正文</p></div>
+        val page = """<form name="_newscontent_fromname"><div id="vsb_content"><p>原生阅读测试正文</p>
+            <p><a href="/content.jsp?wbtreeid=1053&amp;wbnewsid=456">关联文章</a></p></div>
             <ul class="attach"><li><a href="/system/_content/download.jsp?wbfileid=123">$label</a></li></ul></form>"""
         val bytes = "%PDF-1.7\nfixture".toByteArray()
         val requests = AtomicInteger()
@@ -109,6 +111,7 @@ class CampusNoticeReaderInstrumentedTest {
         }.build()
         val repo = CampusNoticeRepository(app, CampusNoticeTransport(client) { "fixture=sample" })
         val current = AtomicReference<CampusNoticeReaderActivity?>()
+        val repeatBack = java.util.concurrent.atomic.AtomicBoolean(false)
         // Use the real manifest activity, list row, HTML spans and document result code. Only the
         // response transport and the destination picker are replaced. No network or student data.
         val lifecycle = object : Application.ActivityLifecycleCallbacks {
@@ -122,7 +125,14 @@ class CampusNoticeReaderInstrumentedTest {
                 })[CampusNoticeReaderViewModel::class.java]
             }
             override fun onActivityStarted(activity: Activity) = Unit
-            override fun onActivityResumed(activity: Activity) = Unit
+            override fun onActivityResumed(activity: Activity) {
+                // Simulate a second back arriving as the list regains focus.
+                if (activity is ComponentActivity && activity !is CampusNoticeReaderActivity &&
+                    repeatBack.compareAndSet(true, false)
+                ) {
+                    activity.onBackPressedDispatcher.onBackPressed()
+                }
+            }
             override fun onActivityPaused(activity: Activity) = Unit
             override fun onActivityStopped(activity: Activity) = Unit
             override fun onActivitySaveInstanceState(activity: Activity, state: Bundle) = Unit
@@ -156,7 +166,7 @@ class CampusNoticeReaderInstrumentedTest {
                         HitaComposeTheme {
                             // The real list has a header; this single-row host must also avoid the status bar.
                             Box(Modifier.safeDrawingPadding()) {
-                                CampusNoticeRow(notice, FontFamily.Default)
+                                CampusNoticeRow(notice, FontFamily.Default, rememberNoticeOpener())
                             }
                         }
                     }
@@ -191,8 +201,21 @@ class CampusNoticeReaderInstrumentedTest {
                 assertEquals(2, saves.get())
                 assertEquals(0, external.get())
                 assertEquals(2, requests.get())
-                instrumentation.runOnMainSync { reader.finish() }
-                instrumentation.waitForIdleSync()
+                tapLink(reader, "关联文章")
+                await { current.get() != reader }
+                val child = requireNotNull(current.get())
+                val back = By.desc(app.getString(R.string.campus_notice_reader_back))
+                await { child.hasWindowFocus() }
+                requireNotNull(device.wait(Until.findObject(back), 8_000)).click()
+                await { reader.hasWindowFocus() && child.isFinishing }
+                // Complete the child transition before deliberately exercising system Back.
+                device.waitForIdle()
+                repeatBack.set(true)
+                assertTrue(device.pressBack())
+                await { !repeatBack.get() }
+                assertTrue(device.wait(Until.hasObject(By.text(notice.title)), 8_000))
+                host.onActivity { assertTrue(!it.isFinishing && it.hasWindowFocus()) }
+                assertEquals(0, external.get())
             }
         } finally {
             app.unregisterActivityLifecycleCallbacks(lifecycle)

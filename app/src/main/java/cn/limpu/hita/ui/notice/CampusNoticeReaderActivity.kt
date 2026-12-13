@@ -8,6 +8,8 @@ import android.text.SpannableString
 import android.text.style.ClickableSpan
 import android.text.style.URLSpan
 import android.view.View
+import android.view.ViewConfiguration
+import androidx.activity.compose.BackHandler
 import android.text.method.LinkMovementMethod
 import android.widget.TextView
 import android.widget.Toast
@@ -45,6 +47,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -52,12 +55,12 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.text.HtmlCompat
 import androidx.core.view.WindowCompat
 import cn.limpu.hita.R
-import cn.limpu.hita.data.model.notice.CampusNotice
 import cn.limpu.hita.data.repository.CampusNoticeArticleResult
 import cn.limpu.hita.data.source.web.notice.CampusNoticeArticleParser
 import cn.limpu.hita.ui.design.HitaComposeTheme
 import cn.limpu.hita.ui.design.HitaTheme
 import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.delay
 
 @AndroidEntryPoint
 class CampusNoticeReaderActivity : AppCompatActivity() {
@@ -94,6 +97,7 @@ class CampusNoticeReaderActivity : AppCompatActivity() {
                     }
                 }
                 LaunchedEffect(url) { model.load(url) }
+                val openNotice = rememberNoticeOpener()
                 var pending by rememberSaveable { mutableStateOf<String?>(null) }
                 val create = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("*/*")) { dest ->
                     val link = pending
@@ -122,7 +126,7 @@ class CampusNoticeReaderActivity : AppCompatActivity() {
                         val name = CampusNoticeArticleParser.fileName(link, label)
                         when {
                             CampusNoticeArticleParser.isCampusArticle(link) && link != url ->
-                                startActivity(intentFor(this, link, label))
+                                openNotice(link, label)
                             name != null -> if (pending == null && model.attachment != AttachmentState.SAVING) {
                                 pending = link
                                 runCatching { create.launch(name) }.onFailure {
@@ -142,14 +146,36 @@ class CampusNoticeReaderActivity : AppCompatActivity() {
         private const val EXTRA_URL = "notice_url"
         private const val EXTRA_TITLE = "notice_title"
 
-        fun open(context: Context, notice: CampusNotice) {
-            context.startActivity(intentFor(context, notice.url, notice.title))
-        }
-
-        private fun intentFor(context: Context, url: String, title: String) =
+        internal fun intentFor(context: Context, url: String, title: String) =
             Intent(context, CampusNoticeReaderActivity::class.java)
                 .putExtra(EXTRA_URL, url)
                 .putExtra(EXTRA_TITLE, title)
+    }
+}
+
+/** A second back event during the reader transition must not reach the caller's Home action. */
+@Composable
+internal fun rememberNoticeOpener(): (String, String) -> Unit {
+    val context = LocalContext.current
+    var opening by remember { mutableStateOf(false) }
+    var returning by remember { mutableStateOf(false) }
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        opening = false
+        returning = true
+    }
+    // Scope the short double-tap guard to this particular child, including nested articles.
+    BackHandler(enabled = opening || returning) { returning = false }
+    LaunchedEffect(returning) {
+        if (returning) {
+            delay(ViewConfiguration.getDoubleTapTimeout().toLong())
+            returning = false
+        }
+    }
+    return { url, title ->
+        if (!opening && CampusNoticeArticleParser.isCampusArticle(url)) {
+            opening = true
+            launcher.launch(CampusNoticeReaderActivity.intentFor(context, url, title))
+        }
     }
 }
 

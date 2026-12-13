@@ -87,7 +87,7 @@ import cn.limpu.hita.ui.design.hitaGlassCardColors
 import cn.limpu.hita.ui.design.hitaGlassCardModifier
 import cn.limpu.hita.ui.design.hitaStyleCardShape
 import cn.limpu.hita.ui.design.hitaUsesMainBackdrop
-import cn.limpu.hita.ui.notice.CampusNoticeReaderActivity
+import cn.limpu.hita.ui.notice.rememberNoticeOpener
 import cn.limpu.hita.ui.notice.InfoPortalLoginActivity
 import cn.limpu.hita.utils.LogUtils
 import dagger.hilt.android.AndroidEntryPoint
@@ -260,6 +260,7 @@ private fun CampusNoticeScreen(
     refreshOnEnter: Boolean = false,
     onSilentLogin: (() -> Unit)? = null,
 ) {
+    val openNotice = rememberNoticeOpener()
     val notices by remember(campus) { viewModel.noticesFor(campus) }.observeAsState(emptyList())
     val feed by remember(campus) { viewModel.feedFor(campus) }.collectAsState()
     val refreshing = feed.refreshing
@@ -345,7 +346,7 @@ private fun CampusNoticeScreen(
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         items(notices, key = { "${it.campus}:${it.id}" }) { notice ->
-                            CampusNoticeRow(notice, lxgw)
+                            CampusNoticeRow(notice, lxgw, openNotice)
                         }
                     }
                 }
@@ -392,6 +393,7 @@ private fun SyncFailureCaption(
 internal fun CampusNoticeRow(
     notice: CampusNotice,
     fontFamily: FontFamily,
+    openNotice: (String, String) -> Unit,
 ) {
     val context = LocalContext.current
     val shape = hitaStyleCardShape(roundedRadius = 12.dp, cyberCut = 8.dp)
@@ -400,7 +402,7 @@ internal fun CampusNoticeRow(
             .fillMaxWidth()
             .hitaGlassCardModifier(shape, elevation = 6.dp)
             .combinedClickable(
-                onClick = { CampusNoticeReaderActivity.open(context, notice) },
+                onClick = { openNotice(notice.url, notice.title) },
                 onLongClick = { copyNoticeLink(context, notice.title, notice.url) },
             ),
         shape = shape,
