@@ -33,7 +33,7 @@ abstract class EASActivity<T : EASViewModel, V : ViewBinding> : HiltBaseActivity
     protected abstract val viewModel: T
     private val sessionRecovery = EasSessionRecoveryState()
     private var waitingForWebLogin = false
-    private val verifyingWebSession get() = viewModel.pendingWebSession != null
+    private val verifyingWebSession get() = viewModel.verifyingWebSession
     private var silentLoginAttempted = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -189,24 +189,20 @@ abstract class EASActivity<T : EASViewModel, V : ViewBinding> : HiltBaseActivity
                 data.getStringExtra(WebViewLoginActivity.EXTRA_STUDENT_TYPE) ==
                 ShenzhenWebAutoLogin.POSTGRAD
             ) EASToken.TYPE.GRAD else EASToken.TYPE.UNDERGRAD
-            viewModel.pendingWebSession = easRepository.loginWithWebSession(
-                cookiesJson = cookiesJson,
-                webBaseUrl = data.getStringExtra("web_base_url"),
-                electronicExpToken = data.getStringExtra("electronic_exp_token"),
-                campus = campus,
-                studentType = studentType,
-            )
-            observePendingWebSession()
+            viewModel.verifyWebSession {
+                easRepository.loginWithWebSession(
+                    cookiesJson = cookiesJson,
+                    webBaseUrl = data.getStringExtra("web_base_url"),
+                    electronicExpToken = data.getStringExtra("electronic_exp_token"),
+                    campus = campus,
+                    studentType = studentType,
+                )
+            }
         }
     }
 
     private fun observePendingWebSession() {
-        val loginResult = viewModel.pendingWebSession ?: return
-        loginResult.observe(this) { state ->
-            if (state.state == DataState.STATE.NOTHING || state.state == DataState.STATE.LOADING) return@observe
-            loginResult.removeObservers(this)
-            if (viewModel.pendingWebSession !== loginResult) return@observe
-            viewModel.pendingWebSession = null
+        viewModel.observeWebSession(this) { state ->
             if (state.state == DataState.STATE.SUCCESS && state.data == true) {
                 easRepository.clearSessionExpired()
                 onWebSessionRestored()

@@ -2,16 +2,17 @@ package cn.limpu.hita.ui.eas.score
 
 import android.app.Application
 import android.content.Intent
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.MutableLiveData
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
 import cn.limpu.hita.data.repository.EasSettingsRepository
 import cn.limpu.hita.data.source.preference.ScoreReminderStore
 import com.limpu.component.data.DataState
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -33,19 +34,56 @@ class ScoreInquiryActivityInstrumentedTest {
         ActivityScenario.launch<ScoreInquiryActivity>(Intent(app, ScoreInquiryActivity::class.java)).use { scenario ->
             val pending = MutableLiveData<DataState<Boolean>>()
             scenario.onActivity { activity ->
-                ViewModelProvider(activity)[ScoreInquiryViewModel::class.java].pendingWebSession = pending
+                ViewModelProvider(activity)[ScoreInquiryViewModel::class.java].verifyWebSession { pending }
             }
             scenario.recreate()
             scenario.onActivity { activity ->
                 val viewModel = ViewModelProvider(activity)[ScoreInquiryViewModel::class.java]
                 assertTrue(pending.hasActiveObservers())
                 pending.value = DataState(DataState.STATE.LOADING)
-                assertSame(pending, viewModel.pendingWebSession)
+                assertTrue(viewModel.verifyingWebSession)
                 pending.value = DataState(DataState.STATE.FETCH_FAILED)
-                assertNull(viewModel.pendingWebSession)
+                assertFalse(viewModel.verifyingWebSession)
                 assertFalse(pending.hasObservers())
             }
         }
+    }
+
+    @Test
+    fun stoppedScreenKeepsVerifyingAndConsumesTerminalResultOnlyOnReturn() {
+        val pending = MutableLiveData<DataState<Boolean>>()
+        lateinit var model: ScoreInquiryViewModel
+        ActivityScenario.launch<ScoreInquiryActivity>(Intent(app, ScoreInquiryActivity::class.java)).use { scenario ->
+            scenario.onActivity { activity ->
+                model = ViewModelProvider(activity)[ScoreInquiryViewModel::class.java]
+                model.verifyWebSession { pending }
+                model.verifyWebSession { error("duplicate verification") }
+            }
+            scenario.moveToState(Lifecycle.State.CREATED)
+            InstrumentationRegistry.getInstrumentation().runOnMainSync {
+                assertTrue(pending.hasActiveObservers())
+                pending.value = DataState(DataState.STATE.NOTHING)
+                pending.value = DataState(DataState.STATE.LOADING)
+                assertTrue(pending.hasActiveObservers())
+                pending.value = DataState(DataState.STATE.FETCH_FAILED)
+                assertFalse(pending.hasObservers())
+                assertTrue(model.verifyingWebSession)
+            }
+            scenario.moveToState(Lifecycle.State.RESUMED)
+            scenario.onActivity { assertFalse(model.verifyingWebSession) }
+        }
+    }
+
+    @Test
+    fun finishingScreenReleasesUnfinishedVerification() {
+        val pending = MutableLiveData<DataState<Boolean>>()
+        ActivityScenario.launch<ScoreInquiryActivity>(Intent(app, ScoreInquiryActivity::class.java)).use { scenario ->
+            scenario.onActivity { activity ->
+                ViewModelProvider(activity)[ScoreInquiryViewModel::class.java].verifyWebSession { pending }
+                assertTrue(pending.hasActiveObservers())
+            }
+        }
+        InstrumentationRegistry.getInstrumentation().runOnMainSync { assertFalse(pending.hasObservers()) }
     }
 
     @Test
