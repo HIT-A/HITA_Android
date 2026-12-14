@@ -1,24 +1,57 @@
 package com.limpu.hitauser.data
 
 import androidx.room.Room
+import androidx.room.RoomDatabase
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.limpu.hitauser.data.model.UserLocal
 import com.limpu.hitauser.data.model.UserProfile
 import com.limpu.hitauser.testing.ObservedValues
+import org.junit.After
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.util.UUID
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 
 @RunWith(AndroidJUnit4::class)
 class UserDatabaseInstrumentedTest {
     private val context = InstrumentationRegistry.getInstrumentation().targetContext
 
+    private val queries = ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS, LinkedBlockingQueue())
+
+    @After
+    fun stopRoomExecutor() {
+        queries.shutdown()
+        assertTrue("Room executor did not stop", queries.awaitTermination(10, TimeUnit.SECONDS))
+    }
+
+    private fun withDatabase(builder: RoomDatabase.Builder<UserDatabase>, test: (UserDatabase) -> Unit) {
+        val database = builder.setQueryExecutor(queries).build()
+        try {
+            test(database)
+        } finally {
+            try {
+                // Removing a LiveData observer does not join an already scheduled Room refresh.
+                // Check on the serial worker itself so a refresh queued by an earlier task is
+                // also drained before close() cancels Room's coroutine scope.
+                val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
+                do {
+                    val remaining = deadline - System.nanoTime()
+                    check(remaining > 0) { "Room queries did not finish before close" }
+                    val idle = queries.submit<Boolean> { queries.queue.isEmpty() }
+                } while (!idle.get(remaining, TimeUnit.NANOSECONDS))
+            } finally {
+                database.close()
+            }
+        }
+    }
+
     @Test
     fun batchInsertReplaceAndClearDeliverRealRoomUpdatesWithoutCrossUserLoss() {
-        val database = Room.inMemoryDatabaseBuilder(context, UserDatabase::class.java).build()
-        try {
+        withDatabase(Room.inMemoryDatabaseBuilder(context, UserDatabase::class.java)) { database ->
             val dao = database.userProfileDao()
             ObservedValues(dao.queryProfile("first")).use { first ->
                 ObservedValues(dao.queryProfile("second")).use { second ->
@@ -40,25 +73,24 @@ class UserDatabaseInstrumentedTest {
                     assertNull(second.awaitMatching { it == null })
                 }
             }
-        } finally { database.close() }
+        }
     }
 
     @Test
     fun profilePersistsAcrossClosingAndReopeningAnActualDiskDatabase() {
         val name = "user-contract-${UUID.randomUUID()}.db"
-        var database: UserDatabase? = null
         try {
             val expected = sampleProfile("persistent").apply { gender = UserLocal.GENDER.FEMALE }
-            database = Room.databaseBuilder(context, UserDatabase::class.java, name).build()
-            database.userProfileDao().saveProfile(expected)
-            database.close()
+            withDatabase(Room.databaseBuilder(context, UserDatabase::class.java, name)) { database ->
+                database.userProfileDao().saveProfile(expected)
+            }
             assertTrue(context.getDatabasePath(name).isFile)
-            database = Room.databaseBuilder(context, UserDatabase::class.java, name).build()
-            ObservedValues(database.userProfileDao().queryProfile(expected.id)).use {
-                assertProfile(expected, requireNotNull(it.next()))
+            withDatabase(Room.databaseBuilder(context, UserDatabase::class.java, name)) { database ->
+                ObservedValues(database.userProfileDao().queryProfile(expected.id)).use {
+                    assertProfile(expected, requireNotNull(it.next()))
+                }
             }
         } finally {
-            database?.close()
             context.deleteDatabase(name)
         }
     }
