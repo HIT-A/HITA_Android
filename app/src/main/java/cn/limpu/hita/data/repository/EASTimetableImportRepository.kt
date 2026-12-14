@@ -888,7 +888,10 @@ internal class EASTimetableImportRepository(
                         session.ensureCurrent()
                         if (examState.state != DataState.STATE.SUCCESS) examReads?.finish(examTicket, examState)
                         if (examState.state in setOf(DataState.STATE.NOT_LOGGED_IN, DataState.STATE.TOKEN_INVALID)) {
-                            result = AutoImportResult.NOT_LOGGED_IN
+                            // 深圳考试可走另一套会话。考试页保留重登录提示，不能否定已提交的课表。
+                            if (session.campus != EASToken.Campus.SHENZHEN || result != AutoImportResult.SUCCESS) {
+                                result = AutoImportResult.NOT_LOGGED_IN
+                            }
                             return@whileCurrent
                         }
                         if (examState.state != DataState.STATE.SUCCESS) return@whileCurrent

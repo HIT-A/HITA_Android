@@ -157,13 +157,11 @@ class BlogFragment : androidx.fragment.app.Fragment() {
                                 },
                                 onLoginPortal = { launchPortalLogin(silent = false) },
                                 onSilentLoginPortal = {
-                                    // 没有已保存凭据时静默重登必然失败：CAS 表单页无人填充，
-                                    // 只会「打开→勾选免登录→自动退出」。这时直接走交互登录，
-                                    // 把页面留在前台等用户输入。
-                                    if (credentialStore.get(EASToken.Campus.SHENZHEN) != null) {
+                                    // 通知页可被预加载。只有用户点登录按钮时才允许交互验证。
+                                    if (isResumed && !isHidden &&
+                                        credentialStore.get(EASToken.Campus.SHENZHEN) != null
+                                    ) {
                                         launchPortalLogin(silent = true)
-                                    } else {
-                                        launchPortalLogin(silent = false)
                                     }
                                 },
                             )
@@ -244,7 +242,7 @@ private fun InfoTabScreen(
                     viewModel = noticeViewModel,
                     campus = campus,
                     onLogin = onLoginPortal,
-                    onSilentLogin = onSilentLoginPortal,
+                    onSilentLogin = onSilentLoginPortal.takeIf { pagerState.currentPage == 1 },
                 )
             }
         }

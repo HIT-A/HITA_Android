@@ -309,6 +309,17 @@ class TimetableImportFlowInstrumentedTest {
         }
     }
 
+    @Test fun shenzhenOptionalExamExpiryDoesNotInvalidateTheImportedTimetable() = runBlocking {
+        TimetableImportFlowHarness(EASToken.Campus.SHENZHEN).use { fixture ->
+            fixture.fetchExams = { DataState(DataState.STATE.NOT_LOGGED_IN) }
+            val completed = CompletableDeferred<AutoImportResult>()
+            fixture.importer.startAutoImportCurrentTimetable(true) { completed.complete(it) }!!.join()
+            assertEquals(AutoImportResult.SUCCESS, completed.await())
+            assertEquals(2, fixture.events().size)
+            assertFalse(fixture.inProgress.get())
+        }
+    }
+
     @Test fun invalidTokenAtEveryAutoImportStageRequestsLogin() = runBlocking {
         for (stage in listOf("terms", "date", "schedule", "timetable", "exams")) {
             TimetableImportFlowHarness().use { fixture ->

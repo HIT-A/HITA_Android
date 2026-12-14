@@ -187,12 +187,15 @@ internal class MainViewModel @Inject constructor(
                     viewModelScope.launch {
                         val result = requests.importTimetable(action.session.undergraduate)
                         // Re-read account identity even while the Activity is stopped and observes no token.
-                        if (action.session != MainSession.from(eas.getEasToken())) return@launch
+                        val token = eas.getEasToken()
+                        if (action.session != MainSession.from(token)) return@launch
+                        // 深圳本研与网页教务是独立会话。自动导入已经尝试 API 续登，
+                        // 首页只更新抽屉的重登录入口，不能代用户打开 aTrust 或触发验证码。
+                        val allowWebRenewal = token.campus != EASToken.Campus.SHENZHEN
                         // Silent WebView renewal first: it reuses still-valid identity cookies so the
                         // user is not asked to log in again on every cold start. The prompt stays as
                         // the fallback for a genuinely expired login.
-                        if (startup.silentRenewalNeeded(action, result)) {
-                            val token = eas.getEasToken()
+                        if (allowWebRenewal && startup.silentRenewalNeeded(action, result)) {
                             val effect = MainEffect.SilentRenewal(token.campus, token.stutype)
                             pendingSilentRenewal = PendingSilentRenewal(action, effect)
                             // 没有 Activity 承接就发不出续期：此时不消耗续期预算，
@@ -206,6 +209,7 @@ internal class MainViewModel @Inject constructor(
                         if (startup.importFinished(action, result)) {
                             eas.markSessionExpired()
                             refreshUser()
+                            if (!allowWebRenewal) return@launch
                             pendingSessionExpired = action.session
                             activeHost?.let { emit(it, MainEffect.SessionExpired, action.session) }
                         }
