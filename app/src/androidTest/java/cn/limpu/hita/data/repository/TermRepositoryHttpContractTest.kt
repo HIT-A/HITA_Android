@@ -96,6 +96,46 @@ class TermRepositoryHttpContractTest : TermRepositoryContractHarness() {
     }
 
     @Test
+    fun shenzhenApiCookieRotationSurvivesNextQueryWithoutRollingBackOtherSessions() = kotlinx.coroutines.runBlocking {
+        val fixture = fixture(accountToken(EASToken.Campus.SHENZHEN).apply {
+            cookies["JSESSIONID"] = "old"
+            webCookies["SESSION"] = "web"
+        }, realHttp = true)
+        val repository = fixture.repository
+        val delayed = repository.captureQuerySession()
+        val first = repository.captureQuerySession()
+        val body = """{"code":200,"content":[{"XN":"2026-2027","XQ":"1","SFDQXQ":"1"}]}"""
+        apiResponse = { json(body).addHeader("Set-Cookie", "JSESSIONID=rotated; Path=/") }
+        assertEquals(DataState.STATE.SUCCESS, first.service.getAllTermsOnce(first.token).state)
+        assertEquals("rotated", fixture.preferences.getEasToken().cookies["JSESSIONID"])
+        apiResponse = { json(body).addHeader("Set-Cookie", "JSESSIONID=late; Path=/") }
+        delayed.service.getAllTermsOnce(delayed.token)
+        val fresh = fixture.newFacade().captureQuerySession()
+        assertEquals("rotated", fresh.token.cookies["JSESSIONID"])
+        assertEquals("web", fresh.token.webCookies["SESSION"])
+        apiResponse = { json(body) }
+        fresh.service.getAllTermsOnce(fresh.token)
+        assertTrue(apiRequests.last().getHeader("Cookie").orEmpty().contains("JSESSIONID=rotated"))
+        assertFalse(apiRequests.last().getHeader("Cookie").orEmpty().contains("SESSION=web"))
+    }
+
+    @Test
+    fun rejectedApiAndWebResponsesDoNotReplaceBusinessCookies() = kotlinx.coroutines.runBlocking {
+        val fixture = fixture(accountToken(EASToken.Campus.SHENZHEN).apply {
+            cookies["JSESSIONID"] = "original"
+            webCookies["SESSION"] = "web"
+        }, realHttp = true)
+        apiResponse = { json("""{"code":401}""", 401).addHeader("Set-Cookie", "JSESSIONID=anonymous; Path=/") }
+        webResponse = { json("""{"code":401}""", 401).addHeader("Set-Cookie", "SESSION=anonymous; Path=/") }
+        val query = fixture.repository.captureQuerySession()
+        assertEquals(DataState.STATE.NOT_LOGGED_IN, query.service.getAllTermsOnce(query.token).state)
+        assertEquals("original", query.token.cookies["JSESSIONID"])
+        assertEquals("web", query.token.webCookies["SESSION"])
+        assertEquals("original", fixture.preferences.getEasToken().cookies["JSESSIONID"])
+        assertEquals("web", fixture.preferences.getEasToken().webCookies["SESSION"])
+    }
+
+    @Test
     fun ordinaryShenzhenWebRouteHasNoInitialStateAndStillUsesOwnerCache() {
         listOf(false, true).forEach { cacheHit ->
             webRequests.clear()

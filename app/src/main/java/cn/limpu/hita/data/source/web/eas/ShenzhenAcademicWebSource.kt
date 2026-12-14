@@ -132,7 +132,7 @@ internal class ShenzhenAcademicWebSource(
 
     // ================================================================ 学年学期列表
     fun getAllTerms(token: EASToken): LiveData<DataState<List<TermItem>>> {
-        if (token.accessToken.isNullOrBlank() && token.hasShenzhenWebSession()) {
+        if (ShenzhenCoreDataSourcePolicy.shouldUseWebFallback(token)) {
             return getShenzhenWebTerms(token)
         }
         val result = MutableLiveData<DataState<List<TermItem>>>()
@@ -142,7 +142,7 @@ internal class ShenzhenAcademicWebSource(
 
     suspend fun getAllTermsOnce(token: EASToken): DataState<List<TermItem>> {
         val hasWebSession = token.hasShenzhenWebSession()
-        val useWebSession = token.accessToken.isNullOrBlank() && hasWebSession
+        val useWebSession = ShenzhenCoreDataSourcePolicy.shouldUseWebFallback(token)
         val studentType = token.getStudentType()
         return withContext(Dispatchers.IO) {
             val context = currentCoroutineContext()
@@ -1639,7 +1639,7 @@ internal class ShenzhenAcademicWebSource(
         token: EASToken,
         testType: EASService.TestType
     ): LiveData<DataState<List<CourseScoreItem>>> {
-        if (token.accessToken.isNullOrBlank() && token.hasShenzhenWebSession()) {
+        if (ShenzhenCoreDataSourcePolicy.shouldUseWebFallback(token)) {
             return getShenzhenWebPersonalScores(term, token, testType)
         }
         val res = MutableLiveData<DataState<List<CourseScoreItem>>>()
@@ -1693,7 +1693,7 @@ internal class ShenzhenAcademicWebSource(
     ): DataState<List<CourseScoreItem>> = withContext(Dispatchers.IO) {
         try {
             currentCoroutineContext().ensureActive()
-            if (token.accessToken.isNullOrBlank() && token.hasShenzhenWebSession()) {
+            if (ShenzhenCoreDataSourcePolicy.shouldUseWebFallback(token)) {
                 val fetched = fetchShenzhenWebScoreItems(term, token, testType)
                 if (fetched.authExpired) {
                     DataState(DataState.STATE.NOT_LOGGED_IN, "深圳 Web 会话已失效")
@@ -1752,7 +1752,7 @@ internal class ShenzhenAcademicWebSource(
         testType: EASService.TestType,
     ): Flow<DataState<ScoreQueryResult>> = flow {
         try {
-            if (token.accessToken.isNullOrBlank() && token.hasShenzhenWebSession()) {
+            if (ShenzhenCoreDataSourcePolicy.shouldUseWebFallback(token)) {
                 emitAll(webScoreStates(term, token, testType))
                 return@flow
             }
@@ -1852,7 +1852,7 @@ internal class ShenzhenAcademicWebSource(
         token: EASToken,
         testType: EASService.TestType
     ): LiveData<DataState<ScoreQueryResult>> {
-        if (token.accessToken.isNullOrBlank() && token.hasShenzhenWebSession()) {
+        if (ShenzhenCoreDataSourcePolicy.shouldUseWebFallback(token)) {
             return getShenzhenWebPersonalScoresWithSummary(term, token, testType)
         }
         val res = MutableLiveData<DataState<ScoreQueryResult>>()

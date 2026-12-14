@@ -88,8 +88,11 @@ internal interface EasRepositoryWiringEntryPoint {
 
 /** Source construction stays at the repository boundary, including its session-refresh callbacks. */
 internal class EasRepositoryServiceFactories(
-    val shenzhen: ((EASToken) -> Unit, (EASToken.Campus, String?) -> EasCredential?) -> EASShenzhenService =
-        LegacyEasRepositorySourceFactory::shenzhen,
+    val shenzhen: (
+        (EASToken) -> Unit,
+        (EASToken.Campus, String?) -> EasCredential?,
+        (EASToken, String?, Map<String, String>) -> Unit,
+    ) -> EASShenzhenService = LegacyEasRepositorySourceFactory::shenzhen,
     val benbu: ((EASToken) -> Unit) -> EASService = LegacyEasRepositorySourceFactory::benbu,
     val weihai: ((EASToken) -> Unit) -> EASService = LegacyEasRepositorySourceFactory::weihai,
 )
@@ -151,6 +154,7 @@ class EASRepository @Inject internal constructor(
     private val shenzhenService: EASShenzhenService = serviceFactories.shenzhen(
         { token -> saveRefreshedEasToken(token) },
         { campus, username -> easCredentialStore.get(campus, username) },
+        ::saveShenzhenApiSession,
     )
     private val benbuService: EASService = serviceFactories.benbu { token ->
         saveRefreshedEasToken(token)
@@ -1310,6 +1314,35 @@ class EASRepository @Inject internal constructor(
         true
     }
 
+    // API and Web queries hold detached snapshots. A late cookie response must not restore
+    // an old bearer, undo a different query's cookie rotation, or touch the other cookie jar.
+    private fun saveShenzhenApiSession(
+        token: EASToken,
+        previousBearer: String?,
+        previousCookies: Map<String, String>,
+    ) {
+        synchronized(tokenStateLock) {
+            val stored = easPreferenceSource.getEasToken()
+            if (token.campus != EASToken.Campus.SHENZHEN || stored.accessToken != previousBearer ||
+                !EasSessionGenerationGuard.acceptsServiceRefresh(
+                    acceptServiceTokenRefresh, token.sessionGeneration, authEpoch.get(), stored.isLogin()
+                ) || EasSessionGenerationGuard.blocksStoredSessionInheritance(stored, token)
+            ) return
+            if (token.accessToken != previousBearer) {
+                stored.accessToken = token.accessToken
+                stored.refreshToken = token.refreshToken
+                stored.cookies = HashMap(token.cookies)
+            } else {
+                token.cookies.forEach { (name, value) ->
+                    if (value != previousCookies[name] && stored.cookies[name] == previousCookies[name]) {
+                        stored.cookies[name] = value
+                    }
+                }
+            }
+            if (easPreferenceSource.saveEasToken(stored)) publishCurrentToken()
+        }
+    }
+
     private fun saveRefreshedEasToken(token: EASToken) {
         synchronized(tokenStateLock) {
             val storedToken = easPreferenceSource.getEasToken()
@@ -1332,6 +1365,12 @@ class EASRepository @Inject internal constructor(
             )
             authEpoch.set(token.sessionGeneration)
             val mergedToken = mergeWithStoredEasToken(token, storedToken)
+            if (token.campus == EASToken.Campus.SHENZHEN) {
+                // This callback belongs to Web traffic. Only saveShenzhenApiSession rotates App auth.
+                mergedToken.accessToken = storedToken.accessToken
+                mergedToken.refreshToken = storedToken.refreshToken
+                mergedToken.cookies = storedToken.cookies
+            }
             if (easPreferenceSource.saveEasToken(mergedToken)) publishCurrentToken()
         }
     }

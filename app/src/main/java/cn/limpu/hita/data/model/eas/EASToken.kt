@@ -24,6 +24,10 @@ class EASToken {
     // --- 新 API (mjw.hitsz.edu.cn/incoSpringBoot) bearer token 认证 ---
     var accessToken: String? = null
     var refreshToken: String? = null
+
+    // Only for this detached query. Do not persist a rejection or erase the separate Web session.
+    @Transient @Volatile internal var shenzhenApiRejected = false
+
     // route / JSESSIONID 由 Jsoup session 自动管理，同时存一份供跨请求复用
     var cookies = HashMap<String, String>()
 

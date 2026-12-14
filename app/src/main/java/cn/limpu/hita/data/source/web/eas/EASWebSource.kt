@@ -80,6 +80,7 @@ class EASWebSource internal constructor(
     private val apiHostOverride: String? = null,
     private val webHostOverride: String? = null,
     private val examApiHostOverride: String? = null,
+    private val onApiSessionChanged: ((EASToken, String?, Map<String, String>) -> Unit)? = null,
 ) : EASShenzhenService, EASScoreSummaryService {
 
     private val hostName = apiHostOverride?.trimEnd('/') ?: "https://mjw.hitsz.edu.cn/incoSpringBoot"
@@ -163,70 +164,71 @@ class EASWebSource internal constructor(
         return req.execute()
     }
 
-    /** JSON POST（登录后） */
     private fun jsonPost(
         token: EASToken,
         path: String,
         body: String,
         rolecode: String = "06"
-    ): Connection.Response {
-        fun executeOnce(): Connection.Response {
-            val resp = Jsoup.newSession()
-                .url("$hostName$path")
-                .headers(baseHeaders("bearer ${token.accessToken}", rolecode))
-                .header("Content-Type", "application/json")
-                .cookies(token.cookies)
-                .requestBody(body)
-                .timeout(timeout)
-                .ignoreContentType(true)
-                .ignoreHttpErrors(true)
-                .method(Connection.Method.POST)
-                .execute()
-            token.cookies.putAll(resp.cookies())
-            return resp
-        }
-
-        var resp = executeOnce()
-        if (isAuthExpiredResponse(resp) && tryRelogin(token)) {
-            resp = executeOnce()
-        }
-        return resp
+    ): Connection.Response = apiPost(token, path, rolecode) { request ->
+        request.header("Content-Type", "application/json").requestBody(body)
     }
 
-    /** Form POST（登录后，带已存 cookies） */
     private fun authedFormPost(
         token: EASToken,
         path: String,
         data: Map<String, String> = emptyMap()
+    ): Connection.Response = apiPost(token, path, "06") { request ->
+        data.forEach { (key, value) -> request.data(key, value) }
+    }
+
+    // Several weeks are read in parallel. Only serialize snapshot/renewal, never normal HTTP reads.
+    private fun apiPost(
+        token: EASToken,
+        path: String,
+        rolecode: String,
+        configure: (Connection) -> Unit,
     ): Connection.Response {
-        fun executeOnce(): Connection.Response {
-            val req = Jsoup.newSession()
+        for (attempt in 0..1) {
+            val (bearer, sent) = synchronized(token) { token.accessToken to HashMap(token.cookies) }
+            val response = Jsoup.newSession()
                 .url("$hostName$path")
-                .headers(baseHeaders("bearer ${token.accessToken}"))
-                .cookies(token.cookies)
+                .headers(baseHeaders("bearer $bearer", rolecode))
+                .cookies(sent)
                 .timeout(timeout)
                 .ignoreContentType(true)
                 .ignoreHttpErrors(true)
                 .method(Connection.Method.POST)
-            data.forEach { (k, v) -> req.data(k, v) }
-            val resp = req.execute()
-            token.cookies.putAll(resp.cookies())
-            return resp
-        }
-
-        var resp = executeOnce()
-        if (isAuthExpiredResponse(resp)) {
-            LogUtils.w("authedFormPost: auth expired, path=$path, attempting relogin...")
-            if (tryRelogin(token)) {
-                LogUtils.d("authedFormPost: relogin successful, retrying path=$path")
-                resp = executeOnce()
-            } else {
-                LogUtils.e("authedFormPost: relogin failed, path=$path")
+                .also(configure)
+                .execute()
+            if (!isAuthExpiredResponse(response)) {
+                if (response.statusCode() in 200..299 && response.cookies().isNotEmpty()) {
+                    synchronized(token) {
+                        if (token.accessToken == bearer && !token.shenzhenApiRejected) {
+                            val previous = HashMap(token.cookies)
+                            response.cookies().forEach { (key, value) ->
+                                if (previous[key] == sent[key] && value.isNotBlank()) token.cookies[key] = value
+                            }
+                            if (token.cookies != previous) onApiSessionChanged?.invoke(token, bearer, previous)
+                        }
+                    }
+                }
+                return response
             }
+            val retry = synchronized(token) {
+                when {
+                    token.shenzhenApiRejected -> false
+                    token.accessToken != bearer -> attempt == 0
+                    attempt == 0 && tryRelogin(token) -> true
+                    else -> {
+                        token.shenzhenApiRejected = true
+                        false
+                    }
+                }
+            }
+            if (!retry) return response
         }
-        return resp
+        error("Unreachable API retry")
     }
-
 
     /** 新教务网页接口（xszykb），依赖登录后会话 cookies */
     private fun jwFormPost(
@@ -259,7 +261,7 @@ class EASWebSource internal constructor(
                 .ignoreHttpErrors(true)
                 .method(Connection.Method.POST)
             data.forEach { (k, v) -> req.data(k, v) }
-            return req.execute().also { response -> cookieJar.putAll(response.cookies()) }
+            return req.execute().also { response -> if (response.cookies().isNotEmpty() && !isUnusableJwResponse(response)) cookieJar.putAll(response.cookies()) }
         }
 
         var resp = executeAt(configuredHost)
@@ -371,7 +373,7 @@ class EASWebSource internal constructor(
                 .ignoreHttpErrors(true)
                 .method(Connection.Method.POST)
                 .execute()
-                .also { response -> cookieJar.putAll(response.cookies()) }
+                .also { response -> if (response.cookies().isNotEmpty() && !isUnusableJwResponse(response)) cookieJar.putAll(response.cookies()) }
         }
 
         var response = executeAt(configuredHost)
@@ -432,14 +434,22 @@ class EASWebSource internal constructor(
             LogUtils.e("tryRelogin: failed, loginCore returned null")
             return false
         }
-        LogUtils.d("tryRelogin: success, newToken=${refreshed.accessToken?.take(8)}, cookies=${refreshed.cookies.size}")
+        if (!token.stuId.isNullOrBlank() && !refreshed.stuId.isNullOrBlank() &&
+            token.stuId?.trim() != refreshed.stuId?.trim()
+        ) return false
+        val previousBearer = token.accessToken
+        val previousCookies = HashMap(token.cookies)
         token.accessToken = refreshed.accessToken
         token.refreshToken = refreshed.refreshToken
         refreshed.password = null
         token.cookies.clear()
         token.cookies.putAll(refreshed.cookies)
-        onTokenRefreshed?.invoke(token)
-        LogUtils.d("tryRelogin: token refreshed callback invoked")
+        token.shenzhenApiRejected = false
+        if (onApiSessionChanged != null) {
+            onApiSessionChanged.invoke(token, previousBearer, previousCookies)
+        } else {
+            onTokenRefreshed?.invoke(token)
+        }
         return true
     }
 
@@ -477,8 +487,8 @@ class EASWebSource internal constructor(
         password: String,
         cookies: Map<String, String>
     ): EASToken? {
-        val accessToken = payload?.optString("access_token")
-        if (accessToken.isNullOrEmpty()) return null
+        val accessToken = payload?.optString("access_token")?.trim()
+        if (accessToken.isNullOrEmpty() || accessToken.equals("null", ignoreCase = true)) return null
         val token = EASToken()
         token.campus = EASToken.Campus.SHENZHEN
         token.accessToken = accessToken
@@ -606,10 +616,10 @@ class EASWebSource internal constructor(
             )
 
         val rsaResp = formPost(session, "/component/queryApplicationSetting/rsa", basicAuth, rolecode = "01")
-        LogUtils.d("loginCore: RSA step status=${rsaResp.statusCode()}, body=${rsaResp.body().take(300)}")
+        LogUtils.d("loginCore: RSA step status=${rsaResp.statusCode()}")
 
         val raskeyResp = formPost(session, "/c_raskey", basicAuth, rolecode = "06")
-        LogUtils.d("loginCore: raskey step status=${raskeyResp.statusCode()}, body=${raskeyResp.body().take(300)}")
+        LogUtils.d("loginCore: raskey step status=${raskeyResp.statusCode()}")
 
         val rsaPublicKeys = parseRsaPublicKeysFromRaskey(raskeyResp.body())
         LogUtils.d("loginCore: parsed ${rsaPublicKeys.size} RSA public keys")
@@ -622,7 +632,7 @@ class EASWebSource internal constructor(
                 session, "/authentication/ldap", basicAuth, rolecode = role,
                 data = mapOf("username" to username, "password" to password)
             )
-            LogUtils.d("loginCore: LDAP plain role=$role status=${ldapResp.statusCode()}, body=${ldapResp.body().take(300)}")
+            LogUtils.d("loginCore: LDAP plain role=$role status=${ldapResp.statusCode()}")
             payload = JsonUtils.getJsonObject(ldapResp.body())
             token = buildTokenFromPayload(
                 payload,
@@ -644,7 +654,7 @@ class EASWebSource internal constructor(
                         session, "/authentication/ldap", basicAuth, rolecode = role,
                         data = mapOf("username" to username, "password" to encrypted)
                     )
-                    LogUtils.d("loginCore: LDAP RSA role=$role key=$keyIdx status=${ldapResp.statusCode()}, body=${ldapResp.body().take(300)}")
+                    LogUtils.d("loginCore: LDAP RSA role=$role key=$keyIdx status=${ldapResp.statusCode()}")
                     payload = JsonUtils.getJsonObject(ldapResp.body())
                     token = buildTokenFromPayload(
                         payload,
@@ -668,12 +678,17 @@ class EASWebSource internal constructor(
         val res = MutableLiveData<DataState<Pair<Boolean, EASToken>>>()
         Thread {
             try {
-                if (token.accessToken.isNullOrBlank() && token.hasShenzhenWebSession()) {
+                if (ShenzhenCoreDataSourcePolicy.shouldUseWebFallback(token)) {
                     val enriched = fetchShenzhenWebPersonalInfo(token)
                     res.postValue(DataState(Pair(enriched != null, enriched ?: token)))
                     return@Thread
                 }
                 val resp = authedFormPost(token, "/app/commapp/queryxnxqlist")
+                if (ShenzhenCoreDataSourcePolicy.shouldUseWebFallback(token)) {
+                    val enriched = fetchShenzhenWebPersonalInfo(token)
+                    res.postValue(DataState(Pair(enriched != null, enriched ?: token)))
+                    return@Thread
+                }
                 val jo = JsonUtils.getJsonObject(resp.body())
                 val valid = jo?.optInt("code", -1) == 200
                 res.postValue(DataState(Pair(valid, token)))
@@ -899,7 +914,7 @@ class EASWebSource internal constructor(
 
     // ================================================================ 教学楼列表
     override fun getTeachingBuildings(token: EASToken): LiveData<DataState<List<BuildingItem>>> {
-        val useWebSession = token.accessToken.isNullOrBlank() && token.hasShenzhenWebSession()
+        val useWebSession = ShenzhenCoreDataSourcePolicy.shouldUseWebFallback(token)
         val result = MutableLiveData<DataState<List<BuildingItem>>>()
         Thread {
             val state = try {
@@ -914,7 +929,7 @@ class EASWebSource internal constructor(
     }
 
     override suspend fun getTeachingBuildingsOnce(token: EASToken): DataState<List<BuildingItem>> {
-        val useWebSession = token.accessToken.isNullOrBlank() && token.hasShenzhenWebSession()
+        val useWebSession = ShenzhenCoreDataSourcePolicy.shouldUseWebFallback(token)
         return withContext(Dispatchers.IO) {
             val context = currentCoroutineContext()
             requestTeachingBuildings(token, useWebSession) { context.ensureActive() }
@@ -992,7 +1007,7 @@ class EASWebSource internal constructor(
         building: BuildingItem,
         weeks: List<String>
     ): LiveData<DataState<List<ClassroomItem>>> {
-        val useWebSession = token.accessToken.isNullOrBlank() && token.hasShenzhenWebSession()
+        val useWebSession = ShenzhenCoreDataSourcePolicy.shouldUseWebFallback(token)
         val result = MutableLiveData<DataState<List<ClassroomItem>>>()
         Thread {
             result.postValue(requestEmptyClassroom(token, term, building, weeks, useWebSession))
@@ -1006,7 +1021,7 @@ class EASWebSource internal constructor(
         building: BuildingItem,
         weeks: List<String>,
     ): DataState<List<ClassroomItem>> {
-        val useWebSession = token.accessToken.isNullOrBlank() && token.hasShenzhenWebSession()
+        val useWebSession = ShenzhenCoreDataSourcePolicy.shouldUseWebFallback(token)
         val snapshot = EmptyClassroomQuerySnapshot(term, building, weeks)
         return withContext(Dispatchers.IO) {
             val context = currentCoroutineContext()
@@ -1253,7 +1268,7 @@ class EASWebSource internal constructor(
 
     // ================================================================ 考试信息（深圳校区新接口）
     override fun getExamItems(token: EASToken, term: TermItem?): LiveData<DataState<List<ExamItem>>> {
-        val useWebSession = token.accessToken.isNullOrBlank() && token.hasShenzhenWebSession()
+        val useWebSession = ShenzhenCoreDataSourcePolicy.shouldUseWebFallback(token)
         val result = MutableLiveData<DataState<List<ExamItem>>>()
         Thread {
             val state = try {
@@ -1267,7 +1282,7 @@ class EASWebSource internal constructor(
     }
 
     override suspend fun getExamItemsOnce(token: EASToken, term: TermItem?): DataState<List<ExamItem>> {
-        val useWebSession = token.accessToken.isNullOrBlank() && token.hasShenzhenWebSession()
+        val useWebSession = ShenzhenCoreDataSourcePolicy.shouldUseWebFallback(token)
         return withContext(Dispatchers.IO) {
             val context = currentCoroutineContext()
             requestExamItems(token, term, useWebSession) { context.ensureActive() }

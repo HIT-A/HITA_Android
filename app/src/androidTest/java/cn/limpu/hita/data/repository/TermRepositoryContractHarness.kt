@@ -136,10 +136,11 @@ abstract class TermRepositoryContractHarness : TermQueryContractHarness() {
 
         init {
             serviceFactories = EasRepositoryServiceFactories(
-                shenzhen = { callback, credentials ->
+                shenzhen = { callback, credentials, apiSessionChanged ->
                     EASWebSource(
                         onTokenRefreshed = callback,
                         credentialProvider = credentials,
+                        onApiSessionChanged = apiSessionChanged,
                         apiHostOverride = api.url("/").toString(),
                         webHostOverride = web.url("/").toString(),
                     )

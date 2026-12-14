@@ -63,7 +63,7 @@ internal class ShenzhenTimetableWebSource(
 
     suspend fun getStartDateOnce(token: EASToken, term: TermItem): DataState<Calendar> {
         val selected = term.timetableQueryCopy()
-        val useWeb = token.accessToken.isNullOrBlank() && token.hasShenzhenWebSession()
+        val useWeb = ShenzhenCoreDataSourcePolicy.shouldUseWebFallback(token)
         return withContext(Dispatchers.IO) {
             currentCoroutineContext().ensureActive()
             requestStartDate(token, selected, useWeb)
@@ -394,7 +394,7 @@ internal class ShenzhenTimetableWebSource(
 
     suspend fun getTimetableOfTermOnce(term: TermItem, token: EASToken): DataState<List<CourseItem>> {
         val selected = term.timetableQueryCopy()
-        val useWeb = token.accessToken.isNullOrBlank() && token.hasShenzhenWebSession()
+        val useWeb = ShenzhenCoreDataSourcePolicy.shouldUseWebFallback(token)
         val studentType = token.getStudentType()
         return withContext(Dispatchers.IO) {
             currentCoroutineContext().ensureActive()
@@ -1287,7 +1287,7 @@ internal class ShenzhenTimetableWebSource(
 
     suspend fun getScheduleStructureOnce(term: TermItem, isUndergraduate: Boolean?, token: EASToken): DataState<MutableList<TimePeriodInDay>> {
         val selected = term.timetableQueryCopy()
-        val useWeb = token.accessToken.isNullOrBlank() && token.hasShenzhenWebSession()
+        val useWeb = ShenzhenCoreDataSourcePolicy.shouldUseWebFallback(token)
         val undergraduate = isUndergraduate ?: (token.stutype == EASToken.TYPE.UNDERGRAD)
         val studentType = token.getStudentType()
         return withContext(Dispatchers.IO) {
