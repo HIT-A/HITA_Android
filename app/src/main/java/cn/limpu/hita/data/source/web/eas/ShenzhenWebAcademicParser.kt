@@ -90,52 +90,62 @@ internal object ShenzhenWebAcademicParser {
             )
         }.toMap()
 
-        return buildList<CourseItem> {
-            rowsElement(parsed).forEach { element ->
-                val row = element.takeIf { it.isJsonObject }?.asJsonObject ?: return@forEach
-                val begin = first(row, "KSJC", "ksjc").toIntOrNull() ?: return@forEach
-                val end = first(row, "JSJC", "jsjc").toIntOrNull() ?: return@forEach
-                val weekday = timetableWeekday(row) ?: return@forEach
-                val weeks = parseWeeks(first(row, "ZC", "zc"))
-                if (begin <= 0 || end < begin || weeks.isEmpty()) return@forEach
+        // 同一个教学任务有时既按周段返回又按单周返回，按实际课次合并。
+        data class Arrangement(
+            val task: String, val name: String, val teacher: String?, val room: String?,
+            val weekday: Int, val begin: Int, val end: Int, val notes: String?,
+        )
+        val courses = linkedMapOf<Arrangement, CourseItem>()
+        rowsElement(parsed).forEach { element ->
+            val row = element.takeIf { it.isJsonObject }?.asJsonObject ?: return@forEach
+            val begin = first(row, "KSJC", "ksjc").toIntOrNull() ?: return@forEach
+            val end = first(row, "JSJC", "jsjc").toIntOrNull() ?: return@forEach
+            val weekday = timetableWeekday(row) ?: return@forEach
+            val weeks = parseWeeks(first(row, "ZC", "zc"))
+            if (begin <= 0 || end < begin || weeks.isEmpty()) return@forEach
 
-                val task = first(row, "RWH", "rwh")
-                val detailLines = scheduleLines(first(row, "SKSJ", "sksj"))
-                val meta = metadata[task]
-                val rawName = meta?.name?.takeIf { it.isNotBlank() }
-                    ?: detailLines.firstOrNull()?.takeIf { it.isNotBlank() }
-                    ?: return@forEach
-                if (rawName in setOf("备注", "说明")) return@forEach
+            val task = first(row, "RWH", "rwh")
+            val detailLines = scheduleLines(first(row, "SKSJ", "sksj"))
+            val meta = metadata[task]
+            val rawName = meta?.name?.takeIf { it.isNotBlank() }
+                ?: detailLines.firstOrNull()?.takeIf { it.isNotBlank() }
+                ?: return@forEach
+            if (rawName in setOf("备注", "说明")) return@forEach
 
-                val bracketValues = detailLines.flatMap { line ->
-                    Regex("[\\[【]([^\\]】]+)[\\]】]").findAll(line).map { it.groupValues[1].trim() }.toList()
+            val bracketValues = detailLines.flatMap { line ->
+                Regex("[\\[【]([^\\]】]+)[\\]】]").findAll(line).map { it.groupValues[1].trim() }.toList()
+            }
+            val arrangementTeacher = if (rawName.startsWith("【实验】")) {
+                null
+            } else {
+                bracketValues.firstOrNull { value ->
+                    !looksLikeWeeks(value) && !looksLikePeriods(value) && !looksLikeClassroom(value)
                 }
-                val arrangementTeacher = if (rawName.startsWith("【实验】")) {
-                    null
-                } else {
-                    bracketValues.firstOrNull { value ->
-                        !looksLikeWeeks(value) && !looksLikePeriods(value) && !looksLikeClassroom(value)
-                    }
-                }
-                val teacher = arrangementTeacher ?: meta?.teacher?.takeIf { it.isNotBlank() }
-                val classroom = bracketValues.lastOrNull { value ->
-                    !looksLikeWeeks(value) && !looksLikePeriods(value) && value != teacher
-                }
+            }
+            val teacher = arrangementTeacher ?: meta?.teacher?.takeIf { it.isNotBlank() }
+            val classroom = bracketValues.lastOrNull { value ->
+                !looksLikeWeeks(value) && !looksLikePeriods(value) && value != teacher
+            }
 
-                add(CourseItem().apply {
+            val notes = first(row, "KCWZSM", "kcwzsm").ifBlank { null }
+            val key = Arrangement(task, rawName, teacher, classroom, weekday, begin, end, notes)
+            val course = courses.getOrPut(key) {
+                CourseItem().apply {
                     code = meta?.code?.takeIf { it.isNotBlank() } ?: inferCourseCode(task)
                     name = rawName
                     this.rawName = rawName
-                    this.weeks = weeks.toMutableList()
+                    this.weeks = mutableListOf()
                     this.teacher = teacher
                     this.classroom = classroom
-                    notes = first(row, "KCWZSM", "kcwzsm").ifBlank { null }
+                    this.notes = notes
                     dow = weekday
                     this.begin = begin
                     last = end - begin + 1
-                })
+                }
             }
+            course.weeks.addAll(weeks)
         }
+        return courses.values.onEach { it.weeks = it.weeks.distinct().sorted().toMutableList() }.toList()
     }
 
     fun parseExams(body: String, term: TermItem): List<ExamItem>? {

@@ -120,6 +120,37 @@ class TermRepositoryHttpContractTest : TermRepositoryContractHarness() {
     }
 
     @Test
+    fun shenzhenReloginRotatesAppSessionOnceAndNewRepositoryReusesIt() = kotlinx.coroutines.runBlocking {
+        val fixture = fixture(accountToken(EASToken.Campus.SHENZHEN).apply {
+            webCookies["SESSION"] = "web"
+            cookies["JSESSIONID"] = "old"
+        }, realHttp = true)
+        fixture.credentials.save(EASToken.Campus.SHENZHEN, "login-name", "only-for-local-mock")
+        apiResponse = { request ->
+            when (request.requestUrl?.encodedPath) {
+                "/component/queryApplicationSetting/rsa", "/c_raskey" -> json("{}")
+                "/authentication/ldap" -> json(
+                    """{"access_token":"renewed","refresh_token":"new-refresh","info":{"yhdm":"student"}}"""
+                ).addHeader("Set-Cookie", "JSESSIONID=new; Path=/")
+                "/app/commapp/queryxnxqlist" -> if (request.getHeader("authorization") == "bearer renewed") {
+                    json("""{"code":200,"content":[{"XN":"2026-2027","XQ":"1","SFDQXQ":"1"}]}""")
+                } else json("""{"code":401}""", 401)
+                else -> json("{}", 500)
+            }
+        }
+        val session = fixture.repository.captureQuerySession()
+        assertEquals(DataState.STATE.SUCCESS, session.service.getAllTermsOnce(session.token).state)
+        val fresh = fixture.newFacade().captureQuerySession()
+        assertEquals("renewed", fresh.token.accessToken)
+        assertEquals("new-refresh", fresh.token.refreshToken)
+        assertEquals("new", fresh.token.cookies["JSESSIONID"])
+        assertEquals("web", fresh.token.webCookies["SESSION"])
+        assertEquals(DataState.STATE.SUCCESS, fresh.service.getAllTermsOnce(fresh.token).state)
+        assertEquals(1, apiRequests.count { it.path == "/authentication/ldap" })
+        assertTrue(webRequests.isEmpty())
+    }
+
+    @Test
     fun rejectedApiAndWebResponsesDoNotReplaceBusinessCookies() = kotlinx.coroutines.runBlocking {
         val fixture = fixture(accountToken(EASToken.Campus.SHENZHEN).apply {
             cookies["JSESSIONID"] = "original"

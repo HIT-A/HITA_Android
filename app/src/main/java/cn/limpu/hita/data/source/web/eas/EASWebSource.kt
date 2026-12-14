@@ -89,15 +89,11 @@ class EASWebSource internal constructor(
     private val basicAuth = "Basic aW5jb246MTIzNDU="
     private val timeout = 15000
     private val slowQueryTimeout = 60000
-    private val DEBUG_WEEK = 6
-    private val DEBUG_DOW = 1
     private val overviewTermDatesCache = ConcurrentHashMap<String, List<String>>()
     private val timetableSource = ShenzhenTimetableWebSource(
         jwFormPost = ::jwFormPost,
         jsonPost = ::jsonPost,
         isJwAuthenticationExpired = ::isJwAuthenticationExpired,
-        debugWeek = DEBUG_WEEK,
-        debugDow = DEBUG_DOW,
     )
     private val academicSource = ShenzhenAcademicWebSource(
         authedFormPost = ::authedFormPost,
@@ -647,7 +643,7 @@ class EASWebSource internal constructor(
         }
         if (rsaPublicKeys.isNotEmpty()) {
             LogUtils.d("loginCore: trying RSA-encrypted login with ${rsaPublicKeys.size} keys")
-            loop@ for (role in rolecodes) {
+            for (role in rolecodes) {
                 for ((keyIdx, publicKey) in rsaPublicKeys.withIndex()) {
                     val encrypted = encryptPasswordWithRsa(password, publicKey) ?: continue
                     val ldapResp = formPost(
@@ -664,13 +660,13 @@ class EASWebSource internal constructor(
                     )
                     if (token != null) {
                         LogUtils.d("loginCore: RSA login SUCCESS with role=$role key=$keyIdx")
-                        break@loop
+                        return token
                     }
                 }
             }
         }
         LogUtils.e("loginCore: ALL login attempts failed")
-        return token
+        return null
     }
 
     // ================================================================ 检查登录状态

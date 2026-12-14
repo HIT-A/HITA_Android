@@ -114,6 +114,21 @@ class ShenzhenWebAcademicParserTest {
     }
 
     @Test
+    fun `overlapping week ranges collapse only within the same teaching arrangement`() {
+        val courses = ShenzhenWebAcademicParser.parseTimetable(
+            """[
+                {"RWH":"T1","XQJ":1,"KSJC":1,"JSJC":2,"ZC":"2-3","SKSJ":"数据结构<br>[B101]"},
+                {"RWH":"T1","XQJ":1,"KSJC":1,"JSJC":2,"ZC":"1-2","SKSJ":"数据结构<br>[B101]"},
+                {"RWH":"T2","XQJ":1,"KSJC":1,"JSJC":2,"ZC":"2","SKSJ":"数据结构<br>[B101]"},
+                {"RWH":"T1","XQJ":1,"KSJC":1,"JSJC":2,"ZC":"3","SKSJ":"数据结构<br>[B102]"}
+            ]""",
+            emptyList(),
+        ).orEmpty()
+        assertEquals(listOf(listOf(1, 2, 3), listOf(2), listOf(3)), courses.map { it.weeks })
+        assertEquals(listOf("B101", "B101", "B102"), courses.map { it.classroom })
+    }
+
+    @Test
     fun `web exam timestamp is converted to Shenzhen calendar date`() {
         val exams = ShenzhenWebAcademicParser.parseExams(
             """{"total":1,"list":[{

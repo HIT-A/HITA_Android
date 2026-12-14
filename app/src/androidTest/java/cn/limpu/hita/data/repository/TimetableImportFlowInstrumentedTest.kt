@@ -131,6 +131,21 @@ class TimetableImportFlowInstrumentedTest {
         }
     }
 
+    @Test fun shenzhenFailedRefreshCannotOverwriteExistingWeeksWithPartialRows() = runBlocking {
+        TimetableImportFlowHarness(EASToken.Campus.SHENZHEN).use { fixture ->
+            assertEquals(DataState.STATE.SUCCESS, fixture.import().state)
+            val before = fixture.events().map { it.id to it.from.time }.sortedBy { it.second }
+            assertEquals(2, before.size)
+            fixture.fetchCourses = {
+                DataState(listOf(course().apply { weeks = mutableListOf(1) }), DataState.STATE.FETCH_FAILED)
+            }
+            for (mode in listOf(TimetableImportMode.MERGE, TimetableImportMode.REPLACE)) {
+                assertEquals(DataState.STATE.FETCH_FAILED, fixture.import(mode).state)
+                assertEquals(before, fixture.events().map { it.id to it.from.time }.sortedBy { it.second })
+            }
+        }
+    }
+
     @Test fun sqliteFailureRollsBackReplacementAndRetainsOriginalLessons() = runBlocking {
         TimetableImportFlowHarness().use { fixture ->
             assertEquals(DataState.STATE.SUCCESS, fixture.import().state)
