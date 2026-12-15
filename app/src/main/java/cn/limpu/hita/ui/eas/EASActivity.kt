@@ -23,6 +23,7 @@ abstract class EASActivity<T : EASViewModel, V : ViewBinding> : HiltBaseActivity
     companion object {
         private const val REQUEST_CODE_SILENT_RELOGIN = 10001
         private const val REQUEST_CODE_DIRECT_WEB_LOGIN = 10002
+        private const val QUERY_LOGIN_TAG = "eas.queryLogin"
         private const val STATE_WAITING_FOR_WEB_LOGIN = "eas.waitingForWebLogin"
         private const val STATE_SILENT_LOGIN_ATTEMPTED = "eas.silentLoginAttempted"
     }
@@ -40,6 +41,9 @@ abstract class EASActivity<T : EASViewModel, V : ViewBinding> : HiltBaseActivity
         waitingForWebLogin = savedInstanceState?.getBoolean(STATE_WAITING_FOR_WEB_LOGIN) == true
         silentLoginAttempted = savedInstanceState?.getBoolean(STATE_SILENT_LOGIN_ATTEMPTED) == true
         super.onCreate(savedInstanceState)
+        (supportFragmentManager.findFragmentByTag(QUERY_LOGIN_TAG) as? PopUpLoginEAS)?.let {
+            bindQueryLogin(it)
+        }
         observePendingWebSession()
     }
 
@@ -48,6 +52,10 @@ abstract class EASActivity<T : EASViewModel, V : ViewBinding> : HiltBaseActivity
         outState.putBoolean(STATE_WAITING_FOR_WEB_LOGIN, waitingForWebLogin)
         outState.putBoolean(STATE_SILENT_LOGIN_ATTEMPTED, silentLoginAttempted)
     }
+
+    // Only screens backed by both Shenzhen services may offer the app/API login.
+    protected open val supportsShenzhenApiLogin: Boolean = false
+    private var queryLogin: PopUpLoginEAS? = null
 
     protected open fun shouldRefreshOnStart(): Boolean = true
 
@@ -61,7 +69,7 @@ abstract class EASActivity<T : EASViewModel, V : ViewBinding> : HiltBaseActivity
         super.onStart()
         // The login result owns the retry when returning from the authentication WebView.
         if (recoveringOnEntry || sessionRecovery.isRecovering ||
-            waitingForWebLogin || verifyingWebSession
+            waitingForWebLogin || verifyingWebSession || queryLogin != null
         ) return
         if (shouldRefreshOnStart()) {
             refresh()
@@ -90,7 +98,8 @@ abstract class EASActivity<T : EASViewModel, V : ViewBinding> : HiltBaseActivity
             this,
             easRepository,
             directTo = null,
-            autoLaunchWebLogin = autoLaunchWebLoginForSessionRecovery,
+            autoLaunchWebLogin = autoLaunchWebLoginForSessionRecovery &&
+                !(supportsShenzhenApiLogin && tokenCampus == EASToken.Campus.SHENZHEN),
             preferredCampus = tokenCampus,
             onResponseListener = object : PopUpLoginEAS.OnResponseListener {
                 override fun onSuccess(window: PopUpLoginEAS) {
@@ -122,6 +131,8 @@ abstract class EASActivity<T : EASViewModel, V : ViewBinding> : HiltBaseActivity
     protected fun recoverAcademicSession(state: DataState<*>) {
         if (!state.requiresAcademicLogin()) return
         easRepository.markSessionExpired()
+        // Shenzhen API requests own their renewal. An expired API must not start a portal challenge.
+        if (supportsShenzhenApiLogin && easRepository.getEasToken().campus == EASToken.Campus.SHENZHEN) return
         if (silentLoginAttempted || waitingForWebLogin || verifyingWebSession ||
             easRepository.cacheOwnerKey() == null ||
             !getSharedPreferences("user_agreement", MODE_PRIVATE).getBoolean("accepted", false)
@@ -158,6 +169,46 @@ abstract class EASActivity<T : EASViewModel, V : ViewBinding> : HiltBaseActivity
             )
         }
         startActivityForResult(intent, REQUEST_CODE_DIRECT_WEB_LOGIN)
+    }
+
+    /** Explicit retry on a dual-source page. Cancelling does not invalidate a usable session. */
+    protected fun launchQueryLogin() {
+        if (!supportsShenzhenApiLogin || easRepository.getEasToken().campus != EASToken.Campus.SHENZHEN) {
+            launchCurrentWebLogin()
+            return
+        }
+        if (queryLogin != null || waitingForWebLogin || verifyingWebSession ||
+            sessionRecovery.isRecovering || supportFragmentManager.isStateSaved
+        ) return
+        val sheet = PopUpLoginEAS()
+        bindQueryLogin(sheet)
+        sheet.show(supportFragmentManager, QUERY_LOGIN_TAG)
+    }
+
+    private fun bindQueryLogin(sheet: PopUpLoginEAS) {
+        queryLogin = sheet
+        sheet.preferredCampus = EASToken.Campus.SHENZHEN
+        sheet.autoLaunchWebLogin = false
+        sheet.onResponseListener = object : PopUpLoginEAS.OnResponseListener {
+            override fun onSuccess(window: PopUpLoginEAS) {
+                if (queryLogin !== window) return
+                queryLogin = null
+                window.dismissAllowingStateLoss()
+                // Same completion as ActivityUtils.showEasVerifyWindow. Never replace a local table.
+                easRepository.onEasReloginSuccess()
+                onWebSessionRestored()
+            }
+
+            override fun onFailed(window: PopUpLoginEAS) {
+                // Leave the retry action available after a rejected login.
+                if (queryLogin === window) queryLogin = null
+                window.dismissAllowingStateLoss()
+            }
+
+            override fun onCancelled(window: PopUpLoginEAS) {
+                if (queryLogin === window) queryLogin = null
+            }
+        }
     }
 
     protected fun launchCurrentWebLogin() {

@@ -90,6 +90,7 @@ import dagger.hilt.android.AndroidEntryPoint
 @AndroidEntryPoint
 class ExamActivity : EASActivity<ExamViewModel, ComposeViewBinding>() {
 
+    override val supportsShenzhenApiLogin = true
     override val viewModel: ExamViewModel by viewModels()
     private var isRefreshing by mutableStateOf(false)
     private var importInProgress by mutableStateOf(false)
@@ -163,7 +164,7 @@ class ExamActivity : EASActivity<ExamViewModel, ComposeViewBinding>() {
                     getDisplayTermName = ::getDisplayTermName,
                     onBack = { onBackPressedDispatcher.onBackPressed() },
                     onRefresh = { refresh() },
-                    onRelogin = ::launchCurrentWebLogin,
+                    onRelogin = ::launchQueryLogin,
                     onPickTerm = { pickTerm() },
                     onPickExamType = { pickExamType() },
                     onImportAll = { pickExamImportTarget { importAllExams(it) } },

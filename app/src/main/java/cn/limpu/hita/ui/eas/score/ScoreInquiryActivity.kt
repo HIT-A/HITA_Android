@@ -85,6 +85,7 @@ import java.util.Locale
 class ScoreInquiryActivity :
     EASActivity<ScoreInquiryViewModel, ComposeViewBinding>() {
 
+    override val supportsShenzhenApiLogin = true
     override val viewModel: ScoreInquiryViewModel by viewModels()
     private lateinit var scoreReminderStore: ScoreReminderStore
     private var isRefreshing by mutableStateOf(false)
@@ -154,7 +155,7 @@ class ScoreInquiryActivity :
                     getDisplayTermName = ::getDisplayTermName,
                     onBack = { onBackPressedDispatcher.onBackPressed() },
                     onRefresh = ::refresh,
-                    onRelogin = ::launchCurrentWebLogin,
+                    onRelogin = ::launchQueryLogin,
                     onPickStartTerm = { pickTerm(isStart = true) },
                     onPickEndTerm = { pickTerm(isStart = false) },
                     onPickTestType = { pickTestType() },

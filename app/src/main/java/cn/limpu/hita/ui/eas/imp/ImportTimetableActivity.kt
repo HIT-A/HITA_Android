@@ -88,6 +88,7 @@ import java.util.Date
 class ImportTimetableActivity :
     EASActivity<ImportTimetableViewModel, ComposeViewBinding>() {
 
+    override val supportsShenzhenApiLogin = true
     override val viewModel: ImportTimetableViewModel by viewModels()
 
     override fun shouldRefreshOnStart(): Boolean = false
