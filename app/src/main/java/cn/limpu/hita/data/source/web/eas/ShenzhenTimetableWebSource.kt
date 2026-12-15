@@ -89,6 +89,10 @@ internal class ShenzhenTimetableWebSource(
             throw cancelled
         } catch (e: Exception) {
             currentCoroutineContext().ensureActive()
+            if (token.hasShenzhenWebSession()) {
+                val web = requestCoursePlanningStartDate(token, term)
+                if (web.state == DataState.STATE.SUCCESS && web.data != null) return web
+            }
             LogUtils.e("getStartDate: failed, error=${e.message}", e)
             return DataState(DataState.STATE.FETCH_FAILED, e.message)
         }
@@ -392,8 +396,14 @@ internal class ShenzhenTimetableWebSource(
         val studentType = token.getStudentType()
         return withContext(Dispatchers.IO) {
             currentCoroutineContext().ensureActive()
-            if (useWeb) requestWebTimetable(token, selected, studentType)
-            else requestTimetable(token, selected, studentType)
+            if (useWeb) return@withContext requestWebTimetable(token, selected, studentType)
+            val api = requestTimetable(token, selected, studentType)
+            // 逐周接口缺任意一周时，整份改用已验证的网页课表，绝不拼接两个来源的残缺数据。
+            if (api.state != DataState.STATE.FETCH_FAILED || !token.hasShenzhenWebSession()) {
+                return@withContext api
+            }
+            val web = requestWebTimetable(token, selected, studentType)
+            web.takeIf { it.state == DataState.STATE.SUCCESS && !it.data.isNullOrEmpty() } ?: api
         }
     }
 
@@ -401,8 +411,19 @@ internal class ShenzhenTimetableWebSource(
 
     private suspend fun weekContent(token: EASToken, term: TermItem, week: Int): org.json.JSONArray {
         val body = """{"xn":"${term.yearCode}","xq":"${term.termCode}","zc":"$week","type":"json"}"""
-        val response = checkedJsonPost(token, "/app/Kbcx/query", body, "06")
-        if (token.shenzhenApiRejected) throw ApiSessionExpired()
+        suspend fun fetch(): Connection.Response {
+            val response = checkedJsonPost(token, "/app/Kbcx/query", body, "06")
+            if (token.shenzhenApiRejected) throw ApiSessionExpired()
+            return response
+        }
+        val first = try {
+            fetch()
+        } catch (_: java.net.SocketTimeoutException) {
+            currentCoroutineContext().ensureActive()
+            null
+        }
+        // 只补一次当前周的网关瞬时失败，不重跑整学期或自动重放身份校验。
+        val response = if (first == null || first.statusCode() in 502..504) fetch() else first
         val json = JsonUtils.getJsonObject(response.body())
         require(response.statusCode() == 200 && json?.optInt("code", -1) == 200) { "第${week}周课表请求失败" }
         return requireNotNull(json?.optJSONArray("content")) { "第${week}周课表数据不完整" }

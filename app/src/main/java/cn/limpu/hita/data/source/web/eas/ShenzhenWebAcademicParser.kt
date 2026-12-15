@@ -298,6 +298,8 @@ internal object ShenzhenWebAcademicParser {
         }.getOrElse { raw.take(10).toLocalDateOrNull()?.toString().orEmpty() }
     }
 
+    private val weekRange = Regex("""第?(\d+)(?:[-－–—~～至到](\d+))?周?(?:[(（]?([单双])周?[)）]?)?""")
+
     private fun parseWeeks(raw: String): List<Int> {
         val compact = raw.filterNot(Char::isWhitespace)
         if (compact.length >= 3 && compact.all { it == '0' || it == '1' }) {
@@ -306,11 +308,18 @@ internal object ShenzhenWebAcademicParser {
             }
         }
         val result = linkedSetOf<Int>()
-        Regex("(\\d+)(?:\\s*[-－–—~～至到]\\s*(\\d+))?").findAll(raw).forEach { match ->
+        for (piece in compact.split(',', '，', '、', ';', '；')) {
+            if (piece.isEmpty()) continue
+            val match = weekRange.matchEntire(piece) ?: return emptyList()
             val start = match.groupValues[1].toIntOrNull() ?: return emptyList()
             val end = match.groupValues[2].ifEmpty { match.groupValues[1] }.toIntOrNull() ?: return emptyList()
             if (start !in 1..33 || end !in start..33) return emptyList()
-            result.addAll(start..end)
+            val parity = when (match.groupValues[3]) {
+                "单" -> 1
+                "双" -> 0
+                else -> null
+            }
+            (start..end).filterTo(result) { parity == null || it % 2 == parity }
         }
         return result.toList()
     }
@@ -327,9 +336,15 @@ internal object ShenzhenWebAcademicParser {
             ?.groupValues?.getOrNull(1)?.toIntOrNull()?.takeIf { it in 1..7 }
     }
 
-    private fun inferCourseCode(task: String): String? =
-        Regex("^\\d{4}-\\d{4}-\\d-([A-Za-z]+\\d+[A-Za-z]?(?:-\\d+)?)").find(task)
-            ?.groupValues?.getOrNull(1)
+    // 已选课接口不可用时只从标准任务号去掉末尾三位教学班号。显式 KCDM 始终优先。
+    private val teachingTask = Regex("""^\d{4}-\d{4}-\d-(.+)$""")
+    private val sectionSuffix = Regex("""-\d{3}$""")
+    private val courseCode = Regex("""[A-Za-z]+\d+[A-Za-z]?(?:-\d+)?""")
+
+    private fun inferCourseCode(task: String): String? {
+        val course = teachingTask.matchEntire(task)?.groupValues?.get(1) ?: return null
+        return course.replace(sectionSuffix, "").takeIf(courseCode::matches)
+    }
 
     private fun looksLikeWeeks(value: String) = value.contains("周") || value.contains("Week", true)
     private fun looksLikePeriods(value: String) = value.contains("节") || value.matches(Regex("\\d+\\s*[-—]\\s*\\d+"))

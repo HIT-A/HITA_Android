@@ -184,6 +184,47 @@ class ShenzhenTimetableContractTest {
     }
 
     @Test
+    fun aTransientGatewayFailureOnlyRetriesTheMissingWeek() {
+        val attempts = java.util.concurrent.atomic.AtomicInteger()
+        apiResponse = { request ->
+            val week = JSONObject(request.body.readUtf8()).getInt("zc")
+            when {
+                week == 2 && attempts.incrementAndGet() == 1 -> json("{}", 503)
+                week == 2 -> json(matrix(listOf(row(1, 2))))
+                else -> json(matrix(emptyList()))
+            }
+        }
+        val courses = success { source.getTimetableOfTerm(term, apiToken()) }
+        assertEquals(listOf(2), courses.single().weeks)
+        assertEquals(26, apiRequests.size)
+        assertTrue(webRequests.isEmpty())
+    }
+
+    @Test
+    fun incompleteApiTimetableCanOnlyBeReplacedByANonemptyWebTimetable() {
+        weekFallback { week ->
+            if (week == 2) """{"code":500}""" else matrix(listOf(row(1, 2)))
+        }
+        val token = apiToken().apply { webCookies["SESSION"] = "local-web-session" }
+        for (body in listOf(fixture("web-timetable.json"), "[]")) {
+            webResponse = { request -> when (request.path) {
+                "/xszykb/queryxszykbzong" -> json(body)
+                SELECTED_PATH -> json(fixture("selected.json"))
+                else -> unexpected("Web", request)
+            } }
+            val state = awaitState { source.getTimetableOfTerm(term, token) }
+            if (body == "[]") {
+                assertEquals(DataState.STATE.FETCH_FAILED, state.state)
+                assertEquals(null, state.data)
+            } else {
+                assertEquals(DataState.STATE.SUCCESS, state.state)
+                assertEquals(listOf(1, 2, 4), state.data!!.single().weeks)
+                assertEquals(5, state.data!!.single().begin)
+            }
+        }
+    }
+
+    @Test
     fun failedWeekIsNotReturnedAsACompleteTimetable() {
         weekFallback { week ->
             if (week == 2) """{"code":500,"content":[]}""" else matrix(listOf(row(1, 2)))
@@ -214,6 +255,17 @@ class ShenzhenTimetableContractTest {
         webResponse = { json("""{"content":[{"RQ":"2026-09-07"}]}""") }
         val token = apiToken().apply { webCookies["SESSION"] = "local-web" }
         assertEquals(listOf(2026, 9, 7), dateParts(success { source.getStartDate(token, term) }))
+        assertEquals("/component/queryRlZcSj", webRequests.single().path)
+        assertTrue(!token.shenzhenApiRejected)
+    }
+
+    @Test
+    fun unavailableFirstWeekMayUseWebCalendarWithoutRejectingApiSession() {
+        apiResponse = { json("{}", 503) }
+        webResponse = { json("""{"content":[{"RQ":"2026-09-07"}]}""") }
+        val token = apiToken().apply { webCookies["SESSION"] = "local-web" }
+        assertEquals(listOf(2026, 9, 7), dateParts(success { source.getStartDate(token, term) }))
+        assertEquals(2, apiRequests.size)
         assertEquals("/component/queryRlZcSj", webRequests.single().path)
         assertTrue(!token.shenzhenApiRejected)
     }

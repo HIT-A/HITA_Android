@@ -130,6 +130,21 @@ class ShenzhenWebAcademicParserTest {
     }
 
     @Test
+    fun webWeekParityAndCourseCodeSurviveMissingSelectedMetadata() {
+        fun parse(weeks: String, code: String = "") = ShenzhenWebAcademicParser.parseTimetable(
+            """[{"RWH":"2026-2027-1-CS1001-001","KCDM":"$code","XQJ":2,"KSJC":1,
+                "JSJC":2,"ZC":"$weeks","SKSJ":"数据结构<br>[B101]"}]""", emptyList()
+        )?.single()
+        val odd = requireNotNull(parse("1-8单周"))
+        assertEquals("CS1001", odd.code)
+        assertEquals(listOf(1, 3, 5, 7), odd.weeks)
+        assertEquals(listOf(2, 4, 6, 8), parse("1-8双周")?.weeks)
+        assertEquals(listOf(1, 3, 6, 8, 9), parse("第1-4周（单），5-8(双周)、9周")?.weeks)
+        assertEquals("CS1001-001", parse("1至2周", "CS1001-001")?.code)
+        assertNull(parse("1-8单周,第10-99周"))
+    }
+
+    @Test
     fun oneIncompleteLessonInvalidatesMixedWebTimetable() {
         val valid = """{"RWH":"T1","XQJ":1,"KSJC":1,"JSJC":2,"ZC":"1-2","SKSJ":"高数"}"""
         for (incomplete in listOf(
