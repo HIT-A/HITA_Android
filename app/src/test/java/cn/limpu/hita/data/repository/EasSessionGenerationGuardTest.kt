@@ -145,6 +145,25 @@ class EasSessionGenerationGuardTest {
     }
 
     @Test
+    fun shenzhenAliasAndWebUsernameRequireSameStudentAndNoConflictingRecord() {
+        val api = EASToken().apply {
+            campus = EASToken.Campus.SHENZHEN
+            username = "login-alias"
+            accessToken = "app"
+            stuId = "student"
+            id = "record"
+        }
+        val web = loggedInToken("student", "web").apply { stuId = "student" }
+        assertFalse(EasSessionGenerationGuard.blocksStoredSessionInheritance(api, web))
+        assertFalse(EasSessionGenerationGuard.blocksStoredSessionInheritance(web, api))
+        web.id = "other-record"
+        assertTrue(EasSessionGenerationGuard.blocksStoredSessionInheritance(api, web))
+        web.id = null
+        web.stuId = null
+        assertTrue(EasSessionGenerationGuard.blocksStoredSessionInheritance(api, web))
+    }
+
+    @Test
     fun `placeholder alone cannot be used as a cache owner`() {
         val pending = loggedInToken("value", "session")
         assertEquals(null, cn.limpu.hita.data.model.eas.EasQueryScope.termCacheOwnerKey(pending))

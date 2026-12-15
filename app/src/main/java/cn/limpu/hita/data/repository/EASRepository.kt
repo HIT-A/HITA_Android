@@ -520,6 +520,18 @@ class EASRepository @Inject internal constructor(
                 }
                 return@addSource
             }
+            if (token.campus == EASToken.Campus.SHENZHEN) {
+                // 本研与网页已分别回写自己的凭据。校验结束时整份写回会撤销并发续期。
+                val current = synchronized(tokenStateLock) {
+                    val stored = easPreferenceSource.getEasToken()
+                    EasSessionGenerationGuard.acceptsServiceRefresh(
+                        acceptServiceTokenRefresh, checkedToken.sessionGeneration, authEpoch.get(), stored.isLogin(),
+                    ) && !EasSessionGenerationGuard.blocksStoredSessionInheritance(stored, checkedToken)
+                }
+                result.removeSource(checkSource)
+                result.value = DataState(current, if (current) DataState.STATE.SUCCESS else DataState.STATE.NOT_LOGGED_IN)
+                return@addSource
+            }
             if (token.campus == EASToken.Campus.WEIHAI && token.stutype == EASToken.TYPE.GRAD) {
                 result.value = DataState(saveEasToken(checkedToken, expectedEpoch), DataState.STATE.SUCCESS)
                 result.removeSource(checkSource)
@@ -1367,9 +1379,7 @@ class EASRepository @Inject internal constructor(
             val mergedToken = mergeWithStoredEasToken(token, storedToken)
             if (token.campus == EASToken.Campus.SHENZHEN) {
                 // This callback belongs to Web traffic. Only saveShenzhenApiSession rotates App auth.
-                mergedToken.accessToken = storedToken.accessToken
-                mergedToken.refreshToken = storedToken.refreshToken
-                mergedToken.cookies = storedToken.cookies
+                mergedToken.restoreShenzhenApiSession(storedToken)
             }
             if (easPreferenceSource.saveEasToken(mergedToken)) publishCurrentToken()
         }
@@ -1392,6 +1402,16 @@ class EASRepository @Inject internal constructor(
         }
     }
 
+    private fun EASToken.restoreShenzhenApiSession(stored: EASToken) {
+        accessToken = stored.accessToken
+        refreshToken = stored.refreshToken
+        cookies = HashMap(stored.cookies)
+        // 本研保存密码使用登录名，/user/me 可能只返回同一人的学号。
+        if (!stored.accessToken.isNullOrBlank()) {
+            stored.username?.takeIf { it.isNotBlank() && it != "value" }?.let { username = it }
+        }
+    }
+
     private fun mergeWithStoredEasToken(token: EASToken, stored: EASToken): EASToken {
         if (!stored.isLogin() ||
             stored.campus != token.campus ||
@@ -1411,6 +1431,15 @@ class EASRepository @Inject internal constructor(
         token.email = token.email?.takeIf { it.isNotBlank() } ?: stored.email
         token.phone = token.phone?.takeIf { it.isNotBlank() } ?: stored.phone
         token.sfxsx = token.sfxsx?.takeIf { it.isNotBlank() } ?: stored.sfxsx
+        if (token.campus == EASToken.Campus.SHENZHEN) {
+            // 重新登录的一端使用完整的新凭据，不混入旧会话或另一域名的 Cookie。
+            if (token.accessToken.isNullOrBlank()) token.restoreShenzhenApiSession(stored)
+            if (token.webCookies.isEmpty()) {
+                token.webCookies = HashMap(stored.webCookies)
+                token.webBaseUrl = stored.webBaseUrl
+            }
+            return token
+        }
         token.accessToken = token.accessToken?.takeIf { it.isNotBlank() } ?: stored.accessToken
         token.refreshToken = token.refreshToken?.takeIf { it.isNotBlank() } ?: stored.refreshToken
         token.electronicExpToken = token.electronicExpToken?.takeIf { it.isNotBlank() } ?: stored.electronicExpToken

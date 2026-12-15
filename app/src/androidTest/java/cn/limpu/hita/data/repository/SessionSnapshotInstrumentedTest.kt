@@ -29,6 +29,43 @@ class SessionSnapshotInstrumentedTest {
             if (name == "eas_query_coordination") coordination else super.getSharedPreferences(name, mode)
     })
 
+    @Test fun shenzhen332EncryptedFieldsSurviveUpgradeRenewalAndReopen() {
+        BackgroundTermConsumerHarness.IsolatedApplication(target).use { context ->
+            val prefs = requireNotNull(cn.limpu.hita.data.source.preference.openEncryptedPrefs(context, "local_eas_token_secure_v2"))
+            assertTrue(prefs.edit()
+                .putBoolean("eas_token_migration_complete", true)
+                .putString("campus", "SHENZHEN")
+                .putString("stutype", "1")
+                .putString("username", "alias")
+                .putString("stuId", "student")
+                .putString("accessToken", "api-332")
+                .putString("refreshToken", "refresh-332")
+                .putString("cookies", """{"JSESSIONID":"api-cookie"}""")
+                .putString("webCookies", """{"SESSION":"web-cookie"}""")
+                .putLong("sessionGeneration", 211L)
+                .commit())
+            val source = EasPreferenceSource(context)
+            val token = source.getEasToken()
+            assertEquals("api-332", token.accessToken)
+            assertEquals("refresh-332", token.refreshToken)
+            assertEquals("api-cookie", token.cookies["JSESSIONID"])
+            assertTrue(token.hasShenzhenWebSession())
+            token.accessToken = "renewed"
+            token.refreshToken = "renewed-refresh"
+            token.cookies["JSESSIONID"] = "renewed-cookie"
+            assertTrue(source.saveEasToken(token))
+            val reopened = reopen(context)
+            assertTrue(source.querySessionState !== reopened.querySessionState)
+            val restored = reopened.getEasToken()
+            assertEquals("alias", restored.username)
+            assertEquals(211L, restored.sessionGeneration)
+            assertEquals("renewed", restored.accessToken)
+            assertEquals("renewed-refresh", restored.refreshToken)
+            assertEquals("renewed-cookie", restored.cookies["JSESSIONID"])
+            assertEquals("web-cookie", restored.webCookies["SESSION"])
+        }
+    }
+
     @Test fun mutationsOfInputsAndResultsDoNotReachOtherReadersOrDisk() {
         BackgroundTermConsumerHarness.IsolatedApplication(target).use { context ->
             val first = EasPreferenceSource(context)
