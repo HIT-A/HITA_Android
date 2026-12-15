@@ -65,6 +65,20 @@ class EasImportIdentityTest {
     }
 
     @Test
+    fun duplicateRowsOnlySplitOnDistinctKnownCourseCodesRegardlessOfOrder() {
+        val key = EasImportIdentity.classEventIdentityKey(classEvent())
+        for (codes in listOf(listOf(null, "CS1001", "CS1002"), listOf("CS1002", "CS1001", ""))) {
+            val seen = EasImportIdentity.Occurrences()
+            assertEquals(2, codes.count { seen.add(key, it) })
+            assertFalse(seen.add(key, " CS1001 "))
+            assertFalse(seen.add(key, "CS1002"))
+            assertFalse(seen.add(key, null))
+            assertTrue(seen.add(key, "CS1003"))
+            assertTrue(seen.add("another-slot", "CS1001"))
+        }
+    }
+
+    @Test
     fun classEventIdentityKey_keepsDifferentTimeSlotsSeparate() {
         val first = classEvent()
         val second = classEvent().apply {

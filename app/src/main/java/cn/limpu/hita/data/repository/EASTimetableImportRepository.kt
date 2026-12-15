@@ -295,7 +295,7 @@ internal class EASTimetableImportRepository(
                 subject.name,
             )
         }
-        val generatedClassKeys = mutableSetOf<String>()
+        val generatedClassKeys = EasImportIdentity.Occurrences()
 
         // Count free time courses before processing
         val freeTimeCount = courseItems.count { item ->
@@ -455,7 +455,8 @@ internal class EASTimetableImportRepository(
                 e.teacher = mappedTeacher
                 e.place = item.classroom
                 e.timetableId = timetable.id
-                if (!generatedClassKeys.add(EasImportIdentity.classEventIdentityKey(e))) {
+                val courseCode = subject.code.takeIf { easToken.campus == EASToken.Campus.SHENZHEN }
+                if (!generatedClassKeys.add(EasImportIdentity.classEventIdentityKey(e), courseCode)) {
                     continue
                 }
                 if (e.to.time > maxTs) maxTs = e.to.time
@@ -661,8 +662,7 @@ internal class EASTimetableImportRepository(
         val defaults = timetableDao.getDefaultNamedCustomTimetablesSync("$defaultPrefix%")
         if (defaults.isEmpty()) return
 
-        val importedKeys = eventItemDao.getImportedClassEventsOfTimetableSync(importedTimetableId)
-            .mapTo(mutableSetOf()) { importedClassEventIdentityKey(it) }
+        val importedKeys = eventItemDao.importedClassRows(importedTimetableId).mapTo(mutableSetOf()) { it.cleanupKey() }
         if (importedKeys.isEmpty()) return
 
         val deleteIds = defaults.mapNotNull { timetable ->
@@ -672,8 +672,7 @@ internal class EASTimetableImportRepository(
             val nonImportedClassCount = eventItemDao.countNonImportedClassEventsOfTimetableSync(timetable.id)
             if (nonImportedClassCount > 0) return@mapNotNull null
 
-            val defaultKeys = eventItemDao.getImportedClassEventsOfTimetableSync(timetable.id)
-                .mapTo(mutableSetOf()) { importedClassEventIdentityKey(it) }
+            val defaultKeys = eventItemDao.importedClassRows(timetable.id).mapTo(mutableSetOf()) { it.cleanupKey() }
             if (defaultKeys.isNotEmpty() && importedKeys.containsAll(defaultKeys)) {
                 timetable.id
             } else {
@@ -694,17 +693,6 @@ internal class EASTimetableImportRepository(
         }
     }
 
-    private fun importedClassEventIdentityKey(event: EventItem): String {
-        return listOf(
-            event.name.trim(),
-            event.place.orEmpty().trim(),
-            event.teacher.orEmpty().trim(),
-            event.from.time.toString(),
-            event.to.time.toString(),
-            event.fromNumber.toString(),
-            event.lastNumber.toString(),
-        ).joinToString("|")
-    }
 
     private fun sanitizeImportedTeacher(courseName: String?, teacherRaw: String?): String? {
         val source = teacherRaw?.trim().orEmpty()

@@ -110,6 +110,27 @@ class TimetableImportFlowInstrumentedTest {
         }
     }
 
+    @Test fun shenzhenParallelCoursesStaySeparateOnReplaceAndMerge() = runBlocking {
+        for (firstMode in listOf(TimetableImportMode.REPLACE, TimetableImportMode.MERGE)) {
+            TimetableImportFlowHarness(EASToken.Campus.SHENZHEN).use { fixture ->
+                var codes = listOf("CS1001", "CS1002", "CS1001")
+                fixture.fetchCourses = { DataState(codes.map { value -> course().apply { code = value } }) }
+                assertEquals(DataState.STATE.SUCCESS, fixture.import(firstMode).state)
+                val table = fixture.tables().single()
+                fun checkCourses() {
+                    val subjects = fixture.database.subjectDao().getSubjectsSync(table.id).associateBy { it.id }
+                    val codesByEvent = fixture.events().map { subjects.getValue(it.subjectId).code }
+                    assertEquals(mapOf("CS1001" to 2, "CS1002" to 2), codesByEvent.groupingBy { it }.eachCount())
+                }
+                checkCourses()
+                codes = listOf("CS1002", "CS1001", "CS1002")
+                assertEquals(DataState.STATE.SUCCESS, fixture.import(TimetableImportMode.MERGE).state)
+                assertTrue(fixture.changes.currentState().pendingUpdates.isEmpty())
+                checkCourses()
+            }
+        }
+    }
+
     @Test fun shenzhenMetadataAndFreeTimeExperimentsUseTheSameImportCommit() = runBlocking {
         TimetableImportFlowHarness(EASToken.Campus.SHENZHEN).use { fixture ->
             fixture.fetchCourses = { DataState(listOf(course().apply { teacher = null }, course("Experiment").apply {

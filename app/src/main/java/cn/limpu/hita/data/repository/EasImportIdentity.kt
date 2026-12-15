@@ -87,9 +87,27 @@ internal object EasImportIdentity {
             .filterTo(linkedSetOf()) { it.startsWith("name:") }
     }
 
-    fun classEventIdentityKey(event: EventItem): String {
+    /** 仅凭重建的 subjectId 无法判重。未知课号不能让有课号的课次重复出现。 */
+    class Occurrences {
+        private val firstCode = mutableMapOf<String, String>()
+        private val additionalCodes = mutableSetOf<Pair<String, String>>()
+
+        fun add(key: String, courseCode: String?): Boolean {
+            val code = courseCode.orEmpty().trim()
+            val previous = firstCode.putIfAbsent(key, code) ?: return true
+            if (code.isEmpty() || previous == code) return false
+            if (previous.isEmpty()) {
+                firstCode[key] = code
+                return false
+            }
+            return additionalCodes.add(key to code)
+        }
+    }
+
+    fun classEventIdentityKey(event: EventItem): String = event.timetableId + "|" + occurrenceKey(event)
+
+    fun occurrenceKey(event: EventItem): String {
         return listOf(
-            event.timetableId,
             event.type.name,
             event.name.trim(),
             event.place.orEmpty().trim(),

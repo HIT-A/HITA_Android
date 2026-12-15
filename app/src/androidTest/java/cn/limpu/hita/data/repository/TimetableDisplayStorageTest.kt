@@ -4,6 +4,7 @@ import android.app.Application
 import android.os.Looper
 import androidx.lifecycle.LiveData
 import androidx.lifecycle.Observer
+import androidx.lifecycle.viewModelScope
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -15,11 +16,13 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import cn.limpu.hita.data.model.eas.EASToken
 import cn.limpu.hita.data.source.preference.EasPreferenceSource
 import cn.limpu.hita.data.model.timetable.DisplayScope
 import cn.limpu.hita.data.model.timetable.EventItem
+import cn.limpu.hita.data.model.timetable.TermSubject
 import cn.limpu.hita.data.model.timetable.Timetable
 import cn.limpu.hita.data.model.timetable.TimetableGroupEntity
 import cn.limpu.hita.feature.timetable.display.DisplayScopeCoordinator
@@ -38,12 +41,15 @@ import java.sql.Timestamp
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 
 @RunWith(AndroidJUnit4::class)
 class TimetableDisplayStorageTest {
     private val app = ApplicationProvider.getApplicationContext<Application>()
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
+    private val queries = ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS, LinkedBlockingQueue())
     private lateinit var db: AppDatabase
     private lateinit var repository: TimetableRepository
     private lateinit var selectionResolver: DisplayScopeResolver
@@ -60,7 +66,9 @@ class TimetableDisplayStorageTest {
     @Before fun setUp() {
         previousPreferences = preferences.all
         preferences.edit().clear().commit()
-        db = Room.inMemoryDatabaseBuilder(app, AppDatabase::class.java).build()
+        db = Room.inMemoryDatabaseBuilder(app, AppDatabase::class.java)
+            .setQueryExecutor(queries)
+            .build()
         selectionResolver = DisplayScopeResolver(app, db)
         coordinator = DisplayScopeCoordinator(
             persistSelection = { scope ->
@@ -89,11 +97,24 @@ class TimetableDisplayStorageTest {
     }
 
     @After fun tearDown() {
-        flush()
-        db.close()
-        preferences.edit().clear().apply {
-            previousPreferences.forEach { (key, value) -> if (value is String) putString(key, value) }
-        }.commit()
+        try {
+            flush()
+            // Removing a LiveData observer does not wait for an already queued Room read.
+            instrumentation.waitForIdleSync()
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
+            do {
+                val remaining = deadline - System.nanoTime()
+                check(remaining > 0) { "Timetable queries did not finish before close" }
+                val idle = queries.submit<Boolean> { queries.queue.isEmpty() }
+            } while (!idle.get(remaining, TimeUnit.NANOSECONDS))
+        } finally {
+            db.close()
+            queries.shutdown()
+            preferences.edit().clear().apply {
+                previousPreferences.forEach { (key, value) -> if (value is String) putString(key, value) }
+            }.commit()
+            assertTrue("Room executor did not stop", queries.awaitTermination(10, TimeUnit.SECONDS))
+        }
     }
 
     private fun table(id: String, groupId: String? = null, start: Long = 0): Timetable = Timetable().apply {
@@ -507,10 +528,15 @@ class TimetableDisplayStorageTest {
             viewModel = FragmentTimelineViewModel(repository, resolver)
             viewModel.startRefresh()
         }
-        assertEquals(1, awaitValue(viewModel.todayEventsLiveData) { it.size == 1 }.size)
-        repository.actionDeleteTimetables(listOf(a))
-        flush()
-        assertTrue(awaitValue(viewModel.todayEventsLiveData) { it.isEmpty() }.isEmpty())
+        try {
+            assertEquals(1, awaitValue(viewModel.todayEventsLiveData) { it.size == 1 }.size)
+            repository.actionDeleteTimetables(listOf(a))
+            flush()
+            assertTrue(awaitValue(viewModel.todayEventsLiveData) { it.isEmpty() }.isEmpty())
+        } finally {
+            // This ViewModel is created without an Activity owning its lifecycle.
+            runBlocking { withTimeout(10_000) { viewModel.viewModelScope.coroutineContext[Job]!!.cancelAndJoin() } }
+        }
     }
 
     @Test fun widgetReminderAndAgentQueriesExcludeUnrelatedTablesAndHandleEmptyScope() {
@@ -568,6 +594,47 @@ class TimetableDisplayStorageTest {
             it is TodayReadState.Ready && it.value?.timetableIds?.toSet() == setOf("a", "b")
         }
         assertEquals(setOf("a", "b"), (updated as TodayReadState.Ready).value!!.timetableIds.toSet())
+    }
+
+    @Test fun shenzhenShowsBothParallelCoursesAndKeepsDistinctLegacyTable() = runBlocking {
+        table("sz").apply {
+            code = "SHENZHEN:2026-2027-1"
+            db.timetableDao().saveTimetableSync(this)
+        }
+        table("legacy").apply {
+            name = app.getString(cn.limpu.hita.R.string.default_timetable_name)
+            db.timetableDao().saveTimetableSync(this)
+        }
+        val start = 1_800_000_000_000L
+        fun insert(tableId: String, courseCode: String) {
+            val subject = TermSubject().apply {
+                code = courseCode
+                name = "Parallel"
+                timetableId = tableId
+                id = "$tableId-$courseCode"
+            }
+            db.subjectDao().saveSubjectSync(subject)
+            db.eventItemDao().insertEventSync(EventItem().apply {
+                timetableId = tableId
+                subjectId = subject.id
+                name = subject.name
+                from = Timestamp(start)
+                to = Timestamp(start + 1000)
+            })
+        }
+        insert("sz", "CS1001")
+        insert("sz", "CS1002")
+        insert("legacy", "CS1003")
+        val ids = listOf("sz")
+        assertEquals(2, repository.getUpcomingEventsSync(start, start + 1000, ids).size)
+        val timeline = withTimeout(10_000) {
+            repository.observeTimelineWindow(start, start + 1000, ids, includeAllExams = true)
+                .first { it is TodayReadState.Ready } as TodayReadState.Ready
+        }
+        assertEquals(2, timeline.value.size)
+        assertEquals(2, withTimeout(10_000) { repository.observeLocalTimetableEvents(ids, "test").first() }.size)
+        repository.cleanupDefaultDuplicateTimetablesSync()
+        assertNotNull(db.timetableDao().getTimetableByIdSync("legacy"))
     }
 
     @Test fun todayWindowFlowRespectsOverlapHiddenScopeAndExistingDisplayDedupe() = runBlocking {
