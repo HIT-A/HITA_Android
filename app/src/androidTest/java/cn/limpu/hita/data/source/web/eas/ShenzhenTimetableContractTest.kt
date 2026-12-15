@@ -279,6 +279,46 @@ class ShenzhenTimetableContractTest {
     }
 
     @Test
+    fun emptyWeeksAreAllowedButTeacherChangesAndLabProjectsStaySeparate() {
+        weekFallback { week ->
+            when (week) {
+                1 -> matrix(listOf(
+                    row(1, 2),
+                    row(3, 4).put("JSXM", "测试教师乙"),
+                    row(5, 6, "【实验】查找\n[B101]").put("KCMC", "数据结构").put("JSXM", "测试教师乙"),
+                    row(7, 8, "数据结构 [排序]\n[B101]").put("JSXM", "测试教师乙"),
+                ))
+                2 -> matrix(listOf(row(1, 2)))
+                else -> """{"code":200,"content":[]}"""
+            }
+        }
+        val courses = success { source.getTimetableOfTerm(term, apiToken()) }
+        assertEquals(
+            listOf(
+                CourseView("数据结构", "CS1001", "测试教师甲", "B101", 1, 1, 2, listOf(1, 2)),
+                CourseView("数据结构", "CS1001", "测试教师乙", "B101", 1, 3, 2, listOf(1)),
+                CourseView("【实验】查找", "CS1001", "测试教师乙", "B101", 1, 5, 2, listOf(1)),
+                CourseView("数据结构 [排序]", "CS1001", "测试教师乙", "B101", 1, 7, 2, listOf(1)),
+            ),
+            courses.map(::courseView),
+        )
+    }
+
+    @Test
+    fun anErrorAfterEmptyWeeksStillRejectsTheImport() {
+        weekFallback { week ->
+            when (week) {
+                1 -> matrix(listOf(row(1, 2)))
+                25 -> """{"code":500,"content":[]}"""
+                else -> """{"code":200,"content":[]}"""
+            }
+        }
+        val state = awaitState { source.getTimetableOfTerm(term, apiToken()) }
+        assertEquals(DataState.STATE.FETCH_FAILED, state.state)
+        assertEquals(null, state.data)
+    }
+
+    @Test
     fun weekFallbackEnrichesTruncatedNamesFromTheMatchingDaySchedule() {
         weekFallback { week ->
             if (week == 1) {
@@ -355,6 +395,24 @@ class ShenzhenTimetableContractTest {
         assertEquals(mapOf("xn" to "2026-2027", "xq" to "1"), form(request))
         assertSelectedRequest(webRequests.last())
         assertTrue(apiRequests.isEmpty())
+    }
+
+    @Test
+    fun aPartialWebTimetableNeverReturnsTheValidSubsetAsSuccess() {
+        webResponse = { request ->
+            when (request.path) {
+                "/xszykb/queryxszykbzong" -> json(
+                    JSONArray(fixture("web-timetable.json"))
+                        .put(row(3, 4).put("SKSJ", "另一门课").put("ZC", ""))
+                        .toString(),
+                )
+                SELECTED_PATH -> json(fixture("selected.json"))
+                else -> unexpected("Web", request)
+            }
+        }
+        val state = awaitState { source.getTimetableOfTerm(term, webToken()) }
+        assertEquals(DataState.STATE.FETCH_FAILED, state.state)
+        assertEquals(null, state.data)
     }
 
     @Test

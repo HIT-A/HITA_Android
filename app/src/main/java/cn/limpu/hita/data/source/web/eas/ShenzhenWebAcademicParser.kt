@@ -92,25 +92,36 @@ internal object ShenzhenWebAcademicParser {
 
         // 同一个教学任务有时既按周段返回又按单周返回，按实际课次合并。
         data class Arrangement(
-            val task: String, val name: String, val teacher: String?, val room: String?,
+            val task: String, val code: String?, val name: String, val teacher: String?, val room: String?,
             val weekday: Int, val begin: Int, val end: Int, val notes: String?,
         )
         val courses = linkedMapOf<Arrangement, CourseItem>()
         rowsElement(parsed).forEach { element ->
-            val row = element.takeIf { it.isJsonObject }?.asJsonObject ?: return@forEach
-            val begin = first(row, "KSJC", "ksjc").toIntOrNull() ?: return@forEach
-            val end = first(row, "JSJC", "jsjc").toIntOrNull() ?: return@forEach
-            val weekday = timetableWeekday(row) ?: return@forEach
-            val weeks = parseWeeks(first(row, "ZC", "zc"))
-            if (begin <= 0 || end < begin || weeks.isEmpty()) return@forEach
-
+            val row = element.takeIf { it.isJsonObject }?.asJsonObject ?: return null
             val task = first(row, "RWH", "rwh")
             val detailLines = scheduleLines(first(row, "SKSJ", "sksj"))
+            val detailName = detailLines.firstOrNull()
             val meta = metadata[task]
-            val rawName = meta?.name?.takeIf { it.isNotBlank() }
-                ?: detailLines.firstOrNull()?.takeIf { it.isNotBlank() }
-                ?: return@forEach
-            if (rawName in setOf("备注", "说明")) return@forEach
+            val code = first(row, "KCDM", "kcdm").ifBlank {
+                meta?.code?.takeIf { it.isNotBlank() } ?: inferCourseCode(task)
+            }
+            val rawName = detailName?.takeIf { it.startsWith("【实验】") }
+                ?: meta?.name?.takeIf { it.isNotBlank() }
+                ?: first(row, "KCMC", "kcmc").ifBlank { detailName }
+            val weekText = first(row, "ZC", "zc")
+            // 空白格与说明不占课次。真实排课缺字段时不能把其余行作为完整课表交给覆盖导入。
+            if (rawName == null) {
+                if (task.isBlank() && code == null && weekText.isBlank()) return@forEach
+                return null
+            }
+            when (rawName.substringBefore('：').substringBefore(':').trim()) {
+                "备注", "说明" -> return@forEach
+            }
+            val begin = first(row, "KSJC", "ksjc").toIntOrNull() ?: return null
+            val end = first(row, "JSJC", "jsjc").toIntOrNull() ?: return null
+            val weekday = timetableWeekday(row) ?: return null
+            val weeks = parseWeeks(weekText)
+            if (begin <= 0 || end < begin || weeks.isEmpty()) return null
 
             val bracketValues = detailLines.flatMap { line ->
                 Regex("[\\[【]([^\\]】]+)[\\]】]").findAll(line).map { it.groupValues[1].trim() }.toList()
@@ -128,10 +139,10 @@ internal object ShenzhenWebAcademicParser {
             }
 
             val notes = first(row, "KCWZSM", "kcwzsm").ifBlank { null }
-            val key = Arrangement(task, rawName, teacher, classroom, weekday, begin, end, notes)
+            val key = Arrangement(task, code, rawName, teacher, classroom, weekday, begin, end, notes)
             val course = courses.getOrPut(key) {
                 CourseItem().apply {
-                    code = meta?.code?.takeIf { it.isNotBlank() } ?: inferCourseCode(task)
+                    this.code = code
                     name = rawName
                     this.rawName = rawName
                     this.weeks = mutableListOf()
@@ -296,9 +307,10 @@ internal object ShenzhenWebAcademicParser {
         }
         val result = linkedSetOf<Int>()
         Regex("(\\d+)(?:\\s*[-－–—~～至到]\\s*(\\d+))?").findAll(raw).forEach { match ->
-            val start = match.groupValues[1].toIntOrNull() ?: return@forEach
-            val end = match.groupValues[2].toIntOrNull() ?: start
-            if (start in 1..33 && end in start..33) result.addAll(start..end)
+            val start = match.groupValues[1].toIntOrNull() ?: return emptyList()
+            val end = match.groupValues[2].ifEmpty { match.groupValues[1] }.toIntOrNull() ?: return emptyList()
+            if (start !in 1..33 || end !in start..33) return emptyList()
+            result.addAll(start..end)
         }
         return result.toList()
     }

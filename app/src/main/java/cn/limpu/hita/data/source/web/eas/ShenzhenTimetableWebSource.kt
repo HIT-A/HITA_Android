@@ -486,7 +486,13 @@ internal class ShenzhenTimetableWebSource(
                         if (daySchedules != null) bestDayScheduleRawName(daySchedules, dow, ksjc, jsjc, classroom) else null
                     } else null
 
-                    val displayName = composeCourseDisplayName(canonicalName, fallbackName, sessionHint)
+                    // 日课表和 KCMC 可能只有母课程名，保留周表的实验标记。
+                    val lab = kbxx.trimStart().startsWith("【实验】")
+                    val labName = if (lab) normalizedCourseName(kbxx).takeIf {
+                        it != "【实验】" && !it.contains("...") && !it.contains('…')
+                    } else null
+                    val title = composeCourseDisplayName(labName ?: canonicalName, fallbackName, sessionHint)
+                    val displayName = if (lab && !title.startsWith("【实验】")) "【实验】$title" else title
 
                     val teacher = extractTeacher(kc, displayName, kbxx)
                     val last = if (jsjc >= ksjc) jsjc - ksjc + 1 else 1
@@ -742,13 +748,7 @@ internal class ShenzhenTimetableWebSource(
 
                     val canMerge = canMergeCourses(base, candidate)
                     if (canMerge) {
-                        base.last += candidate.last
-                        if (base.classroom.isNullOrBlank()) {
-                            base.classroom = candidate.classroom
-                        }
-                        if (base.code.isNullOrBlank()) {
-                            base.code = candidate.code
-                        }
+                        appendPeriods(base, candidate)
                         mergedIndex = candidateIndex
                         break
                     }
@@ -799,15 +799,15 @@ internal class ShenzhenTimetableWebSource(
         }
 
         left.weeks = sharedWeeks.toMutableList()
-        left.last += right.last
-        if (left.classroom.isNullOrBlank()) {
-            left.classroom = right.classroom
-        }
-        if (left.code.isNullOrBlank()) {
-            left.code = right.code
-        }
-
+        appendPeriods(left, right)
         return true
+    }
+
+    private fun appendPeriods(left: CourseItem, right: CourseItem) {
+        left.last += right.last
+        if (left.classroom.isNullOrBlank()) left.classroom = right.classroom
+        if (left.code.isNullOrBlank()) left.code = right.code
+        if (left.teacher.isNullOrBlank()) left.teacher = right.teacher
     }
 
     private fun canMergeCourses(left: CourseItem, right: CourseItem): Boolean {
@@ -817,7 +817,8 @@ internal class ShenzhenTimetableWebSource(
 
     private fun canMergeBaseIgnoringWeeks(left: CourseItem, right: CourseItem): Boolean {
         if (left.dow != right.dow) return false
-        if (!sameCourseIdentity(left, right)) return false
+        // 相同课号可以对应正课、实验或不同项目，连堂还要核对具体名称和授课教师。
+        if (normalized(left.name) != normalized(right.name)) return false
         if (!teacherCompatible(left, right)) return false
 
         val leftEndPeriod = left.begin + left.last - 1
@@ -838,35 +839,9 @@ internal class ShenzhenTimetableWebSource(
         return true
     }
 
-    private fun sameCourseIdentity(left: CourseItem, right: CourseItem): Boolean {
-        val leftName = normalized(left.name)
-        val rightName = normalized(right.name)
-        if (leftName == rightName) return true
-
-        val leftCode = normalized(left.code)
-        val rightCode = normalized(right.code)
-        if (leftCode.isNotEmpty() && rightCode.isNotEmpty() && leftCode == rightCode) {
-            return true
-        }
-
-        return false
-    }
-
-
     private fun teacherCompatible(left: CourseItem, right: CourseItem): Boolean {
-        val leftTeacher = normalizedTeacher(left.teacher)
-        val rightTeacher = normalizedTeacher(right.teacher)
-        if (leftTeacher.isEmpty() || rightTeacher.isEmpty()) return true
-        if (leftTeacher == rightTeacher) return true
-        if (leftTeacher.contains(rightTeacher) || rightTeacher.contains(leftTeacher)) return true
-
-        val leftCode = normalized(left.code)
-        val rightCode = normalized(right.code)
-        if (leftCode.isNotEmpty() && rightCode.isNotEmpty() && leftCode == rightCode) {
-            return true
-        }
-
-        return false
+        if (left.teacher.isNullOrBlank() || right.teacher.isNullOrBlank()) return true
+        return normalizedTeacher(left.teacher) == normalizedTeacher(right.teacher)
     }
 
     private fun normalized(value: String?): String {
@@ -896,17 +871,7 @@ internal class ShenzhenTimetableWebSource(
                     .replace(Regex("\\p{Cntrl}"), "")
                     .trim()
             }
-            .filterNot { token ->
-                token.isBlank() ||
-                    token.contains("周") ||
-                    token.contains("节") ||
-                    token.contains("星期") ||
-                    token.contains("课程") ||
-                    token.contains("上课") ||
-                    token.contains("教室") ||
-                    token.contains("地点") ||
-                    token.any { it.isDigit() }
-            }
+            .filter { it.isNotBlank() }
             .distinct()
             .sorted()
 
@@ -921,6 +886,8 @@ internal class ShenzhenTimetableWebSource(
         return CourseItem().apply {
             code = source.code
             name = source.name
+            rawName = source.rawName
+            notes = source.notes
             weeks = source.weeks.toMutableList()
             teacher = source.teacher
             classroom = source.classroom

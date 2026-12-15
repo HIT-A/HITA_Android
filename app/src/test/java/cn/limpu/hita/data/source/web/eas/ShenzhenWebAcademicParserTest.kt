@@ -2,6 +2,7 @@ package cn.limpu.hita.data.source.web.eas
 
 import cn.limpu.hita.data.model.eas.TermItem
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -126,6 +127,48 @@ class ShenzhenWebAcademicParserTest {
         ).orEmpty()
         assertEquals(listOf(listOf(1, 2, 3), listOf(2), listOf(3)), courses.map { it.weeks })
         assertEquals(listOf("B101", "B101", "B102"), courses.map { it.classroom })
+    }
+
+    @Test
+    fun oneIncompleteLessonInvalidatesMixedWebTimetable() {
+        val valid = """{"RWH":"T1","XQJ":1,"KSJC":1,"JSJC":2,"ZC":"1-2","SKSJ":"高数"}"""
+        for (incomplete in listOf(
+            """{"RWH":"T2","XQJ":2,"KSJC":3,"JSJC":4,"ZC":"","SKSJ":"物理"}""",
+            """{"RWH":"T2","XQJ":2,"KSJC":3,"JSJC":4,"ZC":"1,5-3","SKSJ":"物理"}""",
+            """{"RWH":"T2","XQJ":2,"KSJC":3,"ZC":"3","SKSJ":"物理"}""",
+            """{"RWH":"T2","XQJ":2,"KSJC":3,"JSJC":4,"ZC":"3"}""",
+            """{"RWH":"T2","XQJ":8,"KSJC":3,"JSJC":4,"ZC":"3","SKSJ":"物理"}""",
+        )) {
+            assertNull(ShenzhenWebAcademicParser.parseTimetable("[$valid,$incomplete]", emptyList()))
+        }
+    }
+
+    @Test
+    fun notesAndBlankCellsAreSkippedAndDistinctCodesSurvive() {
+        val courses = ShenzhenWebAcademicParser.parseTimetable(
+            """[
+                {"SKSJ":"备注：以最新通知为准"},
+                {"SKSJ":"说明<br>补课另行通知"},
+                {"KEY":"xq3_jc1","SKSJ":""},
+                {"KCDM":"CS1001","XQJ":1,"KSJC":1,"JSJC":2,"ZC":"1","SKSJ":"数据结构"},
+                {"KCDM":"CS1002","XQJ":1,"KSJC":1,"JSJC":2,"ZC":"1","SKSJ":"数据结构"}
+            ]""",
+            emptyList(),
+        ).orEmpty()
+        assertEquals(listOf("CS1001", "CS1002"), courses.map { it.code })
+    }
+
+    @Test
+    fun selectedSubjectMetadataDoesNotEraseTheWebLabProject() {
+        val subjects = ShenzhenWebAcademicParser.parseSelectedSubjects(
+            """{"yxkcList":[{"rwh":"T1","kcdm":"CS1001","kcmc":"数据结构"}]}""",
+        ).orEmpty()
+        val courses = ShenzhenWebAcademicParser.parseTimetable(
+            """[{"RWH":"T1","XQJ":1,"KSJC":1,"JSJC":2,"ZC":"1","SKSJ":"【实验】排序<br>[B101]"}]""",
+            subjects,
+        ).orEmpty()
+        assertEquals("【实验】排序", courses.single().name)
+        assertEquals("CS1001", courses.single().code)
     }
 
     @Test
