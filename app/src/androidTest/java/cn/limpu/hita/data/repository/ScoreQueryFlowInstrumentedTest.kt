@@ -6,6 +6,8 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import cn.limpu.hita.data.model.eas.EASToken
 import cn.limpu.hita.data.model.eas.ScoreDetailCacheEntity
 import cn.limpu.hita.data.model.eas.ShenzhenCreditProgress
+import cn.limpu.hita.data.model.eas.ShenzhenTrainingPlan
+import cn.limpu.hita.data.model.eas.ShenzhenTrainingPlanLevel
 import cn.limpu.hita.data.source.web.service.EASShenzhenService
 import java.lang.reflect.Proxy
 import cn.limpu.hita.data.model.eas.ScoreCacheEntity
@@ -31,6 +33,42 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class ScoreQueryFlowInstrumentedTest {
+    @Test
+    fun firstTrainingPlanResultSurvivesGradeNormalization() = runBlocking {
+        val remote = BackgroundTermConsumerHarness.ObservedValue<DataState<List<ShenzhenTrainingPlan>>>()
+        val service = Proxy.newProxyInstance(
+            EASShenzhenService::class.java.classLoader, arrayOf(EASShenzhenService::class.java)
+        ) { _, method, _ ->
+            check(method.name == "getShenzhenTrainingPlans")
+            remote
+        } as EASShenzhenService
+        BackgroundTermConsumerHarness(service).use { h ->
+            h.preferences.saveEasToken(BackgroundTermConsumerHarness.account().apply {
+                campus = EASToken.Campus.SHENZHEN
+                webCookies["SESSION"] = "fixture"
+                grade = "2024级"
+            })
+            val plans = listOf(ShenzhenTrainingPlan("plan", name = "Test", level = ShenzhenTrainingPlanLevel.UNDERGRADUATE))
+            val result = CompletableDeferred<List<ShenzhenTrainingPlan>>()
+            val observer = Observer<DataState<List<ShenzhenTrainingPlan>>> { state ->
+                state.data?.let { result.complete(it) }
+            }
+            lateinit var live: LiveData<DataState<List<ShenzhenTrainingPlan>>>
+            BackgroundTermConsumerHarness.main {
+                live = h.repository.getShenzhenTrainingPlans()
+                live.observeForever(observer)
+            }
+            try {
+                withTimeout(10_000) { remote.active.await() }
+                h.preferences.saveEasToken(h.preferences.getEasToken().apply { grade = "2024" })
+                BackgroundTermConsumerHarness.main { remote.value = DataState(plans) }
+                assertEquals(plans, withTimeout(10_000) { result.await() })
+            } finally {
+                BackgroundTermConsumerHarness.main { live.removeObserver(observer) }
+            }
+        }
+    }
+
     @Test
     fun partialRefreshKeepsCompleteCreditProgressAndOriginalCacheTime() = runBlocking {
         val remote = BackgroundTermConsumerHarness.ObservedValue<DataState<ShenzhenCreditProgress>>()
