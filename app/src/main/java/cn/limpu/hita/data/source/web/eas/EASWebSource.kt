@@ -182,13 +182,18 @@ class EASWebSource internal constructor(
         token: EASToken,
         path: String,
         rolecode: String,
+        apiBase: String = hostName,
+        omitMissingAuth: Boolean = false,
+        checkCancelled: () -> Unit = {},
         configure: (Connection) -> Unit,
     ): Connection.Response {
         for (attempt in 0..1) {
+            checkCancelled()
             val (bearer, sent) = synchronized(token) { token.accessToken to HashMap(token.cookies) }
+            val headers = baseHeaders("bearer $bearer", rolecode)
             val response = Jsoup.newSession()
-                .url("$hostName$path")
-                .headers(baseHeaders("bearer $bearer", rolecode))
+                .url("$apiBase$path")
+                .headers(if (omitMissingAuth && bearer.isNullOrBlank()) headers - "authorization" - "rolecode" else headers)
                 .cookies(sent)
                 .timeout(timeout)
                 .ignoreContentType(true)
@@ -196,6 +201,7 @@ class EASWebSource internal constructor(
                 .method(Connection.Method.POST)
                 .also(configure)
                 .execute()
+            checkCancelled()
             if (!isAuthExpiredResponse(response)) {
                 if (response.statusCode() in 200..299 && response.cookies().isNotEmpty()) {
                     synchronized(token) {
@@ -412,7 +418,7 @@ class EASWebSource internal constructor(
     }
 
     private fun tryRelogin(token: EASToken): Boolean {
-        val username = token.username?.trim().orEmpty()
+        val username = token.username?.trim()?.takeIf { it.isNotEmpty() && it != "value" } ?: return false
         val password = EasCredentialReloginPolicy.passwordFor(
             tokenCampus = token.campus,
             tokenUsername = username,
@@ -421,7 +427,7 @@ class EASWebSource internal constructor(
             }.getOrNull()
         ).orEmpty()
         LogUtils.d("tryRelogin: hasUsername=${username.isNotBlank()}, hasPassword=${password.isNotBlank()}")
-        if (username.isBlank() || password.isBlank()) {
+        if (password.isBlank()) {
             LogUtils.e("tryRelogin: failed, username or password blank")
             return false
         }
@@ -477,6 +483,17 @@ class EASWebSource internal constructor(
         return cookies
     }
 
+    private fun shenzhenStudentType(profile: JSONObject?): EASToken.TYPE? {
+        if (profile == null) return null
+        for (field in listOf("pylx", "PYLX", "pyccm")) {
+            when (profile.optString(field).trim()) {
+                "1", "本科", "本科生" -> return EASToken.TYPE.UNDERGRAD
+                "2", "研究生", "硕士", "博士" -> return EASToken.TYPE.GRAD
+            }
+        }
+        return null
+    }
+
     private fun buildTokenFromPayload(
         payload: JSONObject?,
         username: String,
@@ -494,8 +511,9 @@ class EASWebSource internal constructor(
         token.cookies = HashMap(cookies)
         val dataObj = payload.optJSONObject("data")
         val infoObj = payload.optJSONObject("info")
-        token.stutype =
-            if (dataObj?.optString("pylx") == "1") EASToken.TYPE.UNDERGRAD else EASToken.TYPE.GRAD
+        // Some versions of the app service return only info.yhdm. Missing data does
+        // not imply a postgraduate account. A renewal keeps the original account type.
+        token.stutype = shenzhenStudentType(dataObj) ?: shenzhenStudentType(infoObj) ?: token.stutype
         token.phone = dataObj?.optString("lxdh")
         token.name = dataObj?.optString("yhxm") ?: infoObj?.optString("xm")
         token.school = dataObj?.optString("bmmc")
@@ -1328,34 +1346,18 @@ class EASWebSource internal constructor(
                 put("pageSize", 20)
             }.toString()
 
-
-            // 发送POST请求到深圳校区考试查询接口
-            val examHost = examApiHostOverride?.trimEnd('/') ?: "https://mjw.hitsz.edu.cn"
-            val url = "$examHost/incoSpringBoot/app/kscx/queryKsxxByXs"
-
-
-            val req = Jsoup.newSession()
-                .url(url)
-                .header("User-Agent", "Mozilla/5.0 (Linux; Android 15; V2183A Build/AP3A.240905.015.A2; wv) AppleWebKit/537.36")
-                .header("Accept", "*/*")
-                .header("Content-Type", "application/json")
-                .header("_lang", "cn")
-                .cookies(token.cookies)
-                .requestBody(requestBody)
-                .timeout(timeout)
-                .ignoreContentType(true)
-                .ignoreHttpErrors(true)
-                .method(Connection.Method.POST)
-
-            // 添加Bearer Token认证
-            if (!token.accessToken.isNullOrEmpty()) {
-                req.header("authorization", "bearer ${token.accessToken}")
-                req.header("rolecode", "06")
-            } else {
+            // Keep the exam host override isolated for contract tests, but share API
+            // renewal and cookie rotation with the timetable and score requests.
+            val examHost = examApiHostOverride?.trimEnd('/') ?: hostName.removeSuffix("/incoSpringBoot")
+            val response = apiPost(
+                token, "/incoSpringBoot/app/kscx/queryKsxxByXs", "06",
+                apiBase = examHost,
+                // Only the exam endpoint historically omits both headers without a bearer.
+                omitMissingAuth = true,
+                checkCancelled = checkCancelled,
+            ) { request ->
+                request.header("Content-Type", "application/json").requestBody(requestBody)
             }
-
-            val response = req.execute()
-            checkCancelled()
 
             LogUtils.d("getExamItems: HTTP ${response.statusCode()}, body length=${response.body().length}")
 
@@ -1493,10 +1495,7 @@ class EASWebSource internal constructor(
             token.id = payload.optString("id", "").trim().takeIf { it.isNotBlank() } ?: token.id
             token.school = payload.optString("bmmc", "").trim().takeIf { it.isNotBlank() } ?: token.school
             token.phone = payload.optString("lxdh", "").trim().takeIf { it.isNotBlank() } ?: token.phone
-            val studentType = payload.optString("pylx", payload.optString("pyccm", "")).trim()
-            if (studentType.isNotBlank()) {
-                token.stutype = if (studentType == "1") EASToken.TYPE.UNDERGRAD else EASToken.TYPE.GRAD
-            }
+            shenzhenStudentType(payload)?.let { token.stutype = it }
             onTokenRefreshed?.invoke(token)
             token
         } catch (error: Exception) {
