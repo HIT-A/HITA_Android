@@ -207,6 +207,31 @@ class TermRepositoryHttpContractTest : TermRepositoryContractHarness() {
         assertEquals("refresh", stored.refreshToken)
         assertEquals(mapOf("JSESSIONID" to "api"), stored.cookies)
         assertEquals(mapOf("SESSION" to "proxy"), stored.webCookies)
+        assertEquals(1, webRequests.size)
+        assertTrue(apiRequests.isEmpty())
+    }
+
+    @Test
+    fun shenzhenWebLoginRejectsNameOnlyAndDoesNotOverwriteAnApiAccount() {
+        val fixture = fixture(accountToken(EASToken.Campus.SHENZHEN).apply {
+            webCookies["SESSION"] = "previous"
+        }, realHttp = true)
+        for (body in listOf(
+            """{"xm":"Anonymous","yhdm":null,"username":" "}""",
+            """{"code":401,"yhdm":"student"}""",
+        )) {
+            webResponse = { json(body) }
+            val rejected = awaitState {
+                fixture.repository.loginWithWebSession(
+                    """{"SESSION":"unknown"}""", "https://jw-hitsz-edu-cn.hitsz.edu.cn",
+                    null, EASToken.Campus.SHENZHEN,
+                )
+            }
+            assertEquals(DataState.STATE.FETCH_FAILED, rejected.state)
+            assertEquals("previous", fixture.preferences.getEasToken().webCookies["SESSION"])
+            assertEquals("local-api-token", fixture.preferences.getEasToken().accessToken)
+        }
+        assertEquals(2, webRequests.size)
         assertTrue(apiRequests.isEmpty())
     }
 

@@ -410,8 +410,10 @@ class EASRepository @Inject internal constructor(
             ) {
                 token.electronicExpToken = password
             }
-            if (campus == EASToken.Campus.WEIHAI && token.stutype == EASToken.TYPE.GRAD) {
-                // Graduate login already proved identity; do not repeat it as optional enrichment.
+            val verifiedShenzhenWeb = campus == EASToken.Campus.SHENZHEN && credentialToSave == null &&
+                token.hasShenzhenWebSession() && !token.stuId.isNullOrBlank()
+            if (verifiedShenzhenWeb || (campus == EASToken.Campus.WEIHAI && token.stutype == EASToken.TYPE.GRAD)) {
+                // 深圳网页和威海研究生登录已经核验身份，不再重复请求个人信息。
                 val saved = saveEasToken(token, expectedEpoch)
                 result.value = DataState(saved, if (saved) DataState.STATE.SUCCESS else DataState.STATE.NOT_LOGGED_IN)
             } else {
@@ -1179,7 +1181,7 @@ class EASRepository @Inject internal constructor(
         importMode: TimetableImportMode = TimetableImportMode.REPLACE,
     ) = timetableImportRepository.importTimetableOfTerm(session, term, startDate, schedule, importMode)
     fun startAutoImportCurrentTimetable(isUndergraduate: Boolean,
-        onResult: ((AutoImportResult) -> Unit)? = null) = timetableImportRepository.startAutoImportCurrentTimetable(isUndergraduate, onResult)
+        onResult: ((AutoImportResult) -> Unit)? = null) = timetableImportRepository.startAutoImportCurrentTimetable(isUndergraduate, onResult = onResult)
 
     /**
      * 教务重登成功后的统一收尾：立即强制 MERGE 刷新当前学期
@@ -1195,7 +1197,7 @@ class EASRepository @Inject internal constructor(
         val token = easPreferenceSource.getEasToken()
         if (!token.isLogin()) return
         val isUndergrad = token.stutype == EASToken.TYPE.UNDERGRAD
-        startAutoImportCurrentTimetable(isUndergrad)
+        timetableImportRepository.startAutoImportCurrentTimetable(isUndergrad, afterRelogin = true)
     }
 
     private val sessionExpiredLiveData = MutableLiveData(false)

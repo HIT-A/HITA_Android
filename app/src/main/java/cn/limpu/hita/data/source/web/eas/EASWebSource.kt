@@ -273,6 +273,8 @@ class EASWebSource internal constructor(
             warmupJwSession(token)
             resp = executeAt(configuredHost)
         }
+        // 身份校验只能使用登录落点的票据。校验完成前不把匿名响应或新账号写回旧会话。
+        if (path == "/user/me") return resp
         resp = fallbackToDirectHostIfNeeded(token, configuredHost, resp, ::executeAt)
         onTokenRefreshed?.invoke(token)
         return resp
@@ -595,7 +597,9 @@ class EASWebSource internal constructor(
                             it == jwProxyHostName || it == jwDirectHostName
                         }
                     }
-                    val enriched = fetchShenzhenWebPersonalInfo(webToken)
+                    val enriched = if (webToken.hasShenzhenWebSession()) {
+                        fetchShenzhenWebPersonalInfo(webToken, newLogin = true)
+                    } else null
                     if (enriched == null) {
                         res.postValue(DataState(DataState.STATE.FETCH_FAILED, "深圳 Web 会话验证失败"))
                     } else {
@@ -1479,24 +1483,30 @@ class EASWebSource internal constructor(
         return result
     }
 
-    private fun fetchShenzhenWebPersonalInfo(token: EASToken): EASToken? {
+    private fun fetchShenzhenWebPersonalInfo(token: EASToken, newLogin: Boolean = false): EASToken? {
         return try {
             val response = jwFormPost(token, "/user/me")
-            if (response.statusCode() != 200) return null
+            if (response.statusCode() != 200 || isJwAuthenticationExpired(response)) return null
             val payload = JsonUtils.getJsonObject(response.body()) ?: return null
-            val studentId = payload.optString("yhdm", payload.optString("username", "")).trim()
+            val studentId = sequenceOf("yhdm", "xh", "XH", "username")
+                .mapNotNull { key -> when (val value = payload.opt(key)) {
+                    is String, is Number -> value.toString().trim()
+                    else -> null
+                } }
+                .firstOrNull { it.isNotEmpty() && !it.equals("null", true) && it != "value" }
+                ?: return null
+            if (!token.stuId.isNullOrBlank() && token.stuId != studentId) return null
             val name = payload.optString("xm", "").trim()
-            if (studentId.isBlank() && name.isBlank()) return null
 
             token.campus = EASToken.Campus.SHENZHEN
-            token.username = studentId.takeIf { it.isNotBlank() } ?: token.username
-            token.stuId = studentId.takeIf { it.isNotBlank() } ?: token.stuId
+            token.username = studentId
+            token.stuId = studentId
             token.name = name.takeIf { it.isNotBlank() } ?: token.name
             token.id = payload.optString("id", "").trim().takeIf { it.isNotBlank() } ?: token.id
             token.school = payload.optString("bmmc", "").trim().takeIf { it.isNotBlank() } ?: token.school
             token.phone = payload.optString("lxdh", "").trim().takeIf { it.isNotBlank() } ?: token.phone
             shenzhenStudentType(payload)?.let { token.stutype = it }
-            onTokenRefreshed?.invoke(token)
+            if (!newLogin) onTokenRefreshed?.invoke(token)
             token
         } catch (error: Exception) {
             LogUtils.e("fetchShenzhenWebPersonalInfo: failed, error=${error.message}", error)

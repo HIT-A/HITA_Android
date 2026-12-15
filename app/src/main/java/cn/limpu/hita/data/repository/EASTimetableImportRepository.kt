@@ -23,10 +23,11 @@ import cn.limpu.hita.utils.TermNameFormatter
 import com.limpu.component.data.DataState
 import java.sql.Timestamp
 import java.util.*
-import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
@@ -44,6 +45,8 @@ enum class AutoImportResult {
     SKIPPED_IN_PROGRESS,
 }
 
+internal class ActiveTimetableImport(val scope: EasQueryScope, val job: Job)
+
 internal class EASTimetableImportRepository(
     private val easPreferenceSource: EasPreferenceSource,
     private val eventItemDao: EventItemDao,
@@ -56,7 +59,7 @@ internal class EASTimetableImportRepository(
     private val appContext: Context,
     private val authEpoch: AtomicLong,
     private val tokenStateLock: Any,
-    private val autoImportInProgress: AtomicBoolean,
+    private val autoImportInProgress: AtomicReference<ActiveTimetableImport?>,
     private val captureSession: () -> EasQuerySession,
     private val queryTerms: suspend (EasQuerySession) -> DataState<List<TermItem>>,
     private val applicationScope: CoroutineScope,
@@ -795,14 +798,15 @@ internal class EASTimetableImportRepository(
 
     fun startAutoImportCurrentTimetable(
         isUndergraduate: Boolean,
+        afterRelogin: Boolean = false,
         onResult: ((AutoImportResult) -> Unit)? = null,
-    ): Job? {
+    ): Job? = synchronized(tokenStateLock) {
         val session = captureSession()
         val token = session.token
         val graduate = isWeihaiGraduate(session)
         val remoteTimeout = if (graduate) GRADUATE_REMOTE_TIMEOUT_MILLIS else DEFAULT_REMOTE_TIMEOUT_MILLIS
         val importBudget = if (graduate) GRADUATE_IMPORT_BUDGET_MILLIS else DEFAULT_IMPORT_BUDGET_MILLIS
-        val expectedEpoch = synchronized(tokenStateLock) { authEpoch.get() }
+        val expectedEpoch = authEpoch.get()
         // 研究生链路串行访问多个教务页，总体墙钟上限必须覆盖各阶段超时之和。
         val guardWindow = if (graduate) 300_000L else 90_000L
         val operation = EasTimetableImportGuard(token, expectedEpoch, SystemClock.elapsedRealtime() + guardWindow)
@@ -810,12 +814,16 @@ internal class EASTimetableImportRepository(
             onResult?.invoke(AutoImportResult.NOT_LOGGED_IN)
             return null
         }
-        if (!autoImportInProgress.compareAndSet(false, true)) {
+        val previous = autoImportInProgress.get()
+        // 同一会话下的重复刷新照常合并。深圳显式重登即使账号和登录方式相同，票据也可能已经换过。
+        val replace = previous != null && (previous.scope != session.scope ||
+            (afterRelogin && session.campus == EASToken.Campus.SHENZHEN))
+        if (previous != null && !replace) {
             onResult?.invoke(AutoImportResult.SKIPPED_IN_PROGRESS)
             return null
         }
         var result = AutoImportResult.FAILED
-        val job = applicationScope.launch {
+        val job = applicationScope.launch(start = CoroutineStart.LAZY) {
             try {
                 session.whileCurrent {
                     val termsState = withTimeoutOrNull(remoteTimeout) { queryTerms(session) }
@@ -934,13 +942,17 @@ internal class EASTimetableImportRepository(
                 LogUtils.e("autoImport: failed", error)
             }
         }
-        // Completion also runs if the application scope was cancelled before launch entered.
+        // 与提交课表共用同一把锁。先换占位再取消旧任务，旧任务结束时不能放开新任务的占位。
+        val active = ActiveTimetableImport(session.scope, job)
+        autoImportInProgress.set(active)
+        previous?.job?.cancel()
         job.invokeOnCompletion { failure ->
             operation.finishWaiting()
-            autoImportInProgress.set(false)
-            onResult?.invoke(if (failure == null && session.isCurrent()) result else AutoImportResult.FAILED)
+            val ownsSlot = autoImportInProgress.compareAndSet(active, null)
+            onResult?.invoke(if (ownsSlot && failure == null && session.isCurrent()) result else AutoImportResult.FAILED)
         }
-        return job
+        job.start()
+        job
     }
 
     /** 显式登出或切换账号后调用：清空「记住忽略」指纹，让上游现状重新提示一次。同一账号续期不清。 */
