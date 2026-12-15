@@ -8,6 +8,44 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class WebLoginSuccessPolicyTest {
+    @Test fun shenzhenPortalHistoryMustWaitForAnExplicitConnectedRoute() {
+        val index = "https://trust.hitsz.edu.cn/portal/index"
+        for (route in listOf("", "#/", "#/login", "#/verify", "#/otp")) {
+            assertFalse(WebLoginSuccessPolicy.isShenzhenTrustPortalConnected(index + route, allowIndex = false))
+        }
+        assertTrue(WebLoginSuccessPolicy.isShenzhenTrustPortalConnected(index))
+        assertTrue(WebLoginSuccessPolicy.isShenzhenTrustPortalConnected("$index#/service", allowIndex = false))
+    }
+
+    @Test fun shenzhenHashChangesOnlyProbeTheAuthenticatedOrigin() {
+        val direct = "https://jw.hitsz.edu.cn"
+        val proxy = "https://jw-hitsz-edu-cn.hitsz.edu.cn"
+        val probes = WebLoginSuccessPolicy.shenzhenCookieProbeUrls(proxy, direct)
+        for (base in listOf(proxy, direct)) {
+            val entry = "$base/authentication/main"
+            for (route in listOf("login", "verify", "mfa", "otp", "captcha")) {
+                val url = "$entry#/$route"
+                assertFalse(WebLoginSuccessPolicy.isShenzhenLanding(url))
+                assertTrue(WebLoginSuccessPolicy.shenzhenLandingProbes(url, probes).isEmpty())
+                assertFalse(ShenzhenWebAutoLogin.isProxyRoot("$base/#/$route", proxy))
+            }
+            val home = "$entry#/home"
+            assertTrue(WebLoginSuccessPolicy.isShenzhenLanding(home))
+            assertFalse(WebLoginSuccessPolicy.isShenzhenAuthenticatedPage(home, emptyMap()))
+            assertTrue(WebLoginSuccessPolicy.isShenzhenAuthenticatedPage(home, mapOf("SESSION" to "ready")))
+            assertEquals(listOf("$base/student_index", entry, "$base/user/me", "$base/"),
+                WebLoginSuccessPolicy.shenzhenLandingProbes("$base/student_index#/home", probes))
+            for (path in listOf("/session/invalid", "/authentication/require")) {
+                assertEquals("$base/cas", ShenzhenWebAutoLogin.reauthenticationUrl(base + path, direct, proxy))
+                assertEquals(null, ShenzhenWebAutoLogin.reauthenticationUrl("$base$path#/otp", direct, proxy))
+            }
+        }
+        for (url in listOf("https://trust.hitsz.edu.cn/portal/index#/login",
+            "https://jw.hitsz.edu.cn:8080/cas", "http://jw.hitsz.edu.cn/cas", "https://other.example/cas")) {
+            assertTrue(WebLoginSuccessPolicy.shenzhenLandingProbes(url, probes).isEmpty())
+        }
+    }
+
     @Test fun `only a transport failure on the initial direct GET retries the official portal`() {
         val entry = "https://jw.hitsz.edu.cn/authentication/main"
         fun retry(code: Int, url: String = entry, method: String = "GET", mainFrame: Boolean = true) =

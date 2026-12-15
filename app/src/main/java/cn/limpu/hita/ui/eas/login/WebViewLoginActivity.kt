@@ -155,10 +155,6 @@ class WebViewLoginActivity : AppCompatActivity() {
                 proxyBaseUrl = SHENZHEN_PROXY_BASE,
                 directBaseUrl = SHENZHEN_DIRECT_BASE
             )
-            val SHENZHEN_DIRECT_PROBE_URLS = WebLoginSuccessPolicy.shenzhenCookieProbeUrls(
-                proxyBaseUrl = SHENZHEN_DIRECT_BASE,
-                directBaseUrl = SHENZHEN_DIRECT_BASE
-            )
 
             const val EELABINFO_URL = "http://eelabinfo-hit-edu-cn.$BENBU_VPN_DOMAIN:1080"
         }
@@ -223,8 +219,6 @@ class WebViewLoginActivity : AppCompatActivity() {
     // 登录卡住兜底：统一认证页出现过，且之后停在非成功页时，允许重新进入 EAS 入口
     private var weihaiSawAuthPage = false
     private var weihaiStuckNudgeCount = 0
-    private var shenzhenSawAuthPage = false
-    private var shenzhenStuckNudgeCount = 0
     private var autoOpeningJwts = false
     private var vpnResumeAttempted = false
     private var leftForExternalVpn = false
@@ -259,7 +253,7 @@ class WebViewLoginActivity : AppCompatActivity() {
      * aTrust 代理域链路；所有深圳分支判定都读这个值，静默续期与交互登录共用同一条路径。
      */
     private var shenzhenDirectMode = false
-    private var shenzhenDirectEntryFailed = false
+    private var shenzhenPageFailed = false
     private var shenzhenPreferredStudentType = ShenzhenWebAutoLogin.UNDERGRAD
     private val isWeihaiGraduate: Boolean
         get() = config.campus == EASToken.Campus.WEIHAI &&
@@ -275,8 +269,8 @@ class WebViewLoginActivity : AppCompatActivity() {
     private val credentialBridgeName = "hitaCredentialBridge"
     /** 本次登录里已自动提交过的 CAS 页面，避免验证失败后无限重试触发风控。 */
     private val credentialPageState = EasLoginPageState()
-    /** aTrust 门户登录页是否已自动推进（每张页面最多一次）。 */
-    private var trustPortalAutoLoginPage: String? = null
+    /** aTrust 门户登录页是否已自动推进（每轮登录最多一次）。 */
+    private var trustPortalAutoLoginStarted = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         val campus = runCatching {
@@ -323,6 +317,7 @@ class WebViewLoginActivity : AppCompatActivity() {
                     onMfaSwitchMethod = { switchNativeMfaMethod() },
                     onMfaDismiss = { dismissNativeMfa() },
                     onBack = { onBackPressedDispatcher.onBackPressed() },
+                    onRetry = if (campus == EASToken.Campus.SHENZHEN) ::retryShenzhenLogin else null,
                     onWebViewReady = { createdWebView ->
                         webView = createdWebView
                         initViews()
@@ -382,8 +377,9 @@ class WebViewLoginActivity : AppCompatActivity() {
      * 交互登录与静默续期都经过这里，因此两条路径共用同一条分支。
      */
     private suspend fun loadShenzhenEntry() {
+        val generation = shenzhenAutoAdvanceGeneration
         val direct = ShenzhenATrustGate.ensureReady(applicationContext)
-        if (finished) return
+        if (finished || generation != shenzhenAutoAdvanceGeneration) return
         if (direct) {
             shenzhenDirectMode = true
             config = configFor(config.campus, weihaiEntry)
@@ -457,14 +453,12 @@ class WebViewLoginActivity : AppCompatActivity() {
                 // Enter the authenticated application directly. If Trust/CAS is still
                 // remembered this completes without showing the proxy landing page; if
                 // authentication is required the proxy redirects to the normal flow.
-                // 内置 aTrust 通道可用时入口换成 jw 直连域，cookie 探测与成功判定同步切换；
-                // 三者的 base 必须成套，只换一个会让会话永远判不出来。
+                // 入口由通道决定，回跳后的票据按实际落点隔离。
                 loginUrl = if (shenzhenDirectMode) CampusUrls.SHENZHEN_DIRECT_JWTS
                     else CampusUrls.SHENZHEN_JWTS,
                 jwtsUrl = if (shenzhenDirectMode) CampusUrls.SHENZHEN_DIRECT_JWTS
                     else CampusUrls.SHENZHEN_JWTS,
-                cookieProbeUrls = if (shenzhenDirectMode) CampusUrls.SHENZHEN_DIRECT_PROBE_URLS
-                    else CampusUrls.SHENZHEN_PROBE_URLS
+                cookieProbeUrls = CampusUrls.SHENZHEN_PROBE_URLS
             )
         }
     }
@@ -629,8 +623,10 @@ class WebViewLoginActivity : AppCompatActivity() {
                     super.onPageStarted(view, url, favicon)
                     credentialPageState.navigated()
                     shenzhenAutoAdvanceGeneration++
-                    trustPortalAutoLoginPage = null
-                    if (config.campus == EASToken.Campus.SHENZHEN) stopCookiePolling()
+                    if (config.campus == EASToken.Campus.SHENZHEN) {
+                        shenzhenPageFailed = false
+                        stopCookiePolling()
+                    }
                     if (isWeihaiUndergraduate) {
                         stopCookiePolling()
                         weihaiUndergraduateExchange?.cancel()
@@ -661,13 +657,22 @@ class WebViewLoginActivity : AppCompatActivity() {
 
                 override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
                     super.doUpdateVisitedHistory(view, url, isReload)
-                    if (config.campus != EASToken.Campus.SHENZHEN ||
-                        !WebLoginSuccessPolicy.isShenzhenTrustPortalConnected(url)
-                    ) return
-                    // The portal can change its hash route without another page-finished callback.
+                    if (config.campus != EASToken.Campus.SHENZHEN || finished || isReload) return
+                    // SPA 验证结束可能只换路由，没有第二次 onPageFinished。
+                    // 门户未给出明确的已连接路由时，等完整页面加载，不抢在登录表单前跳转。
                     val generation = shenzhenAutoAdvanceGeneration
                     view.post {
-                        if (generation == shenzhenAutoAdvanceGeneration) resumeAcademicLoginAfterVpn(view, url)
+                        if (finished || shenzhenPageFailed || generation != shenzhenAutoAdvanceGeneration ||
+                            view.url != url
+                        ) return@post
+                        when {
+                            WebLoginSuccessPolicy.isShenzhenLanding(url) -> {
+                                if (url.contains('#') || view.progress == 100) startCookiePolling()
+                            }
+                            WebLoginSuccessPolicy.isShenzhenAcademicEntry(url) -> stopCookiePolling()
+                            WebLoginSuccessPolicy.isShenzhenTrustPortalConnected(url, allowIndex = false) ->
+                                resumeAcademicLoginAfterVpn(view, url)
+                        }
                     }
                 }
 
@@ -688,7 +693,7 @@ class WebViewLoginActivity : AppCompatActivity() {
 
                 override fun onPageFinished(view: WebView, url: String) {
                     super.onPageFinished(view, url)
-                    if (shenzhenDirectEntryFailed && url == CampusUrls.SHENZHEN_DIRECT_JWTS) return
+                    if (shenzhenPageFailed) return
                     // A delayed callback for the previous portal can otherwise reload it over MFA.
                     if (config.campus == EASToken.Campus.SHENZHEN && url != view.url) return
                     progressVisible = false
@@ -749,10 +754,6 @@ class WebViewLoginActivity : AppCompatActivity() {
                         applyMfaViewportUnitWorkaround(view)
                         scheduleMfaDetection(view, url)
                     } else if (isTrustPortalPage(url)) {
-                        if (config.campus == EASToken.Campus.SHENZHEN) {
-                            // 深圳走 aTrust 认证：到过信任门户即视为进入认证环节
-                            shenzhenSawAuthPage = true
-                        }
                         applyTrustPortalViewportUnitWorkaround(view)
                     } else if (isShenzhenJwPage(url)) {
                         applyShenzhenJwDesktopViewportWorkaround(view)
@@ -783,6 +784,18 @@ class WebViewLoginActivity : AppCompatActivity() {
                                 LogUtils.d("shenzhen aTrust portal reached, waiting for user interaction")
                             }
                         }
+                        config.campus == EASToken.Campus.SHENZHEN && WebLoginSuccessPolicy.isShenzhenLanding(url) -> {
+                            stopCookiePolling()
+                            val cookies = collectCookies()
+                            when {
+                                hasRequiredCookies(cookies, url) -> finishWithCookies(cookies)
+                                isPortalHomePage(url) -> autoOpenJwts(view)
+                                else -> {
+                                    autoOpeningJwts = false
+                                    startCookiePolling()
+                                }
+                            }
+                        }
                         isPortalHomePage(url) -> {
                             LogUtils.d("portal home detected, auto open jwts campus=${config.campus}")
                             autoOpenJwts(view)
@@ -809,8 +822,6 @@ class WebViewLoginActivity : AppCompatActivity() {
                             stopCookiePolling()
                             if (config.campus == EASToken.Campus.WEIHAI) {
                                 weihaiSawAuthPage = true
-                            } else if (config.campus == EASToken.Campus.SHENZHEN) {
-                                shenzhenSawAuthPage = true
                             }
                             if (silentMode && !canAutoSubmitCredentials(url)) {
                                 LogUtils.d("authentication page in silent mode, need user interaction")
@@ -837,16 +848,6 @@ class WebViewLoginActivity : AppCompatActivity() {
                         }
                         isJwtsPage(url) -> {
                             LogUtils.d("jwts login page detected, polling for session cookies")
-                            startCookiePolling()
-                        }
-                        config.campus == EASToken.Campus.SHENZHEN && shenzhenDirectMode &&
-                            WebLoginSuccessPolicy.isShenzhenAcademicEntry(url) -> {
-                            // 直连模式没有 jwts 中转页：落在教务 host 上就说明已过认证，
-                            // 但 cookie 可能比页面晚一点就绪，用轮询收尾而不是干等超时。
-                            LogUtils.d(
-                                "shenzhen direct page, polling for session cookies: " +
-                                    "path=${uri.path}"
-                            )
                             startCookiePolling()
                         }
                         isWeihaiUndergraduate &&
@@ -895,6 +896,7 @@ class WebViewLoginActivity : AppCompatActivity() {
                 ) {
                     super.onReceivedError(view, request, error)
                     if (request?.isForMainFrame == true) {
+                        markShenzhenLoadFailure(view, request)
                         progressVisible = false
                         if (view != null && request.method == "GET" &&
                             request.url.toString() == config.loginUrl && fallBackFromWeihaiUndergraduateDirect(view)
@@ -908,7 +910,7 @@ class WebViewLoginActivity : AppCompatActivity() {
                     ) {
                         // SDK 的认证状态可能先于实际资源可达；仅重开原有网页入口。
                         shenzhenDirectMode = false
-                        shenzhenDirectEntryFailed = true
+                        shenzhenPageFailed = true
                         stopCookiePolling()
                         config = configFor(config.campus, weihaiEntry)
                         view.loadUrl(config.loginUrl)
@@ -927,6 +929,7 @@ class WebViewLoginActivity : AppCompatActivity() {
                 ) {
                     super.onReceivedHttpError(view, request, errorResponse)
                     if (request?.isForMainFrame == true) {
+                        markShenzhenLoadFailure(view, request)
                         if (view != null && request.method == "GET" &&
                             request.url.toString() == config.loginUrl && fallBackFromWeihaiUndergraduateDirect(view)
                         ) return
@@ -951,6 +954,34 @@ class WebViewLoginActivity : AppCompatActivity() {
                 }
             }
         }
+    }
+
+    // WebView 加载错误页也会回调 onPageFinished，不能把旧票据当作本次登录成功。
+    private fun markShenzhenLoadFailure(view: WebView?, request: WebResourceRequest) {
+        if (config.campus != EASToken.Campus.SHENZHEN || finished ||
+            view?.url?.substringBefore('#') != request.url.toString().substringBefore('#')
+        ) return
+        shenzhenPageFailed = true
+        shenzhenAutoAdvanceGeneration++
+        progressVisible = false
+        stopCookiePolling()
+    }
+
+    private fun retryShenzhenLogin() {
+        if (finished || !::webView.isInitialized) return
+        stopCookiePolling()
+        shenzhenAutoAdvanceGeneration++
+        webView.stopLoading()
+        credentialCaptureState.discard()
+        autoOpeningJwts = false
+        vpnResumeAttempted = false
+        leftForExternalVpn = false
+        shenzhenForceWebModeApplied = false
+        trustPortalAutoLoginStarted = false
+        shenzhenReauthenticationStarted = false
+        shenzhenUnifiedLoginClicked = false
+        shenzhenRoleSelectionClicked = false
+        webView.loadUrl(config.loginUrl)
     }
 
     private fun fallBackFromWeihaiUndergraduateDirect(view: WebView): Boolean {
@@ -2347,7 +2378,7 @@ class WebViewLoginActivity : AppCompatActivity() {
             view.setLayerType(View.LAYER_TYPE_SOFTWARE, null)
         }
         LogUtils.d("reloading EAS page with desktop user agent campus=${config.campus}")
-        view.post { if (!finished) view.reload() }
+        view.post { if (!finished && view.url == url) view.reload() }
         return true
     }
 
@@ -2669,38 +2700,15 @@ class WebViewLoginActivity : AppCompatActivity() {
         }, COOKIE_RETRY_DELAY_MS)
     }
 
-    /**
-     * 登录卡住兜底（威海/深圳）：统一认证完成后，若 WebView 停在成功判定覆盖不到的页面
-     * （如渲染空白的 loginCAS 页，或白名单之外的深圳教务页），成功判定永远不会触发，
-     * 用户只能干等。此时重新加载 EAS 入口，让 CAS 借助仍有效的统一认证会话（SSO）再走一遍，
-     * 大多能落到正常的成功页。每个 Activity 实例每校区最多触发 2 次，避免异常循环。
-     */
+    // 威海 CAS 空白页的有限重试。深圳的教务页可能仍在等验证或票据，不能重载入口。
     private fun nudgeStuckCampusLogin(url: String) {
-        // Allowed in silent mode too: it only re-drives an EAS entry page on a teaching host,
-        // never filling credentials; without it renewal stalls on blank pages.
-        if (finished) return
+        if (finished || config.campus != EASToken.Campus.WEIHAI ||
+            !weihaiSawAuthPage || weihaiStuckNudgeCount >= MAX_STUCK_NUDGE
+        ) return
         val uri = runCatching { Uri.parse(url) }.getOrNull() ?: return
-        val attempt = when (config.campus) {
-            EASToken.Campus.WEIHAI -> {
-                if (!weihaiSawAuthPage || weihaiStuckNudgeCount >= MAX_STUCK_NUDGE) return
-                if (uri.host != "webvpn.hitwh.edu.cn") return
-                if (isAuthenticationPage(url) || isPortalHomePage(url) || isSuccessPage(url)) return
-                ++weihaiStuckNudgeCount
-            }
-            EASToken.Campus.SHENZHEN -> {
-                if (!shenzhenSawAuthPage || shenzhenStuckNudgeCount >= MAX_STUCK_NUDGE) return
-                // 只在教务 host 上推一把：认证页/信任门户本身需要用户交互，不能拽走
-                val host = uri.host.orEmpty()
-                if (host != "jw.hitsz.edu.cn" && host != "jw-hitsz-edu-cn.hitsz.edu.cn") return
-                if (isAuthenticationPage(url) || isTrustPortalPage(url) ||
-                    isPortalHomePage(url) || isSuccessPage(url) ||
-                    // 失效页已由 redirectExpiredShenzhenSession 转 CAS，再推会打断它的跳转。
-                    WebLoginSuccessPolicy.isShenzhenReauthenticationPage(url)
-                ) return
-                ++shenzhenStuckNudgeCount
-            }
-            else -> return
-        }
+        if (uri.host != "webvpn.hitwh.edu.cn") return
+        if (isAuthenticationPage(url) || isPortalHomePage(url) || isSuccessPage(url)) return
+        val attempt = ++weihaiStuckNudgeCount
         LogUtils.w(
             "campus=${config.campus} login stuck on unhandled page, re-driving EAS entry " +
                 "(attempt $attempt/$MAX_STUCK_NUDGE): path=${uri.path}"
@@ -2884,6 +2892,11 @@ class WebViewLoginActivity : AppCompatActivity() {
                 cookies.putIfAbsent(key, value)
             }
         }
+        if (config.campus == EASToken.Campus.SHENZHEN) {
+            WebLoginSuccessPolicy.shenzhenLandingProbes(currentUrl.orEmpty(), config.cookieProbeUrls)
+                .forEach(::mergeFrom)
+            return cookies
+        }
         if (isWeihaiUndergraduate && currentUrl != null) mergeFrom(currentUrl)
 
         config.cookieProbeUrls.forEach(::mergeFrom)
@@ -2995,19 +3008,13 @@ class WebViewLoginActivity : AppCompatActivity() {
                 )
             }
             if (config.campus == EASToken.Campus.SHENZHEN) {
-                // 直连模式固定落直连 base：数据层的请求入口必须与本次 cookie 来源一致，
-                // 否则网关会话（SESSION）与 jw 会话（JSESSIONID/route）会互相覆盖。
                 putExtra(
                     "web_base_url",
-                    if (shenzhenDirectMode) {
-                        CampusUrls.SHENZHEN_DIRECT_BASE
-                    } else {
-                        WebLoginSuccessPolicy.shenzhenWebBaseUrl(
-                            host = Uri.parse(webView.url.orEmpty()).host,
-                            proxyBaseUrl = CampusUrls.SHENZHEN_PROXY_BASE,
-                            directBaseUrl = CampusUrls.SHENZHEN_DIRECT_BASE
-                        )
-                    }
+                    WebLoginSuccessPolicy.shenzhenWebBaseUrl(
+                        host = Uri.parse(webView.url.orEmpty()).host,
+                        proxyBaseUrl = CampusUrls.SHENZHEN_PROXY_BASE,
+                        directBaseUrl = CampusUrls.SHENZHEN_DIRECT_BASE
+                    )
                 )
             }
             if (!eelabToken.isNullOrBlank()) {
@@ -3082,14 +3089,15 @@ class WebViewLoginActivity : AppCompatActivity() {
     /**
      * aTrust 门户登录页只有一个「统一身份认证」按钮：勾选协议并点一次，才会跳到
      * `ids-hit-edu-cn-s.hitsz.edu.cn/authserver/login`。这里自动完成这一步，
-     * 让用户不必在 WebView 里手点；每张页面最多推进一次，失败仍可手动操作。
+     * 让用户不必在 WebView 里手点；每轮登录最多推进一次，失败仍可手动操作。
      */
     private fun autoAdvanceTrustPortalLogin(view: WebView, url: String) {
         // 直连模式走内置 SDK，不再代为推进 aTrust 门户的浏览器认证流程。
         if (shenzhenDirectMode) return
         if (view.url != url || !ShenzhenTrustPortalAutoLogin.shouldAutoLogin(url)) return
-        if (trustPortalAutoLoginPage == url) return
-        trustPortalAutoLoginPage = url
+        // 从 CAS 回到门户也不再自动点击。新一轮只能由用户发起。
+        if (trustPortalAutoLoginStarted) return
+        trustPortalAutoLoginStarted = true
         // 勾选协议后按钮的 disabled 是在下一个 tick 才解除的，单次注入必然撞上
         // 「按钮仍禁用」而放弃。给一个有界重试窗口，成功推进后自然离开本页。
         advanceTrustPortalLoginAttempt(view, url, shenzhenAutoAdvanceGeneration, attempt = 0)
@@ -3172,6 +3180,7 @@ private fun WebViewLoginScreen(
     onMfaSwitchMethod: () -> Unit,
     onMfaDismiss: () -> Unit,
     onBack: () -> Unit,
+    onRetry: (() -> Unit)?,
     onWebViewReady: (WebView) -> Unit,
 ) {
     Column(
@@ -3192,6 +3201,13 @@ private fun WebViewLoginScreen(
                             tint = MaterialTheme.colorScheme.onPrimary,
                             modifier = Modifier.rotate(180f)
                         )
+                    }
+                },
+                actions = {
+                    if (onRetry != null) {
+                        TextButton(onClick = onRetry) {
+                            Text(stringResource(R.string.atrust_login_error_retry), color = MaterialTheme.colorScheme.onPrimary)
+                        }
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(

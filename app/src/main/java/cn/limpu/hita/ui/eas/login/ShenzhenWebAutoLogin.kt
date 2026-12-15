@@ -11,6 +11,7 @@ internal object ShenzhenWebAutoLogin {
         if (value?.trim() == POSTGRAD) POSTGRAD else UNDERGRAD
 
     fun isProxyRoot(url: String, proxyBaseUrl: String): Boolean {
+        if (url.substringAfter('#', "").isNotBlank()) return false
         val normalizedUrl = url.substringBefore('#').substringBefore('?').trimEnd('/')
         return normalizedUrl.equals(proxyBaseUrl.trimEnd('/'), ignoreCase = true)
     }
@@ -23,12 +24,14 @@ internal object ShenzhenWebAutoLogin {
         val current = runCatching { URI(currentUrl) }.getOrNull() ?: return null
         val direct = runCatching { URI(directBaseUrl) }.getOrNull() ?: return null
         val proxy = runCatching { URI(proxyBaseUrl) }.getOrNull() ?: return null
-        val path = current.path.orEmpty().lowercase()
+        if (!current.scheme.equals("https", ignoreCase = true) || current.userInfo != null ||
+            current.port !in setOf(-1, 443) || WebLoginSuccessPolicy.isShenzhenChallenge(currentUrl)
+        ) return null
+        val path = current.path.orEmpty().trimEnd('/').lowercase()
+        if (path != "/authentication/require" && path != "/session/invalid") return null
         return when {
-            current.host.equals(direct.host, ignoreCase = true) &&
-                path.contains("/authentication/require") -> "${directBaseUrl.trimEnd('/')}/cas"
-            current.host.equals(proxy.host, ignoreCase = true) &&
-                path.contains("/session/invalid") -> "${proxyBaseUrl.trimEnd('/')}/cas"
+            current.host.equals(direct.host, ignoreCase = true) -> directBaseUrl.trimEnd('/') + "/cas"
+            current.host.equals(proxy.host, ignoreCase = true) -> proxyBaseUrl.trimEnd('/') + "/cas"
             else -> null
         }
     }

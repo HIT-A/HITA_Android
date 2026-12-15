@@ -79,7 +79,21 @@ internal object WebLoginSuccessPolicy {
         }
     }
 
-    fun isShenzhenAuthenticatedPage(url: String, cookies: Map<String, String>): Boolean {
+    fun isShenzhenAuthenticatedPage(url: String, cookies: Map<String, String>): Boolean =
+        isShenzhenLanding(url) && EASToken.hasShenzhenWebSessionCookies(cookies)
+
+    // 直连和代理可能同时留有上次登录的同名票据。只读实际落点所在域，当前路径优先。
+    fun shenzhenLandingProbes(url: String, probes: List<String>): List<String> {
+        if (!isShenzhenLanding(url)) return emptyList()
+        val current = URI(url)
+        return (listOf(url.substringBefore('#')) + probes.filter {
+            val probe = URI(it)
+            probe.host.equals(current.host, ignoreCase = true) && probe.scheme == "https" &&
+                probe.userInfo == null && probe.port in setOf(-1, 443)
+        }).distinct()
+    }
+
+    fun isShenzhenLanding(url: String): Boolean {
         val uri = runCatching { URI(url) }.getOrNull() ?: return false
         val host = uri.host.orEmpty().lowercase()
         val allowedHosts = setOf("jw.hitsz.edu.cn", "jw-hitsz-edu-cn.hitsz.edu.cn")
@@ -95,7 +109,7 @@ internal object WebLoginSuccessPolicy {
         ) {
             return false
         }
-        val isKnownAcademicPage = path.isBlank() || path == "/" ||
+        return path.isBlank() || path == "/" ||
             path.contains("authentication/main") ||
             // aTrust/CAS 验完票后 jw 会把代理地址回跳到 `/cas`，页面内容就是教务首页；
             // 不把它算作已登录，用户会停在一个不会再触发成功判定的页面上。
@@ -104,7 +118,6 @@ internal object WebLoginSuccessPolicy {
             path.contains("user/me") ||
             path.contains("xszykb") ||
             path.contains("xsxk")
-        return isKnownAcademicPage && EASToken.hasShenzhenWebSessionCookies(cookies)
     }
 
     /** 深圳 aTrust 信任门户的任意 /portal 页面。 */
@@ -154,12 +167,12 @@ internal object WebLoginSuccessPolicy {
         }
 
     /** 只有已知的门户首页可作为继续访问教务的信号。 */
-    fun isShenzhenTrustPortalConnected(url: String): Boolean {
+    fun isShenzhenTrustPortalConnected(url: String, allowIndex: Boolean = true): Boolean {
         if (!isShenzhenTrustPortal(url) || isShenzhenTrustPortalAuthPage(url)) return false
         val uri = runCatching { URI(url) }.getOrNull() ?: return false
         val route = uri.rawFragment.orEmpty().substringBefore('?').removePrefix("!").trimEnd('/').lowercase()
         return route in setOf("/service", "/user_info") ||
-            (route.isEmpty() && uri.path.orEmpty().trimEnd('/').lowercase() == "/portal/index")
+            (allowIndex && route.isEmpty() && uri.path.orEmpty().trimEnd('/').lowercase() == "/portal/index")
     }
 
     /**
