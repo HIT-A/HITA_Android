@@ -230,6 +230,10 @@ private fun EmptyClassroomScreen(
     val buildingsState by viewModel.buildingsLiveData.observeAsState()
     val result by viewModel.classroomLiveData.observeAsState()
     val classroomState = result.takeUnless { waitingForSelection }
+    val token by viewModel.easRepo.observeEasToken().observeAsState()
+    val benbu = token?.isBenbuCampus() == true
+    // Cached rooms arrive before the remote pages. Do not restart that query on a second tap.
+    val refreshingCache = benbu && classroomState?.fromCache == true && !classroomState.refreshFailed
     val structureState by viewModel.timetableStructureLiveData.observeAsState()
 
     Column(
@@ -259,8 +263,8 @@ private fun EmptyClassroomScreen(
             },
             actions = {
                 AcademicReloginButton(onRelogin)
-                IconButton(onClick = onRefresh) {
-                    if (isRefreshing) {
+                IconButton(onClick = onRefresh, enabled = !refreshingCache) {
+                    if (isRefreshing || refreshingCache) {
                         CircularProgressIndicator(
                             modifier = Modifier.size(22.dp),
                             strokeWidth = 2.dp,
@@ -287,8 +291,6 @@ private fun EmptyClassroomScreen(
             onPickTerm = onPickTerm,
             onPickWeek = onPickWeek
         )
-        val token by viewModel.easRepo.observeEasToken().observeAsState()
-        val benbu = token?.isBenbuCampus() == true
         // Apply the same order to cached and fresh data. Keep each room's own occupancy details.
         val classrooms = remember(classroomState, benbu) {
             val rooms = classroomState?.data.orEmpty()
@@ -296,7 +298,11 @@ private fun EmptyClassroomScreen(
         }
         if (benbu && classrooms.isNotEmpty()) {
             Text(
-                text = stringResource(R.string.empty_classroom_count, classrooms.size),
+                text = stringResource(
+                    if (classroomState?.fromCache == true) R.string.empty_classroom_cached_count
+                    else R.string.empty_classroom_count,
+                    classrooms.size
+                ),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 style = MaterialTheme.typography.bodySmall,
                 modifier = Modifier.padding(horizontal = 16.dp)

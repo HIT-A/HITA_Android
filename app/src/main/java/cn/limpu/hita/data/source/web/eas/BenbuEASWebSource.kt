@@ -821,7 +821,7 @@ class BenbuEASWebSource internal constructor(
         val classrooms = mutableListOf<ClassroomItem>()
         val pager = BenbuClassroomPager(endpoint)
         val previousRooms = mutableSetOf<Pair<String, Int>>()
-        var page: Pair<String, Int>? = null
+        var page: BenbuClassroomPager.Page? = null
         var remainingBytes = 8 * 1024 * 1024
         do {
             checkCancelled?.invoke()
@@ -837,7 +837,7 @@ class BenbuEASWebSource internal constructor(
                 .data("pageXiaoqu", "")
                 .data("pageLhdm", building.id)
                 .data("pageCddm", "")
-                .apply { if (current != null) data(current.first, current.second.toString()) }
+                .apply { if (current != null) data(current.fields) }
                 .maxBodySize(remainingBytes + 1)
                 .timeout(timeout)
                 .ignoreContentType(true)
@@ -853,7 +853,8 @@ class BenbuEASWebSource internal constructor(
             checkCancelled?.invoke()
             val document = response.parse()
             val rooms = BenbuClassroomParser.parse(document, checkCancelled)
-            val next = pager.nextPage(document, current?.second ?: 1, classrooms.size + rooms.size)
+            val number = current?.number ?: 1
+            val next = pager.nextPage(document, number, classrooms.size + rooms.size)
             if (current != null || next != null) {
                 // Identical names may occur within one table. A repeated slice across pages is unsafe to cache.
                 val keys = rooms.map { it.name to it.capacity }
@@ -862,7 +863,7 @@ class BenbuEASWebSource internal constructor(
                 }
                 previousRooms.addAll(keys)
             }
-            check(next == null || next.second <= 20) { "空教室分页超出上限，未能完整加载" }
+            check(next == null || next.number <= 20) { "空教室分页超出上限，未能完整加载" }
             classrooms.addAll(rooms)
             page = next
         } while (page != null)

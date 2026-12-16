@@ -81,6 +81,73 @@ class LegacyEmptyClassroomSuspendContractTest : LegacyEmptyClassroomContractHarn
     }
 
     @Test
+    fun benbuPostsTheWholeNumericPagerUntilTheEighthPageKeepingOriginalFilters() = runBlocking {
+        val names = (1..158).map { "正心$it" }
+        val chunks = names.chunked(20)
+        classroomResponse = { request ->
+            val fields = form(request)
+            val page = fields["pageNo"]?.toInt() ?: 1
+            if (page > 1 && (fields["pageSize"] != "20" || fields["pageCount"] != "8")) {
+                html(classroomHtml("<tr><th>场地</th></tr>", "<tr><th>节次</th></tr>"))
+            } else {
+                val pager = if (page == 1) """
+                    <form action="https://example.org/"><input name=pageSize value=80></form>
+                    <form method=post>
+                        <input type=hidden name=pageNo value="">
+                        <input type=hidden disabled name=pageSize value=100>
+                        <input type=hidden name=pageSize value=20>
+                        <input type=hidden name=pageCount value=8>
+                        <input type=hidden name=pageLhdm value=999>
+                        <input type=hidden name=unrelated value=42>
+                    </form>
+                """ else ""
+                html(classroomHtml(*chunks[page - 1].map { roomRow(it) }.toTypedArray()) + pager)
+            }
+        }
+
+        val state = benbuClassroomSource().queryEmptyClassroomOnce(
+            legacyToken(EASToken.Campus.BENBU), term, building(), listOf("16")
+        )
+
+        assertEquals(DataState.STATE.SUCCESS, state.state)
+        assertEquals(names, state.data?.map { it.name })
+        assertEquals(8, apiRequests.size)
+        assertClassroomRequest(apiRequests.first(), weihai = false, firstWeek = "16")
+        val filters = form(apiRequests.first())
+        apiRequests.drop(1).forEachIndexed { index, request ->
+            assertEquals(filters + mapOf(
+                "pageNo" to (index + 2).toString(), "pageSize" to "20", "pageCount" to "8"
+            ), form(request))
+            assertEquals(apiRequests.first().path, request.path)
+            assertLegacyCookies(request)
+        }
+    }
+
+    @Test
+    fun benbuRejectsAnEmptySecondPageOrChangedPagerWithoutPublishingTheFirstPage() = runBlocking {
+        val pager = "<input type=hidden name=pageNo value=1><input type=hidden name=pageSize value=2>" +
+            "<input type=hidden name=pageCount value=2>"
+        for (second in listOf(
+            classroomHtml("<tr><th>场地</th></tr>", "<tr><th>节次</th></tr>"),
+            classroomHtml(roomRow("103"), roomRow("104"), roomRow("105")),
+            classroomHtml(roomRow("103")) + pager.replace("pageSize value=2", "pageSize value=3"),
+            classroomHtml(roomRow("103")) + pager.replace("pageCount value=2", "pageCount value=3")
+        )) {
+            apiRequests.clear()
+            classroomResponse = { request ->
+                if (form(request)["pageNo"] == "2") html(second)
+                else html(classroomHtml(roomRow("101"), roomRow("102")) + pager)
+            }
+            val state = benbuClassroomSource().queryEmptyClassroomOnce(
+                legacyToken(EASToken.Campus.BENBU), term, building(), listOf("16")
+            )
+            assertEquals(DataState.STATE.FETCH_FAILED, state.state)
+            assertNull(state.data)
+            assertEquals(2, apiRequests.size)
+        }
+    }
+
+    @Test
     fun benbuCarriesTheDeclaredTotalAcrossPagesAndIgnoresPreviousNumbers() = runBlocking {
         classroomResponse = { request ->
             when (form(request)["pageNo"]) {

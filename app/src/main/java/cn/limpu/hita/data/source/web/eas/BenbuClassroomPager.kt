@@ -4,22 +4,40 @@ import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
 import java.net.URI
 
-/** A single query owns its page numbers and totals. Only a numeric field goes back to queryKjs. */
+/** One pager per query. Only allowlisted numeric pagination fields can be sent back to queryKjs. */
 internal class BenbuClassroomPager(endpoint: String) {
+    data class Page(val number: Int, val fields: Map<String, String>)
+
     private val base = URI(endpoint)
     private var pageKey: String? = null
     private var totalRows: Int? = null
     private var totalPages: Int? = null
+    private var pageSize: Int? = null
+    private var formPageCount: Int? = null
 
-    fun nextPage(doc: Document, current: Int, loaded: Int): Pair<String, Int>? {
+    fun nextPage(doc: Document, current: Int, loaded: Int): Page? {
         val inputs = doc.select("input[name]").filter { !it.hasAttr("disabled") && localForm(it) }
-        val hiddenKey = inputs.firstOrNull { it.attr("name") in pageKeys && it.attr("type") == "hidden" }
-            ?.attr("name")
+        val hiddenPage = inputs.firstOrNull { it.attr("name") in pageKeys && it.attr("type") == "hidden" }
+        val hiddenKey = hiddenPage?.attr("name")
+        // queryKjs submits pageNo, pageSize and pageCount together. Later responses can omit the controls.
+        if (hiddenPage != null) {
+            val form = hiddenPage.closest("form")
+            val fields = inputs.filter { it.closest("form") === form }
+            fields.number("pageSize")?.takeIf { it in 1..500 }?.let { size ->
+                check(pageSize == null || pageSize == size) { INCOMPLETE }
+                pageSize = size
+            }
+            fields.number("pageCount")?.takeIf { it > 0 }?.let { count ->
+                check(formPageCount == null || formPageCount == count) { INCOMPLETE }
+                formPageCount = count
+            }
+        }
         val text = doc.body().text()
         val rows = rowCount.find(text)?.groupValues?.get(1)?.toIntOrNull()
             ?: inputs.number("totalCount", "totalRows", "totalRecords")
         val pages = pageCount.find(text)?.groupValues?.get(1)?.toIntOrNull()
             ?: inputs.number("totalPage", "totalPages", "pageCount")
+        if (formPageCount != null && pages != null) check(formPageCount == pages) { INCOMPLETE }
         if (rows != null) {
             check(totalRows == null || totalRows == rows) { INCOMPLETE }
             totalRows = rows
@@ -35,6 +53,14 @@ internal class BenbuClassroomPager(endpoint: String) {
         val pagesLeft = totalPages?.let {
             check(current <= it || it == 0 && loaded == 0 && current == 1) { INCOMPLETE }
             current < it
+        }
+
+        // A full page is required before the last one, even when the server omits totalRows.
+        pageSize?.let { size ->
+            if (pagesLeft == true) check(loaded == current * size) { INCOMPLETE }
+            if (pagesLeft == false && current > 1) {
+                check(loaded in ((current - 1) * size + 1)..(current * size)) { INCOMPLETE }
+            }
         }
 
         var explicitKey: String? = null
@@ -82,11 +108,16 @@ internal class BenbuClassroomPager(endpoint: String) {
         check(rowsLeft != false && pagesLeft != false) { INCOMPLETE }
         val key = explicitKey ?: hiddenKey ?: pageKey ?: "pageNum"
         pageKey = key
-        return key to (current + 1)
+        val number = current + 1
+        return Page(number, buildMap {
+            put(key, number.toString())
+            pageSize?.let { put("pageSize", it.toString()) }
+            formPageCount?.let { put("pageCount", it.toString()) }
+        })
     }
 
     private fun List<Element>.number(vararg keys: String) =
-        firstOrNull { it.attr("name") in keys }?.attr("value")?.toIntOrNull()
+        firstOrNull { it.attr("name") in keys }?.attr("value")?.trim()?.toIntOrNull()
 
     private fun localForm(control: Element): Boolean {
         val action = control.attr("formaction").ifBlank { control.closest("form")?.attr("action").orEmpty() }
