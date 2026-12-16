@@ -602,6 +602,7 @@ class EASRepository @Inject internal constructor(
         session: EasQuerySession = captureQuerySession(),
         useCache: Boolean = true,
         kind: TermQueryKind = TermQueryKind.ACADEMIC,
+        showCachedTerms: Boolean = true,
     ): TermQueryRequest {
         val cache = TermQueryCache(scoreCacheDao)
         val owner = session.ownerKey
@@ -610,7 +611,7 @@ class EASRepository @Inject internal constructor(
             begin = { queryCoordinator.begin(owner) },
             prepareCache = { owner != null && queryCoordinator.cleanOwnerSync(owner, scoreCacheDao) },
             cacheIsReady = { owner != null && !queryCoordinator.hasPendingCleanup(owner) },
-            readCache = { owner?.let(cache::read).orEmpty() },
+            readCache = { if (showCachedTerms) owner?.let(cache::read).orEmpty() else emptyList() },
             saveCache = { terms, canReplace -> if (owner != null) cache.save(owner, terms, canReplace) },
             queryRemote = {
                 when (kind) {

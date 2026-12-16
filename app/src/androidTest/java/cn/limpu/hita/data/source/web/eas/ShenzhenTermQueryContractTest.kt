@@ -51,12 +51,16 @@ class ShenzhenTermQueryContractTest : TermQueryContractHarness() {
     }
 
     @Test
-    fun expiredBearerWithoutWebSessionRequiresLogin() {
-        listOf(401, 403).forEach { status ->
-            apiResponse = { json("""{"code":$status}""", status) }
-            assertEquals(DataState.STATE.NOT_LOGGED_IN, awaitState { source.getAllTerms(apiToken()) }.state)
+    fun expiredBearerRequiresLoginButForbiddenDoesNotResubmitCredentials() {
+        apiResponse = { json("""{"code":401}""", 401) }
+        assertEquals(DataState.STATE.NOT_LOGGED_IN, awaitState { source.getAllTerms(apiToken()) }.state)
+        for (status in listOf(403, 200)) {
+            apiResponse = { json("""{"code":403}""", status) }
+            val denied = awaitState { source.getAllTerms(apiToken()) }
+            assertEquals(DataState.STATE.NOT_AVAILABLE, denied.state)
+            assertTrue(denied.message.orEmpty().contains("403"))
         }
-        assertEquals(2, apiRequests.size)
+        assertEquals(listOf(API_TERMS, API_TERMS, API_TERMS), apiRequests.map { it.path })
         assertTrue(webRequests.isEmpty())
     }
 

@@ -153,7 +153,9 @@ internal class EASTimetableImportRepository(
                         }
                         currentCoroutineContext().ensureActive()
                         session.ensureCurrent()
-                        PreparedResult.Ready(courses, meta)
+                        PreparedResult.Ready(courses, meta, timetableState.message.takeIf {
+                            session.campus == EASToken.Campus.SHENZHEN
+                        })
                     } ?: return@withContext DataState(DataState.STATE.FETCH_FAILED, "导入超时，请重试")
                     if (prepared is PreparedResult.Failed) return@withContext prepared.state
                     val remote = prepared as PreparedResult.Ready
@@ -219,7 +221,7 @@ internal class EASTimetableImportRepository(
                                     runCatching { autoGroupImportedTimetable(data.timetable.id) }
                                         .onFailure { LogUtils.e("import: auto-group failed", it) }
                                 }
-                                DataState(true, DataState.STATE.SUCCESS)
+                                DataState(true, DataState.STATE.SUCCESS).apply { message = remote.notice }
                             }
                         }
                     }
@@ -236,7 +238,7 @@ internal class EASTimetableImportRepository(
     }
 
     private sealed interface PreparedResult {
-        data class Ready(val courses: List<CourseItem>, val meta: SelectedSubjectMeta) : PreparedResult
+        data class Ready(val courses: List<CourseItem>, val meta: SelectedSubjectMeta, val notice: String?) : PreparedResult
         data class Failed(val state: DataState<Boolean>) : PreparedResult
     }
 

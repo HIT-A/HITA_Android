@@ -104,6 +104,8 @@ class ShenzhenExamQueryContractTest : ExamQueryContractHarness() {
             apiResponse = { request ->
                 if (request.path.orEmpty().endsWith("/authentication/ldap")) {
                     json(org.json.JSONObject(profile).put("access_token", "local").toString())
+                } else if (request.path.orEmpty().endsWith("/app/commapp/queryxnxqlist")) {
+                    json("""{"code":200,"content":[]}""")
                 } else json("{}")
             }
             assertEquals(expected, awaitState { source.login("sample", "local-test-only", null) }.data?.stutype)

@@ -159,6 +159,75 @@ class ShenzhenWebAcademicParserTest {
     }
 
     @Test
+    fun webDisplayTextRecoversMissingFieldsWithoutGuessingFromGridPosition() {
+        val courses = ShenzhenWebAcademicParser.parseTimetable(
+            """[
+                {"KEY":"xq1_jc1","ZC":"00000000","SKSJ":"&nbsp;"},
+                {"KEY":"xq3_jc3","RWH":"T1","SKSJ":"数据结构<br>[1,2,4周][B101]<br>第5-6节"},
+                {"XQJ":4.0,"KSJC":3.0,"JSJC":4.0,"ZC":"第1-4周(双)","KCMC":"数学"}
+            ]""", emptyList()
+        )!!
+        assertEquals(2, courses.size)
+        assertEquals(listOf(1, 2, 4), courses[0].weeks)
+        assertEquals(listOf(3, 5, 2), listOf(courses[0].dow, courses[0].begin, courses[0].last))
+        assertEquals(listOf(2, 4), courses[1].weeks)
+    }
+
+    @Test
+    fun ambiguousWebRowsFailAsAWholeAndReportOnlyTheFieldAndRow() {
+        val valid = """{"XQJ":1,"KSJC":1,"JSJC":2,"ZC":"1","SKSJ":"课程"}"""
+        for (detail in listOf(
+            """{"XQJ":2,"KSJC":3,"SKSJ":"隐私字段<br>[2周]<br>第5-6节"}""",
+            """{"XQJ":2,"KSJC":3,"JSJC":4,"SKSJ":"隐私字段<br>[2周][3周]"}""",
+            """{"XQJ":2,"KSJC":3,"JSJC":4,"ZC":"4-1","SKSJ":"隐私字段<br>[2周]"}""",
+        )) {
+            var reason = ""
+            assertNull(ShenzhenWebAcademicParser.parseTimetable("[$valid,$detail]", emptyList()) { reason = it })
+            assertTrue(reason.startsWith("第2行") && "隐私字段" !in reason)
+        }
+        assertNull(ShenzhenWebAcademicParser.parseTimetable("<html>maintenance</html>", emptyList()))
+        assertNull(ShenzhenWebAcademicParser.parseTimetable("""{"code":500}""", emptyList()))
+    }
+
+    @Test
+    fun trailingTextDoesNotInvalidate47CoursesButMissingPeriodsOnAssignedTasksStillFail() {
+        val rows = (1..47).joinToString(",") { id ->
+            """{"RWH":"T$id","XQJ":1,"KSJC":3,"JSJC":4,"ZC":"2","SKSJ":"课程"}"""
+        }
+        val footer = """{"KEY":"bz","SKSJ":"课程以学院安排为准"}"""
+        assertEquals(47, ShenzhenWebAcademicParser.parseTimetable("[$rows,$footer]", emptyList())?.size)
+        val assigned = """{"RWH":"T48","SKSJ":"未提供节次","ZC":"1-6","KEY":"xq4_jc1"}"""
+        var reason = ""
+        assertNull(ShenzhenWebAcademicParser.parseTimetable("[$rows,$assigned]", emptyList()) { reason = it })
+        assertTrue(reason.startsWith("第48行节次不完整"))
+        val grouped = """{"RWH":"T48","SKSJ":"课程<br>[2周][5-6节][A100]","KEY":"xq4_jc3"}"""
+        val extra = ShenzhenWebAcademicParser.parseTimetable("[$rows,$grouped]", emptyList())!!.last()
+        assertEquals(5, extra.begin)
+        assertEquals(2, extra.last)
+    }
+
+    @Test
+    fun untimedTaskAtRow48IsReportedButEveryPartiallyScheduledTaskStillBlocksReplacement() {
+        val rows = (1..47).joinToString(",") { id ->
+            """{"RWH":"T$id","XQJ":1,"KSJC":1,"JSJC":2,"ZC":"1-3","SKSJ":"课程"}"""
+        }
+        val untimed = """{"RWH":"T48","KCDM":"CS1001","SKSJ":"课程","KSJC":null,"JSJC":"","ZC":null}"""
+        var count = 0
+        val courses = ShenzhenWebAcademicParser.parseTimetable(
+            "[$rows,$untimed]", emptyList(), onUnscheduled = { count++ }
+        )
+        assertEquals(47, courses?.size)
+        assertEquals(1, count)
+        for ((field, value) in mapOf(
+            "XQJ" to "1", "KEY" to "xq1_jc1", "ZC" to "2",
+            "KSJC" to "1", "JSJC" to "2", "SKSJ" to "课程<br>第1-2节",
+        )) {
+            val partial = """{"RWH":"T48","KCMC":"课程","$field":"$value"}"""
+            assertNull(ShenzhenWebAcademicParser.parseTimetable("[$rows,$partial]", emptyList()))
+        }
+    }
+
+    @Test
     fun notesAndBlankCellsAreSkippedAndDistinctCodesSurvive() {
         val courses = ShenzhenWebAcademicParser.parseTimetable(
             """[

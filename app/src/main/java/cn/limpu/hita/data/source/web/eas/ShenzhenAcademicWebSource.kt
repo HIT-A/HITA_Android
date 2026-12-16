@@ -166,13 +166,18 @@ internal class ShenzhenAcademicWebSource(
         val studentType = token.getStudentType()
         return try {
             checkCancelled?.invoke()
-            val resp = authedFormPost(token, "/app/commapp/queryxnxqlist", emptyMap())
+            val resp = authedFormPost(token, ShenzhenImportApi.TERMS, emptyMap())
             checkCancelled?.invoke()
+            if (ShenzhenImportApi.forbidden(resp)) {
+                if (canUseWeb) return requestShenzhenWebTerms(token, true, studentType, checkCancelled)
+                return DataState(DataState.STATE.NOT_AVAILABLE, ShenzhenImportApi.DENIED)
+            }
             if (isAuthExpiredResponse(resp)) {
                 // A successful Web login can coexist with an expired API bearer.
                 if (canUseWeb) return requestShenzhenWebTerms(token, true, studentType, checkCancelled)
                 return DataState(DataState.STATE.NOT_LOGGED_IN)
             }
+            // 旧接口偶尔用非 2xx 携带可读的学期列表。只有新登录校验要求 HTTP 成功。
             val content = JsonUtils.getJsonObject(resp.body())?.optJSONArray("content")
                 ?: return DataState(if (token.isLogin()) DataState.STATE.FETCH_FAILED else DataState.STATE.NOT_LOGGED_IN)
             for (i in 0 until content.length()) {

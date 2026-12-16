@@ -184,6 +184,7 @@ class EASWebSource internal constructor(
         rolecode: String,
         apiBase: String = hostName,
         omitMissingAuth: Boolean = false,
+        verifyNewLogin: Boolean = false,
         checkCancelled: () -> Unit = {},
         configure: (Connection) -> Unit,
     ): Connection.Response {
@@ -202,7 +203,17 @@ class EASWebSource internal constructor(
                 .also(configure)
                 .execute()
             checkCancelled()
-            if (!isAuthExpiredResponse(response)) {
+            val expired = isAuthExpiredResponse(response)
+            // 深圳本研可能发放了令牌却拒绝业务访问。403 不能靠重复提交密码修复。
+            if (expired && (path == ShenzhenImportApi.TERMS || path == ShenzhenImportApi.WEEK) &&
+                ShenzhenImportApi.forbidden(response)
+            ) {
+                synchronized(token) {
+                    if (token.accessToken == bearer) token.shenzhenApiRejected = true
+                }
+                return response
+            }
+            if (!expired) {
                 if (response.statusCode() in 200..299 && response.cookies().isNotEmpty()) {
                     synchronized(token) {
                         if (token.accessToken == bearer && !token.shenzhenApiRejected) {
@@ -210,12 +221,15 @@ class EASWebSource internal constructor(
                             response.cookies().forEach { (key, value) ->
                                 if (previous[key] == sent[key] && value.isNotBlank()) token.cookies[key] = value
                             }
-                            if (token.cookies != previous) onApiSessionChanged?.invoke(token, bearer, previous)
+                            if (!verifyNewLogin && token.cookies != previous) {
+                                onApiSessionChanged?.invoke(token, bearer, previous)
+                            }
                         }
                     }
                 }
                 return response
             }
+            if (verifyNewLogin) return response
             val retry = synchronized(token) {
                 when {
                     token.shenzhenApiRejected -> false
@@ -612,6 +626,19 @@ class EASWebSource internal constructor(
                     res.postValue(DataState(DataState.STATE.FETCH_FAILED, "登录失败"))
                     return@Thread
                 }
+                // 只验证刚获取的本研凭据，不能用旧密码或已有网页会话代替本次验证。
+                val probe = try {
+                    apiPost(token, ShenzhenImportApi.TERMS, "06", verifyNewLogin = true) {}
+                } catch (_: java.io.IOException) {
+                    res.postValue(DataState(DataState.STATE.FETCH_FAILED, "本研学期验证未完成，请检查网络后重试"))
+                    return@Thread
+                }
+                if (!ShenzhenImportApi.hasTerms(probe) || isAuthExpiredResponse(probe)) {
+                    val message = if (ShenzhenImportApi.forbidden(probe)) ShenzhenImportApi.DENIED
+                        else "未能验证本研学期数据，请稍后重试或使用深圳网页登录"
+                    res.postValue(DataState(DataState.STATE.FETCH_FAILED, message))
+                    return@Thread
+                }
                 res.postValue(DataState(token, DataState.STATE.SUCCESS))
             } catch (e: Exception) {
                 LogUtils.e("login: failed, error=${e.message}", e)
@@ -701,15 +728,20 @@ class EASWebSource internal constructor(
                     res.postValue(DataState(Pair(enriched != null, enriched ?: token)))
                     return@Thread
                 }
-                val resp = authedFormPost(token, "/app/commapp/queryxnxqlist")
+                val resp = authedFormPost(token, ShenzhenImportApi.TERMS)
                 if (ShenzhenCoreDataSourcePolicy.shouldUseWebFallback(token)) {
                     val enriched = fetchShenzhenWebPersonalInfo(token)
                     res.postValue(DataState(Pair(enriched != null, enriched ?: token)))
                     return@Thread
                 }
-                val jo = JsonUtils.getJsonObject(resp.body())
-                val valid = jo?.optInt("code", -1) == 200
-                res.postValue(DataState(Pair(valid, token)))
+                val result = when {
+                    ShenzhenImportApi.forbidden(resp) ->
+                        DataState<Pair<Boolean, EASToken>>(DataState.STATE.FETCH_FAILED, ShenzhenImportApi.DENIED)
+                    isAuthExpiredResponse(resp) -> DataState(Pair(false, token))
+                    ShenzhenImportApi.hasTerms(resp, allowStatusOnly = true) -> DataState(Pair(true, token))
+                    else -> DataState(DataState.STATE.FETCH_FAILED)
+                }
+                res.postValue(result)
             } catch (e: Exception) {
                 res.postValue(DataState(DataState.STATE.FETCH_FAILED))
             }

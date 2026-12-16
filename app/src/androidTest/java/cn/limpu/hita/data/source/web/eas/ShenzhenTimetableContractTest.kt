@@ -280,6 +280,53 @@ class ShenzhenTimetableContractTest {
     }
 
     @Test
+    fun forbiddenApiUsesOnlyVerifiedWebRouteOrOffersManualRecovery() {
+        apiResponse = { json("""{"code":403}""", 403) }
+        val rejected = awaitState { source.getTimetableOfTerm(term, apiToken()) }
+        assertEquals(DataState.STATE.NOT_AVAILABLE, rejected.state)
+        assertEquals(1, apiRequests.size)
+        assertTrue(webRequests.isEmpty())
+        webResponse = { request ->
+            when (request.path) {
+                "/xszykb/queryxszykbzong" -> json(
+                    """[{"KEY":"xq3_jc3","SKSJ":"课程<br>[2,4周]<br>第5-6节"}]"""
+                )
+                SELECTED_PATH -> json("[]")
+                else -> unexpected("Web", request)
+            }
+        }
+        val token = apiToken().apply { webCookies["SESSION"] = "local-web-session" }
+        val course = success { source.getTimetableOfTerm(term, token) }.single()
+        assertEquals(listOf(2, 4), course.weeks)
+        assertEquals(5, course.begin)
+        assertEquals(2, apiRequests.size)
+        assertTrue(webRequests.none { it.getHeader("authorization") != null })
+    }
+
+    @Test
+    fun forbiddenApiFollowedByWebRowsWithoutAnyTimeKeepsScheduledRowsAndProtectsExistingTable() {
+        apiResponse = { json("""{"code":403}""", 403) }
+        val untimed = JSONObject("""{"RWH":"T48","SKSJ":"实践课程","KSJC":null,"JSJC":null}""")
+        var body = JSONArray(fixture("web-timetable.json")).put(untimed).toString()
+        webResponse = { request ->
+            when (request.path) {
+                "/xszykb/queryxszykbzong" -> json(body)
+                SELECTED_PATH -> json(fixture("selected.json"))
+                else -> unexpected("Web", request)
+            }
+        }
+        val token = apiToken().apply { webCookies["SESSION"] = "local-web-session" }
+        val imported = awaitState { source.getTimetableOfTerm(term, token) }
+        assertEquals(DataState.STATE.SUCCESS, imported.state)
+        assertEquals(listOf(1, 2, 4), imported.data?.single()?.weeks)
+        assertTrue(imported.message.orEmpty().contains("1 条记录未排时间"))
+        body = JSONArray().put(untimed).toString()
+        val refused = awaitState { source.getTimetableOfTerm(term, token) }
+        assertEquals(DataState.STATE.FETCH_FAILED, refused.state)
+        assertEquals(null, refused.data)
+    }
+
+    @Test
     fun expiredAppSessionUsesAvailableWebSessionThroughoutImport() {
         apiResponse = { json("""{"code":401}""", 401) }
         webResponse = { request ->

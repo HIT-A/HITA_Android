@@ -81,8 +81,22 @@ internal object ShenzhenWebAcademicParser {
         }.toMutableList()
     }
 
-    fun parseTimetable(body: String, subjects: List<TermSubject>): List<CourseItem>? {
-        val parsed = parse(body) ?: return null
+    fun parseTimetable(
+        body: String,
+        subjects: List<TermSubject>,
+        onUnscheduled: () -> Unit = {},
+        onInvalid: (String) -> Unit = {},
+    ): List<CourseItem>? {
+        fun reject(reason: String): List<CourseItem>? {
+            onInvalid(reason)
+            return null
+        }
+        val parsed = parse(body.trimStart('\uFEFF', ' ', '\n', '\r', '\t')) ?: return reject("网页未返回课表数据")
+        if (!parsed.isJsonObject && !parsed.isJsonArray) return reject("网页响应格式异常")
+        val rows = rowsElement(parsed)
+        if (parsed.isJsonObject && rows.size() == 0 &&
+            parsed.asJsonObject.entrySet().none { it.key in setOf("data", "rows", "list", "content", "result", "resultData") && it.value.isJsonArray }
+        ) return reject("网页没有返回课程列表")
         val metadata = subjects.flatMap { subject ->
             listOfNotNull(
                 subject.key?.takeIf { it.isNotBlank() }?.let { it to subject },
@@ -96,8 +110,9 @@ internal object ShenzhenWebAcademicParser {
             val weekday: Int, val begin: Int, val end: Int, val notes: String?,
         )
         val courses = linkedMapOf<Arrangement, CourseItem>()
-        rowsElement(parsed).forEach { element ->
-            val row = element.takeIf { it.isJsonObject }?.asJsonObject ?: return null
+        rows.forEachIndexed { index, element ->
+            val line = "第${index + 1}行"
+            val row = element.takeIf { it.isJsonObject }?.asJsonObject ?: return reject("${line}不是课程记录")
             val task = first(row, "RWH", "rwh")
             val detailLines = scheduleLines(first(row, "SKSJ", "sksj"))
             val detailName = detailLines.firstOrNull()
@@ -109,23 +124,49 @@ internal object ShenzhenWebAcademicParser {
                 ?: meta?.name?.takeIf { it.isNotBlank() }
                 ?: first(row, "KCMC", "kcmc").ifBlank { detailName }
             val weekText = first(row, "ZC", "zc")
-            // 空白格与说明不占课次。真实排课缺字段时不能把其余行作为完整课表交给覆盖导入。
+            val beginText = first(row, "KSJC", "ksjc")
+            val endText = first(row, "JSJC", "jsjc")
+            val weekday = timetableWeekday(row)
+            val gridKey = first(row, "KEY", "key")
+            val bracketValues = detailLines.flatMap { lineText ->
+                Regex("[\\[【]([^\\]】]+)[\\]】]").findAll(lineText).map { it.groupValues[1].trim() }.toList()
+            }
+            val descriptions = bracketValues + detailLines
+            val period = descriptions.mapNotNull { periodLine.matchEntire(it)?.groupValues }
+                .map { it[1].toInt() to (it[2].toIntOrNull() ?: it[1].toInt()) }.distinct().singleOrNull()
+            val begin = if (beginText.isBlank()) period?.first else periodNumber(beginText)
+            val end = if (endText.isBlank()) period?.second else periodNumber(endText)
+            val noPeriods = beginText in emptyPeriod && endText in emptyPeriod && period == null
+            val noWeeks = (weekText.isBlank() || weekText.all { it == '0' }) && descriptions.none { looksLikeWeeks(it) }
+            val noIdentity = task.isBlank() && code == null
+            val note = detailName?.substringBefore('：')?.substringBefore(':')?.trim()
+            if (noIdentity && (note == "备注" || note == "说明")) return@forEachIndexed
+            // 总课表也含有课号但完全未排时间的记录，不能生成课次或阻断其它课程。
+            // 只要有星期、网格、周次或节次线索，就继续按真实课次严格校验。
+            if (noPeriods && noWeeks && weekday == null && !keyedPeriod(gridKey) &&
+                first(row, "XQJ", "xqj") in emptyPeriod && descriptions.none { "节" in it || "星期" in it }
+            ) {
+                if (!noIdentity || first(row, "KCMC", "kcmc").isNotBlank()) onUnscheduled()
+                return@forEachIndexed
+            }
             if (rawName == null) {
-                if (task.isBlank() && code == null && weekText.isBlank()) return@forEach
-                return null
+                if (noIdentity && noWeeks) return@forEachIndexed
+                return reject("${line}缺少课程名称")
             }
-            when (rawName.substringBefore('：').substringBefore(':').trim()) {
-                "备注", "说明" -> return@forEach
+            if (begin == null || end == null || begin <= 0 || end < begin ||
+                ((beginText.isBlank() || endText.isBlank()) && (begin != period?.first || end != period?.second))
+            ) {
+                return reject("${line}节次不完整")
             }
-            val begin = first(row, "KSJC", "ksjc").toIntOrNull() ?: return null
-            val end = first(row, "JSJC", "jsjc").toIntOrNull() ?: return null
-            val weekday = timetableWeekday(row) ?: return null
-            val weeks = parseWeeks(weekText)
-            if (begin <= 0 || end < begin || weeks.isEmpty()) return null
+            if (weekday == null) return reject("${line}星期无效")
+            val weeks = if (weekText.isNotBlank()) {
+                parseWeeks(weekText)
+            } else {
+                descriptions.filter { it.contains("周") }
+                    .map(::parseWeeks).filter { it.isNotEmpty() }.distinct().singleOrNull().orEmpty()
+            }
+            if (weeks.isEmpty()) return reject("${line}周次无效")
 
-            val bracketValues = detailLines.flatMap { line ->
-                Regex("[\\[【]([^\\]】]+)[\\]】]").findAll(line).map { it.groupValues[1].trim() }.toList()
-            }
             val arrangementTeacher = if (rawName.startsWith("【实验】")) {
                 null
             } else {
@@ -330,8 +371,14 @@ internal object ShenzhenWebAcademicParser {
         .map { Jsoup.parse(it).text().trim() }
         .filter(String::isNotBlank)
 
+    private fun keyedPeriod(key: String) = key.contains("_jc", ignoreCase = true)
+    private val emptyPeriod = setOf("", "0", "0.0")
+    private val periodLine = Regex("""第?\s*(\d{1,2})(?:\s*[-－–—~～至到]\s*(\d{1,2}))?\s*节""")
+    private fun periodNumber(raw: String): Int? =
+        raw.substringBefore('.').toIntOrNull()?.takeIf { raw.substringAfter('.', "").all { digit -> digit == '0' } }
+
     private fun timetableWeekday(row: JsonObject): Int? {
-        first(row, "XQJ", "xqj").toIntOrNull()?.takeIf { it in 1..7 }?.let { return it }
+        periodNumber(first(row, "XQJ", "xqj"))?.takeIf { it in 1..7 }?.let { return it }
         return Regex("(?i)^xq(\\d+)_jc").find(first(row, "KEY", "key"))
             ?.groupValues?.getOrNull(1)?.toIntOrNull()?.takeIf { it in 1..7 }
     }

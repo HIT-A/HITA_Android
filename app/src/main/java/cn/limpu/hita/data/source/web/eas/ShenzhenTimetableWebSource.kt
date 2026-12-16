@@ -82,9 +82,9 @@ internal class ShenzhenTimetableWebSource(
                 firstDayOfWeek = Calendar.MONDAY
                 set(date.year, date.monthValue - 1, date.dayOfMonth)
             })
-        } catch (_: ApiSessionExpired) {
+        } catch (expired: ApiSessionExpired) {
             return if (token.hasShenzhenWebSession()) requestCoursePlanningStartDate(token, term)
-            else DataState(DataState.STATE.NOT_LOGGED_IN)
+            else expired.failure()
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (e: Exception) {
@@ -407,13 +407,19 @@ internal class ShenzhenTimetableWebSource(
         }
     }
 
-    private class ApiSessionExpired : Exception()
+    private class ApiSessionExpired(val forbidden: Boolean) : Exception() {
+        fun <T> failure(): DataState<T> = if (forbidden) {
+            DataState(DataState.STATE.NOT_AVAILABLE, ShenzhenImportApi.DENIED)
+        } else DataState(DataState.STATE.NOT_LOGGED_IN)
+    }
 
     private suspend fun weekContent(token: EASToken, term: TermItem, week: Int): org.json.JSONArray {
         val body = """{"xn":"${term.yearCode}","xq":"${term.termCode}","zc":"$week","type":"json"}"""
         suspend fun fetch(): Connection.Response {
-            val response = checkedJsonPost(token, "/app/Kbcx/query", body, "06")
-            if (token.shenzhenApiRejected) throw ApiSessionExpired()
+            val response = checkedJsonPost(token, ShenzhenImportApi.WEEK, body, "06")
+            if (token.shenzhenApiRejected && isJwAuthenticationExpired(response)) {
+                throw ApiSessionExpired(forbidden = ShenzhenImportApi.forbidden(response))
+            }
             return response
         }
         val first = try {
@@ -542,9 +548,9 @@ internal class ShenzhenTimetableWebSource(
             } else {
                 return DataState(mergedAdjacent, DataState.STATE.SUCCESS)
             }
-        } catch (_: ApiSessionExpired) {
+        } catch (expired: ApiSessionExpired) {
             return if (token.hasShenzhenWebSession()) requestWebTimetable(token, term, studentType)
-            else DataState(DataState.STATE.NOT_LOGGED_IN)
+            else expired.failure()
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (e: Exception) {
@@ -573,11 +579,19 @@ internal class ShenzhenTimetableWebSource(
                 currentCoroutineContext().ensureActive()
                 emptyList()
             }
-            val courses = ShenzhenWebAcademicParser.parseTimetable(timetableResponse.body(), subjects)
+            var reason = "无法识别课程记录"
+            var unscheduled = 0
+            val courses = ShenzhenWebAcademicParser.parseTimetable(
+                timetableResponse.body(), subjects, onUnscheduled = { unscheduled++ }, onInvalid = { reason = it }
+            )
             if (courses == null) {
-                return DataState(DataState.STATE.FETCH_FAILED, "个人课表解析失败")
-            } else {
-                return DataState(courses, DataState.STATE.SUCCESS)
+                return DataState(DataState.STATE.FETCH_FAILED, "个人课表解析失败，$reason。原课表已保留。")
+            }
+            if (unscheduled > 0 && courses.isEmpty()) {
+                return DataState(DataState.STATE.FETCH_FAILED, "本学期暂无已排时间的课程，原课表已保留。")
+            }
+            return DataState(courses, DataState.STATE.SUCCESS).apply {
+                if (unscheduled > 0) message = "有 $unscheduled 条记录未排时间，未加入课表"
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -1196,9 +1210,9 @@ internal class ShenzhenTimetableWebSource(
                 filled
             }
             return DataState(result)
-        } catch (_: ApiSessionExpired) {
+        } catch (expired: ApiSessionExpired) {
             return if (token.hasShenzhenWebSession()) requestWebSchedule(token, term, token.getStudentType())
-            else DataState(DataState.STATE.NOT_LOGGED_IN)
+            else expired.failure()
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (e: Exception) {
