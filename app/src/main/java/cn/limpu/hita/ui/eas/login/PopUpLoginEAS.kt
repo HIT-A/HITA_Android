@@ -422,6 +422,7 @@ private fun LoginEASScreen(
         onLoadingChange(false)
         view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
         if (result.state == DataState.STATE.SUCCESS && result.data == true) {
+            result.message?.let { Toast.makeText(view.context, it, Toast.LENGTH_LONG).show() }
             onSuccess()
         } else {
             Toast.makeText(

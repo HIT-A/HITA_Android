@@ -284,6 +284,7 @@ class ShenzhenTimetableContractTest {
         apiResponse = { json("""{"code":403}""", 403) }
         val rejected = awaitState { source.getTimetableOfTerm(term, apiToken()) }
         assertEquals(DataState.STATE.NOT_AVAILABLE, rejected.state)
+        assertEquals(ShenzhenImportApi.WEEK_DENIED, rejected.message)
         assertEquals(1, apiRequests.size)
         assertTrue(webRequests.isEmpty())
         webResponse = { request ->

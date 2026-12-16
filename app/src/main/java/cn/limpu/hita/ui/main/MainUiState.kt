@@ -28,6 +28,7 @@ internal data class MainUiState(
 
 /** A bitmap belongs to the Activity's image loader, never the retained ViewModel. */
 internal data class MainWallpaperState(
+    val crop: WallpaperCrop = WallpaperCrop(),
     val bitmap: Bitmap? = null,
     val visible: Boolean = false,
     val scrimOpacity: Int = 0,

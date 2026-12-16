@@ -71,7 +71,7 @@ class ShenzhenTermQueryContractTest : TermQueryContractHarness() {
             apiResponse = { json("""{"code":403}""", status) }
             val denied = awaitState { source.getAllTerms(apiToken()) }
             assertEquals(DataState.STATE.NOT_AVAILABLE, denied.state)
-            assertTrue(denied.message.orEmpty().contains("403"))
+            assertEquals(ShenzhenImportApi.TERMS_DENIED, denied.message)
         }
         assertEquals(listOf(API_TERMS, API_TERMS, API_TERMS), apiRequests.map { it.path })
         assertTrue(webRequests.isEmpty())

@@ -87,13 +87,14 @@ class MainActivity : HiltBaseActivity<MainViewBinding>(),
     private var pendingEventTarget: Intent? = null
     private var eventTargetJob: Job? = null
     private var wallpaper by mutableStateOf(MainWallpaperState())
+    private var cropSource by mutableStateOf<Uri?>(null)
     private val tokenObserver = Observer<EASToken> { viewModel.accountChanged(it) }
 
     private val pickAvatar = registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) viewModel.saveAvatar(uri)
     }
     private val pickWallpaper = registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
-        if (uri != null) viewModel.saveWallpaper(uri)
+        if (uri != null) cropSource = uri
     }
 
     /**
@@ -110,6 +111,7 @@ class MainActivity : HiltBaseActivity<MainViewBinding>(),
 
     override fun onCreate(savedInstanceState: Bundle?) {
         installSplashScreen()
+        cropSource = savedInstanceState?.getString(STATE_CROP_SOURCE)?.let(Uri::parse)
         savedState = savedInstanceState
         super.onCreate(savedInstanceState)
         savedState = null
@@ -231,6 +233,17 @@ class MainActivity : HiltBaseActivity<MainViewBinding>(),
         binding.composeView.setContent {
             HitaComposeTheme {
                 val state by viewModel.state.collectAsState()
+                cropSource?.let { source ->
+                    WallpaperCropDialog(
+                        source = source,
+                        initial = if (source == currentWallpaperUri()) wallpaper.crop else WallpaperCrop(),
+                        onCancel = { cropSource = null },
+                        onApply = { crop ->
+                            cropSource = null
+                            viewModel.saveWallpaper(source, crop)
+                        },
+                    )
+                }
                 MainScreen(
                     state = state, wallpaper = wallpaper, actions = actions,
                     themeIcon = when (HitaTheme.mode) {
@@ -250,7 +263,9 @@ class MainActivity : HiltBaseActivity<MainViewBinding>(),
         blogRepository.tabUnseenLiveData.observe(this) { viewModel.setBlogDot(it == true) }
         timetableStyleRepository.wallpaperPathLiveData.observe(this) {
             viewModel.validateWallpaperPath(it)
-            wallpaperLoader.load(it)
+            val crop = viewModel.wallpaperCrop()
+            wallpaper = wallpaper.copy(crop = crop)
+            wallpaperLoader.load(it, crop)
         }
         timetableStyleRepository.wallpaperScrimLiveData.observe(this) { wallpaper = wallpaper.copy(scrimOpacity = it) }
         timetableStyleRepository.wallpaperDateColorLiveData.observe(this) { wallpaper = wallpaper.copy(titleColor = it) }
@@ -335,6 +350,7 @@ class MainActivity : HiltBaseActivity<MainViewBinding>(),
         outState.putString(STATE_SELECTED_TAB_NAME, navigation.selectedTab.name)
         tabHost.save(outState)
         pendingEventTarget?.let { outState.putParcelable(STATE_EVENT_TARGET, it) }
+        cropSource?.let { outState.putString(STATE_CROP_SOURCE, it.toString()) }
         super.onSaveInstanceState(outState)
     }
 
@@ -472,11 +488,20 @@ class MainActivity : HiltBaseActivity<MainViewBinding>(),
         }
     }
 
+    private fun currentWallpaperUri(): Uri? = timetableStyleRepository.wallpaperPath()
+        .takeIf { it.startsWith("local://") }
+        ?.let { Uri.fromFile(java.io.File(it.removePrefix("local://"))) }
+
     private fun showWallpaperOptions() {
         if (timetableStyleRepository.wallpaperPath().isEmpty()) { pickWallpaper.launch("image/*"); return }
         MaterialAlertDialogBuilder(this).setTitle(R.string.timetable_wallpaper)
-            .setItems(arrayOf(getString(R.string.wallpaper_change), getString(R.string.wallpaper_remove))) { _, index ->
-                if (index == 0) pickWallpaper.launch("image/*") else viewModel.removeWallpaper()
+            .setItems(arrayOf(getString(R.string.wallpaper_change), getString(R.string.wallpaper_crop),
+                getString(R.string.wallpaper_remove))) { _, index ->
+                when (index) {
+                    0 -> pickWallpaper.launch("image/*")
+                    1 -> cropSource = currentWallpaperUri()
+                    2 -> viewModel.removeWallpaper()
+                }
             }.show()
     }
 
@@ -501,6 +526,7 @@ class MainActivity : HiltBaseActivity<MainViewBinding>(),
     companion object {
         private const val STATE_SELECTED_TAB = "selected_tab"
         private const val STATE_SELECTED_TAB_NAME = "selected_tab_name"
+        private const val STATE_CROP_SOURCE = "pending_wallpaper_crop"
         private const val STATE_EVENT_TARGET = "pending_event_target"
     }
 }

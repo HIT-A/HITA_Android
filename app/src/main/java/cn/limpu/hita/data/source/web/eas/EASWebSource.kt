@@ -217,7 +217,7 @@ class EASWebSource internal constructor(
         fun denied(response: Connection.Response, bearer: String?): Boolean {
             if (!ShenzhenImportApi.forbidden(response)) return false
             // 某个业务的 403 不等于账号失效。仅在本次导入中标记本研学期或周课表不可用。
-            if (path == ShenzhenImportApi.TERMS || path == ShenzhenImportApi.WEEK) synchronized(token) {
+            if (!verifyNewLogin && (path == ShenzhenImportApi.TERMS || path == ShenzhenImportApi.WEEK)) synchronized(token) {
                 if (token.accessToken == bearer) token.shenzhenApiRejected = true
             }
             return true
@@ -472,7 +472,11 @@ class EASWebSource internal constructor(
             LogUtils.e("tryRelogin: failed, username or password blank")
             return null
         }
-        val refreshed = loginCore(username, password)
+        val refreshed = try {
+            loginCore(username, password)
+        } catch (_: LdapDenied) {
+            return null
+        }
         if (refreshed == null) {
             LogUtils.e("tryRelogin: failed, loginCore returned null")
             return null
@@ -509,8 +513,11 @@ class EASWebSource internal constructor(
         password: String,
         cookies: Map<String, String>
     ): EASToken? {
-        val accessToken = payload?.optString("access_token")?.trim()
+        if (payload == null) return null
+        val accessToken = (payload.opt("access_token") as? String)?.trim()
         if (accessToken.isNullOrEmpty() || accessToken.equals("null", ignoreCase = true)) return null
+        if (!payload.isNull("code") && payload.optInt("code", -1) !in listOf(0, 200)) return null
+        if (!payload.optBoolean("success", true) || (payload.opt("error") as? String)?.isNotBlank() == true) return null
         val token = EASToken()
         token.campus = EASToken.Campus.SHENZHEN
         token.accessToken = accessToken
@@ -526,7 +533,9 @@ class EASWebSource internal constructor(
         token.phone = dataObj?.optString("lxdh")
         token.name = dataObj?.optString("yhxm") ?: infoObj?.optString("xm")
         token.school = dataObj?.optString("bmmc")
-        token.stuId = infoObj?.optString("yhdm")
+        token.stuId = (infoObj?.opt("yhdm") ?: dataObj?.opt("yhdm"))
+            ?.takeIf { it is String || it is Number }?.toString()?.trim()
+            ?.takeUnless { it.isEmpty() || it.equals("null", ignoreCase = true) }
         return token
     }
 
@@ -626,20 +635,33 @@ class EASWebSource internal constructor(
                     res.postValue(DataState(DataState.STATE.FETCH_FAILED, "本研学期验证未完成，请检查网络后重试"))
                     return@Thread
                 }
+                if (ShenzhenImportApi.forbidden(probe)) {
+                    if (ShenzhenImportApi.canKeepLoginAfterTermDenial(token, probe)) {
+                        res.postValue(DataState(token, DataState.STATE.SUCCESS).apply {
+                            message = "本研已登录，学期列表暂不可用（403），请稍后重试"
+                        })
+                    } else {
+                        res.postValue(DataState(DataState.STATE.FETCH_FAILED,
+                            "本研学期验证被拒（403），未能确认身份，请用学号或深圳网页登录"))
+                    }
+                    return@Thread
+                }
                 if (!ShenzhenImportApi.hasTerms(probe) || isAuthExpiredResponse(probe)) {
-                    val message = if (ShenzhenImportApi.forbidden(probe)) ShenzhenImportApi.DENIED
-                        else "未能验证本研学期数据，请稍后重试或使用深圳网页登录"
-                    res.postValue(DataState(DataState.STATE.FETCH_FAILED, message))
+                    res.postValue(DataState(DataState.STATE.FETCH_FAILED, "未能验证本研学期数据，请稍后重试或使用深圳网页登录"))
                     return@Thread
                 }
                 res.postValue(DataState(token, DataState.STATE.SUCCESS))
+            } catch (_: LdapDenied) {
+                res.postValue(DataState(DataState.STATE.FETCH_FAILED, "深圳本研账号认证被拒（403），请稍后重试或使用深圳网页登录"))
             } catch (e: Exception) {
-                LogUtils.e("login: failed, error=${e.message}", e)
-                res.postValue(DataState(DataState.STATE.FETCH_FAILED, e.message))
+                LogUtils.e("login: failed, type=${e.javaClass.simpleName}")
+                res.postValue(DataState(DataState.STATE.FETCH_FAILED, "深圳教务登录未完成，请稍后重试"))
             }
         }.start()
         return res
     }
+
+    private class LdapDenied : Exception()
 
     private fun loginCore(username: String, password: String): EASToken? {
         val session = Jsoup.newSession()
@@ -663,47 +685,32 @@ class EASWebSource internal constructor(
         LogUtils.d("loginCore: parsed ${rsaPublicKeys.size} RSA public keys")
         val rolecodes = listOf("06", "01")
 
-        var payload: JSONObject? = null
-        var token: EASToken? = null
+        fun readLogin(response: Connection.Response): EASToken? {
+            if (ShenzhenImportApi.forbidden(response)) throw LdapDenied()
+            if (response.statusCode() !in 200..299) return null
+            return buildTokenFromPayload(
+                JsonUtils.getJsonObject(response.body()), username, password,
+                buildCookieMap(rsaResp, raskeyResp, response)
+            )
+        }
+
         for (role in rolecodes) {
             val ldapResp = formPost(
                 session, "/authentication/ldap", basicAuth, rolecode = role,
                 data = mapOf("username" to username, "password" to password)
             )
-            LogUtils.d("loginCore: LDAP plain role=$role status=${ldapResp.statusCode()}")
-            payload = JsonUtils.getJsonObject(ldapResp.body())
-            token = buildTokenFromPayload(
-                payload,
-                username,
-                password,
-                buildCookieMap(rsaResp, raskeyResp, ldapResp)
-            )
-            if (token != null) {
-                LogUtils.d("loginCore: plain-text login SUCCESS with role=$role")
-                return token
-            }
+            readLogin(ldapResp)?.let { return it }
         }
         if (rsaPublicKeys.isNotEmpty()) {
             LogUtils.d("loginCore: trying RSA-encrypted login with ${rsaPublicKeys.size} keys")
             for (role in rolecodes) {
-                for ((keyIdx, publicKey) in rsaPublicKeys.withIndex()) {
+                for (publicKey in rsaPublicKeys) {
                     val encrypted = encryptPasswordWithRsa(password, publicKey) ?: continue
                     val ldapResp = formPost(
                         session, "/authentication/ldap", basicAuth, rolecode = role,
                         data = mapOf("username" to username, "password" to encrypted)
                     )
-                    LogUtils.d("loginCore: LDAP RSA role=$role key=$keyIdx status=${ldapResp.statusCode()}")
-                    payload = JsonUtils.getJsonObject(ldapResp.body())
-                    token = buildTokenFromPayload(
-                        payload,
-                        username,
-                        password,
-                        buildCookieMap(rsaResp, raskeyResp, ldapResp)
-                    )
-                    if (token != null) {
-                        LogUtils.d("loginCore: RSA login SUCCESS with role=$role key=$keyIdx")
-                        return token
-                    }
+                    readLogin(ldapResp)?.let { return it }
                 }
             }
         }
@@ -727,7 +734,7 @@ class EASWebSource internal constructor(
                 }
                 val result = when {
                     ShenzhenImportApi.forbidden(resp) ->
-                        DataState<Pair<Boolean, EASToken>>(DataState.STATE.FETCH_FAILED, ShenzhenImportApi.DENIED)
+                        DataState<Pair<Boolean, EASToken>>(DataState.STATE.FETCH_FAILED, ShenzhenImportApi.TERMS_DENIED)
                     isAuthExpiredResponse(resp) -> DataState(Pair(false, token))
                     ShenzhenImportApi.hasTerms(resp, allowStatusOnly = true) -> DataState(Pair(true, token))
                     else -> DataState(DataState.STATE.FETCH_FAILED)
@@ -954,15 +961,31 @@ class EASWebSource internal constructor(
         academicSource.getPersonalScoresWithSummaryFlow(term, token, testType)
 
     // ================================================================ 教学楼列表
+    // 同一次空教室查询只允许使用开始时已经存在的同账号网页会话。
+    // 重新登录、切换账号或切换网页会话后，旧请求不能借用新身份重试。
+    private class ClassroomRoute(token: EASToken) {
+        val useWeb = ShenzhenCoreDataSourcePolicy.shouldUseWebFallback(token)
+        private val hasBackup = !useWeb && token.hasShenzhenWebSession()
+        private val generation = token.sessionGeneration
+        private val revision = token.shenzhenWebRevision
+        private val student = token.stuId
+        private val username = token.username
+        private val type = token.stutype
+
+        fun canRetryOnWeb(token: EASToken) = hasBackup && token.hasShenzhenWebSession() &&
+            token.sessionGeneration == generation && token.shenzhenWebRevision == revision &&
+            token.stuId == student && token.username == username && token.stutype == type
+    }
+
     override fun getTeachingBuildings(token: EASToken): LiveData<DataState<List<BuildingItem>>> {
-        val useWebSession = ShenzhenCoreDataSourcePolicy.shouldUseWebFallback(token)
+        val route = ClassroomRoute(token)
         val result = MutableLiveData<DataState<List<BuildingItem>>>()
         Thread {
             val state = try {
-                requestTeachingBuildings(token, useWebSession)
+                requestTeachingBuildings(token, route)
             } catch (cancelled: CancellationException) {
                 // The legacy callback API still reports every Exception as a terminal failure.
-                DataState(DataState.STATE.FETCH_FAILED, if (useWebSession) cancelled.message else null)
+                DataState(DataState.STATE.FETCH_FAILED, if (route.useWeb) cancelled.message else null)
             }
             result.postValue(state)
         }.start()
@@ -970,10 +993,10 @@ class EASWebSource internal constructor(
     }
 
     override suspend fun getTeachingBuildingsOnce(token: EASToken): DataState<List<BuildingItem>> {
-        val useWebSession = ShenzhenCoreDataSourcePolicy.shouldUseWebFallback(token)
+        val route = ClassroomRoute(token)
         return withContext(Dispatchers.IO) {
             val context = currentCoroutineContext()
-            requestTeachingBuildings(token, useWebSession) { context.ensureActive() }
+            requestTeachingBuildings(token, route) { context.ensureActive() }
         }
     }
 
@@ -982,26 +1005,31 @@ class EASWebSource internal constructor(
         else DataState(DataState.STATE.NOT_LOGGED_IN)
     }
 
-    private fun classroomPayload(response: Connection.Response): JSONObject {
+    private fun classroomPayload(response: Connection.Response, stage: String): JSONObject {
+        val payload = JsonUtils.getJsonObject(response.body())
+        val status = response.statusCode()
+        val code = payload?.optInt("code", -1)
+        // 诊断版只记录固定阶段、状态码和行数，不记录响应内容、日期、楼号或身份信息。
+        LogUtils.d("ShenzhenRooms stage=$stage http=$status code=$code rows=${payload?.optJSONArray("content")?.length()}")
         if (ShenzhenImportApi.forbidden(response)) throw ClassroomAccessFailure(denied = true)
         if (isAuthExpiredResponse(response)) throw ClassroomAccessFailure(denied = false)
-        require(response.statusCode() == 200)
-        return requireNotNull(JsonUtils.getJsonObject(response.body())).also {
+        require(status == 200)
+        return requireNotNull(payload).also {
             require(!it.has("code") || it.optInt("code") == 200)
         }
     }
 
     private fun requestTeachingBuildings(
         token: EASToken,
-        useWebSession: Boolean,
+        route: ClassroomRoute,
         checkCancelled: () -> Unit = {},
     ): DataState<List<BuildingItem>> {
-        if (useWebSession) return requestShenzhenWebTeachingBuildings(token, checkCancelled)
+        if (route.useWeb) return requestShenzhenWebTeachingBuildings(token, checkCancelled)
         return try {
             checkCancelled()
             val resp = authedFormPost(token, "/app/commapp/queryjxllist")
             checkCancelled()
-            val content = requireNotNull(classroomPayload(resp).optJSONArray("content"))
+            val content = requireNotNull(classroomPayload(resp, "buildings").optJSONArray("content"))
             val buildings = mutableListOf<BuildingItem>()
             for (i in 0 until content.length()) {
                 val item = content.optJSONObject(i) ?: continue
@@ -1012,7 +1040,9 @@ class EASWebSource internal constructor(
             }
             DataState(buildings)
         } catch (access: ClassroomAccessFailure) {
-            access.result()
+            checkCancelled()
+            if (route.canRetryOnWeb(token)) requestShenzhenWebTeachingBuildings(token, checkCancelled)
+            else access.result()
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
@@ -1063,10 +1093,11 @@ class EASWebSource internal constructor(
         building: BuildingItem,
         weeks: List<String>
     ): LiveData<DataState<List<ClassroomItem>>> {
-        val useWebSession = ShenzhenCoreDataSourcePolicy.shouldUseWebFallback(token)
+        val route = ClassroomRoute(token)
+        val snapshot = EmptyClassroomQuerySnapshot(term, building, weeks)
         val result = MutableLiveData<DataState<List<ClassroomItem>>>()
         Thread {
-            result.postValue(requestEmptyClassroom(token, term, building, weeks, useWebSession))
+            result.postValue(requestEmptyClassroom(token, snapshot.term, snapshot.building, snapshot.weeks, route))
         }.start()
         return result
     }
@@ -1077,12 +1108,12 @@ class EASWebSource internal constructor(
         building: BuildingItem,
         weeks: List<String>,
     ): DataState<List<ClassroomItem>> {
-        val useWebSession = ShenzhenCoreDataSourcePolicy.shouldUseWebFallback(token)
+        val route = ClassroomRoute(token)
         val snapshot = EmptyClassroomQuerySnapshot(term, building, weeks)
         return withContext(Dispatchers.IO) {
             val context = currentCoroutineContext()
             val result = requestEmptyClassroom(
-                token, snapshot.term, snapshot.building, snapshot.weeks, useWebSession,
+                token, snapshot.term, snapshot.building, snapshot.weeks, route,
             ) { context.ensureActive() }
             context.ensureActive()
             result
@@ -1094,10 +1125,10 @@ class EASWebSource internal constructor(
         term: TermItem,
         building: BuildingItem,
         weeks: List<String>,
-        useWebSession: Boolean,
+        route: ClassroomRoute,
         checkCancelled: (() -> Unit)? = null,
     ): DataState<List<ClassroomItem>> {
-        if (useWebSession) return requestShenzhenWebEmptyClassroom(token, term, building, weeks, checkCancelled)
+        if (route.useWeb) return requestShenzhenWebEmptyClassroom(token, term, building, weeks, checkCancelled)
         val resMap = linkedMapOf<String, ClassroomItem>()
         return try {
             checkCancelled?.invoke()
@@ -1116,7 +1147,7 @@ class EASWebSource internal constructor(
                     mapOf("nyr" to date, "jxl" to building.id)
                 )
                 checkCancelled?.invoke()
-                val content = requireNotNull(classroomPayload(resp).optJSONArray("content"))
+                val content = requireNotNull(classroomPayload(resp, "daily").optJSONArray("content"))
                 for (i in 0 until content.length()) {
                     val item = content.optJSONObject(i) ?: continue
                     val name = item.optString("CDMC").trim()
@@ -1146,13 +1177,17 @@ class EASWebSource internal constructor(
             checkCancelled?.invoke()
             DataState(resMap.values.toList())
         } catch (access: ClassroomAccessFailure) {
-            access.result()
+            checkCancelled?.invoke()
+            // 某一天失败时丢弃所有已读的日数据，网页必须重新给出整周结果。
+            if (route.canRetryOnWeb(token)) {
+                requestShenzhenWebEmptyClassroom(token, term, building, weeks, checkCancelled)
+            } else access.result()
         } catch (error: Exception) {
             if (checkCancelled != null) {
                 checkCancelled()
                 if (error is CancellationException) throw error
             }
-            LogUtils.e("queryEmptyClassroom: failed, error=${error.message}", error)
+            LogUtils.d("ShenzhenRooms failure=${error.javaClass.simpleName}")
             DataState(DataState.STATE.FETCH_FAILED)
         }
     }
@@ -1237,7 +1272,7 @@ class EASWebSource internal constructor(
             val kbBody = """{"xn":"${term.yearCode}","xq":"${term.termCode}","zc":"$week","type":"json"}"""
             val kbResp = jsonPost(token, "/app/Kbcx/query", kbBody)
             checkCancelled?.invoke()
-            val contentArr = classroomPayload(kbResp).optJSONArray("content")
+            val contentArr = classroomPayload(kbResp, "matrix").optJSONArray("content")
             val dates = mutableListOf<String>()
             for (i in 0 until (contentArr?.length() ?: 0)) {
                 val obj = contentArr?.optJSONObject(i) ?: continue
@@ -1310,7 +1345,7 @@ class EASWebSource internal constructor(
                 mapOf("nyr" to queryDate)
             )
             checkCancelled?.invoke()
-            val content = classroomPayload(response).optJSONArray("content")
+            val content = classroomPayload(response, "overview").optJSONArray("content")
             val sizeBefore = dates.size
             for (index in 0 until (content?.length() ?: 0)) {
                 val row = content?.optJSONObject(index) ?: continue

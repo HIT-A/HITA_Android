@@ -39,6 +39,17 @@ class WallpaperFilesTest {
         }
     }
 
+    @Test fun publishedCropBelongsToTheSelectedFileAndIsClearedOnRemoval() {
+        val stale = files.beginChange()
+        val chosen = WallpaperCrop(.25f, .75f, 2f)
+        files.replace(files.beginChange(), { TrackedInput("new image") }, chosen)
+        files.replace(stale, { TrackedInput("obsolete") }, WallpaperCrop())
+        assertEquals("new image", selectedFile().readText())
+        assertEquals(chosen, preference.crop)
+        files.remove(files.beginChange())
+        assertEquals(WallpaperCrop(), preference.crop)
+    }
+
     @Test fun successfulReplacementClosesInputAndRetiresOnlyWallpaperFiles() {
         val source = TrackedInput("new wallpaper")
         assertEquals(WallpaperWriteResult.SAVED, files.replace(files.beginChange(), { source }))
@@ -177,9 +188,11 @@ class WallpaperFilesTest {
     private class Preference(@Volatile var value: String) : WallpaperPath {
         var failWrites = false
         override fun read() = value
-        override fun write(path: String) {
+        var crop = WallpaperCrop()
+        override fun write(path: String, crop: WallpaperCrop) {
             if (failWrites) throw IOException("Cannot persist selection")
             value = path
+            this.crop = crop
         }
     }
 

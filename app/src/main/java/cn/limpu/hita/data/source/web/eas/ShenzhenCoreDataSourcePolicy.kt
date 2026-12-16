@@ -16,6 +16,20 @@ internal object ShenzhenImportApi {
     const val WEEK = "/app/Kbcx/query"
     const val DENIED = "深圳本研接口拒绝访问（403），请使用深圳网页登录或稍后重试"
 
+    const val TERMS_DENIED = "深圳本研学期列表拒绝访问（403），请稍后重试或使用深圳网页登录"
+    const val WEEK_DENIED = "深圳本研周课表拒绝访问（403），请稍后重试或使用深圳网页登录"
+
+    // 学期接口无权访问时，只接受本次认证明确返回的同一学号，不能借用旧会话校验。
+    fun canKeepLoginAfterTermDenial(token: EASToken, response: Connection.Response): Boolean {
+        val student = token.stuId?.trim().orEmpty()
+        if (student.isBlank() || student == "value" ||
+            token.username?.trim() != student || token.accessToken.isNullOrBlank()
+        ) return false
+        return !ShenzhenWebAuthenticationClassifier.isExpired(
+            response.statusCode(), response.url().toString(), response.body(), forbiddenMeansExpired = false
+        )
+    }
+
     fun forbidden(response: Connection.Response): Boolean =
         response.statusCode() == 403 || (response.statusCode() == 200 &&
             JsonUtils.getJsonObject(response.body())?.optInt("code") == 403)

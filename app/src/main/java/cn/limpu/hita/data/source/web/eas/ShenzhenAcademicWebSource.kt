@@ -170,7 +170,7 @@ internal class ShenzhenAcademicWebSource(
             checkCancelled?.invoke()
             if (ShenzhenImportApi.forbidden(resp)) {
                 if (canUseWeb) return requestShenzhenWebTerms(token, true, studentType, checkCancelled)
-                return DataState(DataState.STATE.NOT_AVAILABLE, ShenzhenImportApi.DENIED)
+                return DataState(DataState.STATE.NOT_AVAILABLE, ShenzhenImportApi.TERMS_DENIED)
             }
             if (isAuthExpiredResponse(resp)) {
                 // A successful Web login can coexist with an expired API bearer.

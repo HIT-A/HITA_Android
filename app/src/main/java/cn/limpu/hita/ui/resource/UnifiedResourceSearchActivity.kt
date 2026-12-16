@@ -202,9 +202,7 @@ private fun UnifiedResourceSearchScreen(
     // 浏览模式与列表模式共用一份状态：目录栈非空就是浏览。
     val isBrowseMode = screen.stack.isNotEmpty()
     val browseStack = screen.stack
-    val search = screen.search
     val directory = screen.directory
-    val searchItems = search?.items.orEmpty()
     val entryItems = directory?.entries.orEmpty()
     var query by rememberSaveable(initialQuery) {
         val normalized = CourseCodeUtils.normalize(initialQuery) ?: initialQuery
@@ -342,7 +340,10 @@ private fun UnifiedResourceSearchScreen(
         } else {
             UnifiedSearchBar(
                 query = query,
-                onQueryChange = { query = it },
+                onQueryChange = {
+                    if (it.isBlank() && query.isNotBlank()) viewModel.search("")
+                    query = it
+                },
                 onSearch = { startSearch() },
                 modifier = Modifier
                     .fillMaxWidth()
@@ -351,143 +352,162 @@ private fun UnifiedResourceSearchScreen(
             Spacer(modifier = Modifier.height(tokens.spacing.sm))
         }
 
-        Box(modifier = Modifier.fillMaxSize()) {
-            LazyColumn(
-                modifier = Modifier.fillMaxSize()
-            ) {
-                if (isBrowseMode) {
+        if (isBrowseMode) {
+            if (entryItems.isNotEmpty()) {
+                LazyColumn(Modifier.fillMaxSize()) {
                     items(entryItems, key = { "entry:${it.source}:${it.path}:${it.name}:${it.isDir}" }) { entry ->
                         ExternalEntryCard(
                             entry = entry,
                             onClick = { navigateInto(entry) }
                         )
                     }
-                } else {
-                    if (query.isBlank() && history.isNotEmpty()) {
-                        item(key = "history-header") {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(
-                                        start = tokens.spacing.lg,
-                                        end = tokens.spacing.sm,
-                                        top = tokens.spacing.sm,
-                                        bottom = tokens.spacing.xs,
-                                    )
-                            ) {
-                                Text(
-                                    text = "最近搜索",
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    fontSize = 13.sp,
-                                    modifier = Modifier.weight(1f),
-                                )
-                                TextButton(onClick = {
-                                    historyStore.clear()
-                                    history = emptyList()
-                                }) {
-                                    Text(text = "清空", fontSize = 13.sp)
-                                }
-                            }
-                        }
-                        items(history, key = { "history:$it" }) { term ->
-                            Text(
-                                text = term,
-                                fontSize = 15.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable {
-                                        query = term
-                                        startSearch()
-                                    }
-                                    .padding(
-                                        horizontal = tokens.spacing.lg,
-                                        vertical = tokens.spacing.md,
-                                    )
-                            )
-                        }
-                    }
-                    items(
-                        searchItems,
-                        key = { item ->
-                            when (item) {
-                                is UnifiedResourceItem.HoaCourse ->
-                                    "hoa:${item.repoType}:${item.repoName}:${item.courseCode}:${item.courseName}"
-                                is UnifiedResourceItem.ExternalCourse ->
-                                    "external:${item.source}:${item.path}:${item.courseName}"
-                            }
-                        }
-                    ) { item ->
-                        UnifiedResourceCard(
-                            item = item,
-                            onClick = {
-                                when (item) {
-                                    is UnifiedResourceItem.HoaCourse -> onOpenHoaCourse(item)
-                                    is UnifiedResourceItem.ExternalCourse -> enterBrowseMode(item)
-                                }
-                            }
-                        )
-                    }
+                    item { Spacer(Modifier.height(tokens.spacing.lg)) }
                 }
-                item {
-                    Spacer(modifier = Modifier.height(tokens.spacing.lg))
+            } else if (directory?.failed == true) {
+                ResourcePlaceholder(
+                    message = stringResource(R.string.external_resource_failed),
+                    action = stringResource(R.string.resource_retry),
+                    onAction = { browseStack.lastOrNull()?.let { viewModel.browse(it.key.path, it.key.source, it.title) } },
+                )
+            } else if (directory?.loading != true) {
+                ResourcePlaceholder(message = stringResource(R.string.external_resource_empty))
+            }
+        } else {
+            ResourceSearchList(
+                query = query,
+                snapshot = screen.search,
+                history = history,
+                onClearHistory = {
+                    historyStore.clear()
+                    history = emptyList()
+                },
+                onSelectHistory = {
+                    query = it
+                    startSearch()
+                },
+                onRetry = viewModel::retryFailed,
+                onOpen = { item ->
+                    when (item) {
+                        is UnifiedResourceItem.HoaCourse -> onOpenHoaCourse(item)
+                        is UnifiedResourceItem.ExternalCourse -> enterBrowseMode(item)
+                    }
+                },
+            )
+        }
+    }
+}
+
+@Composable
+internal fun ResourceSearchList(
+    query: String,
+    snapshot: ResourceSearchSnapshot?,
+    history: List<String>,
+    onClearHistory: () -> Unit,
+    onSelectHistory: (String) -> Unit,
+    onRetry: () -> Unit,
+    onOpen: (UnifiedResourceItem) -> Unit,
+) {
+    val tokens = HitaTheme.tokens
+    val context = LocalContext.current
+    // A late source response must not cover history or belong to another query.
+    val search = snapshot?.takeIf { query.isNotBlank() && it.key.query == query.trim() }
+    if (search?.empty == true) {
+        ResourcePlaceholder(message = stringResource(R.string.course_resource_empty))
+        return
+    }
+    LazyColumn(Modifier.fillMaxSize()) {
+        if (query.isBlank() && history.isNotEmpty()) {
+            item(key = "history-header") {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(
+                            start = tokens.spacing.lg,
+                            end = tokens.spacing.sm,
+                            top = tokens.spacing.sm,
+                            bottom = tokens.spacing.xs,
+                        )
+                ) {
+                    Text(
+                        text = stringResource(R.string.resource_history),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontSize = 13.sp,
+                        modifier = Modifier.weight(1f),
+                    )
+                    TextButton(onClick = onClearHistory) {
+                        Text(text = stringResource(R.string.resource_clear_history), fontSize = 13.sp)
+                    }
                 }
             }
-
-            when {
-                isBrowseMode -> {
-                    val loading = directory?.loading == true
-                    // 空态只能来自成功的空结果；失败给可点的重试，不冒充「没有资料」。
-                    if (directory?.failed == true && entryItems.isEmpty()) {
-                        ResourcePlaceholder(
-                            message = stringResource(R.string.external_resource_failed),
-                            action = stringResource(R.string.resource_retry),
-                            onAction = { browseStack.lastOrNull()?.let { viewModel.browse(it.key.path, it.key.source, it.title) } },
+            items(history, key = { "history:$it" }) { term ->
+                Text(
+                    text = term,
+                    fontSize = 15.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onSelectHistory(term) }
+                        .padding(
+                            horizontal = tokens.spacing.lg,
+                            vertical = tokens.spacing.md,
                         )
-                    } else if (!loading && entryItems.isEmpty()) {
-                        ResourcePlaceholder(message = stringResource(R.string.external_resource_empty))
-                    }
-                }
-                else -> {
-                    if (search?.stale == true && searchItems.isNotEmpty()) {
-                        Text(
-                            text = stringResource(R.string.resource_stale_notice),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            fontSize = 12.sp,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = tokens.spacing.lg, vertical = tokens.spacing.xs),
-                        )
-                    }
-                    search?.failed?.takeIf { it.isNotEmpty() }?.let { failed ->
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = tokens.spacing.lg),
-                        ) {
-                            Text(
-                                text = stringResource(
-                                    R.string.resource_source_failed,
-                                    failed.joinToString(" / ") { context.getString(it.displayTagRes) },
-                                ),
-                                color = MaterialTheme.colorScheme.error,
-                                fontSize = 12.sp,
-                                modifier = Modifier.weight(1f),
-                            )
-                            TextButton(onClick = viewModel::retryFailed, enabled = !search.loading) {
-                                Text(stringResource(R.string.resource_retry), fontSize = 12.sp)
-                            }
-                        }
-                    }
-                    if (search?.empty == true) {
-                        ResourcePlaceholder(message = stringResource(R.string.course_resource_empty))
-                    }
-                }
+                )
             }
         }
+        if (search != null) {
+            if (search.stale) {
+                item(key = "search-stale") {
+                    Text(
+                        text = stringResource(R.string.resource_stale_notice),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontSize = 12.sp,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = tokens.spacing.lg, vertical = tokens.spacing.xs),
+                    )
+                }
+            }
+            if (search.failed.isNotEmpty()) {
+                item(key = "search-error") {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = tokens.spacing.lg),
+                    ) {
+                        Text(
+                            text = stringResource(
+                                R.string.resource_source_failed,
+                                search.failed.joinToString(" / ") { context.getString(it.displayTagRes) },
+                            ),
+                            color = MaterialTheme.colorScheme.error,
+                            fontSize = 12.sp,
+                            lineHeight = 18.sp,
+                            modifier = Modifier.weight(1f),
+                        )
+                        TextButton(onClick = onRetry, enabled = !search.loading) {
+                            Text(stringResource(R.string.resource_retry), fontSize = 12.sp)
+                        }
+                    }
+                }
+            }
+            items(
+                search.items,
+                key = { item ->
+                    when (item) {
+                        is UnifiedResourceItem.HoaCourse ->
+                            "hoa:${item.repoType}:${item.repoName}:${item.courseCode}:${item.courseName}"
+                        is UnifiedResourceItem.ExternalCourse ->
+                            "external:${item.source}:${item.path}:${item.courseName}"
+                    }
+                }
+            ) { item ->
+                UnifiedResourceCard(item = item, onClick = { onOpen(item) })
+            }
+        }
+        item { Spacer(Modifier.height(tokens.spacing.lg)) }
     }
 }
 

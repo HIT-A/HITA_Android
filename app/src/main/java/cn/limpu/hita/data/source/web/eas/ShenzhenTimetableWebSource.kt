@@ -412,7 +412,7 @@ internal class ShenzhenTimetableWebSource(
 
     private class ApiSessionExpired(val forbidden: Boolean) : Exception() {
         fun <T> failure(): DataState<T> = if (forbidden) {
-            DataState(DataState.STATE.NOT_AVAILABLE, ShenzhenImportApi.DENIED)
+            DataState(DataState.STATE.NOT_AVAILABLE, ShenzhenImportApi.WEEK_DENIED)
         } else DataState(DataState.STATE.NOT_LOGGED_IN)
     }
 

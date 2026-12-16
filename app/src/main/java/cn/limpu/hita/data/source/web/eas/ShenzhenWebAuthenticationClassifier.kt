@@ -8,9 +8,14 @@ import java.util.Locale
 
 /** Pure classifier for login pages and expired Shenzhen EAS sessions. */
 internal object ShenzhenWebAuthenticationClassifier {
-    fun isExpired(statusCode: Int, responseUrl: String?, body: String): Boolean {
+    fun isExpired(
+        statusCode: Int,
+        responseUrl: String?,
+        body: String,
+        forbiddenMeansExpired: Boolean = true,
+    ): Boolean {
         if (statusCode >= 500) return false
-        if (statusCode in 300..399 || statusCode == 401 || statusCode == 403) return true
+        if (statusCode in 300..399 || statusCode == 401 || (forbiddenMeansExpired && statusCode == 403)) return true
 
         val uri = responseUrl?.let { runCatching { URI(it) }.getOrNull() }
         val host = uri?.host.orEmpty().lowercase(Locale.ROOT)
@@ -35,7 +40,7 @@ internal object ShenzhenWebAuthenticationClassifier {
             ?.asJsonObject
         if (json != null) {
             val code = json.intValue("code")
-            if (code == 401 || code == 403 || code == 2005) return true
+            if (code == 401 || (forbiddenMeansExpired && code == 403) || code == 2005) return true
             val message = listOf("msg", "message", "content", "error_description")
                 .mapNotNull { key -> json.stringValue(key) }
                 .joinToString(" ")

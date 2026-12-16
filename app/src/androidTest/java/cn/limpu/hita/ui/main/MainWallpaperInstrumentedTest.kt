@@ -115,6 +115,28 @@ class MainWallpaperInstrumentedTest {
         }
     }
 
+    @Test fun colorSamplingFollowsTheZoomedAndDraggedCrop() = main {
+        val image = bitmap(Color.WHITE)
+        Canvas(image).drawRect(50f, 0f, 100f, 100f, Paint().apply { color = Color.BLACK })
+        val images = Images()
+        val output = mutableListOf<Published>()
+        val loader = WallpaperLoader(images) { bitmap, visible, title, label ->
+            output += Published(bitmap, visible, title, label)
+        }
+        try {
+            loader.load("left", WallpaperCrop(.25f, .5f, 2f))
+            images.pending.last().ready(image)
+            assertEquals(Color.rgb(51, 51, 51), output.last().title)
+            loader.load("right", WallpaperCrop(.75f, .5f, 2f))
+            images.pending.last().ready(image)
+            assertEquals(Color.WHITE, output.last().title)
+            assertEquals(Color.WHITE, output.last().label)
+        } finally {
+            loader.close()
+            image.recycle()
+        }
+    }
+
     @Test fun actualActivityScopedGlideLoadsFileSamplesColorsAndCloses() {
         val app = ApplicationProvider.getApplicationContext<Application>()
         val file = File.createTempFile("main-glide-fixture", ".png", app.cacheDir)

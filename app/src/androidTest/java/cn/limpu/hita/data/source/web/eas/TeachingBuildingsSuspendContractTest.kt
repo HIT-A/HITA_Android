@@ -49,6 +49,33 @@ class TeachingBuildingsSuspendContractTest : TeachingBuildingsContractHarness() 
     }
 
     @Test
+    fun shenzhenBuildingsRetryOnlyAccessFailuresOnAnExistingWebSession() = runBlocking {
+        for (status in listOf(401, 403, 200, 503)) {
+            apiRequests.clear()
+            webRequests.clear()
+            val token = apiToken().apply { webCookies["SESSION"] = "local-web-session" }
+            apiResponse = { json("""{"code":403}""", status) }
+            webResponse = { request ->
+                if (request.path == WEB_PATH) json("""[{"DM":"A","MC":"教学楼甲"}]""") else json("[]")
+            }
+            val result = source.getTeachingBuildingsOnce(token)
+            assertEquals(listOf(API_PATH), apiRequests.map { it.path })
+            if (status == 503) {
+                assertEquals(DataState.STATE.FETCH_FAILED, result.state)
+                assertTrue(webRequests.isEmpty())
+            } else {
+                assertBuildings(result, "A" to "教学楼甲")
+                assertEquals(WEB_INITIALIZATION_PATHS + WEB_PATH, webRequests.map { it.path })
+                webRequests.forEach {
+                    assertWebBuildingPost(it, requireNotNull(it.path))
+                    assertNull(it.getHeader("authorization"))
+                    assertTrue("local-api-cookie" !in it.getHeader("Cookie").orEmpty())
+                }
+            }
+        }
+    }
+
+    @Test
     fun shenzhenWebOnceMatchesLegacyInitializationAndFieldFallbacks() = runBlocking {
         webResponse = { request ->
             if (request.path == WEB_PATH) {

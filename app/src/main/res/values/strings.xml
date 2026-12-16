@@ -3,6 +3,12 @@
     <string name="timetable_wallpaper">课表壁纸</string>
     <string name="wallpaper_remove">移除壁纸</string>
     <string name="wallpaper_change">更换壁纸</string>
+    <string name="wallpaper_crop">调整壁纸</string>
+    <string name="wallpaper_crop_hint">拖动调整位置，双指缩放</string>
+    <string name="wallpaper_crop_failed">无法读取这张图片，请重新选择</string>
+    <string name="wallpaper_crop_reset">重置</string>
+    <string name="wallpaper_crop_apply">应用</string>
+    <string name="wallpaper_crop_zoom">壁纸缩放</string>
     <string name="wallpaper_save_failed">壁纸保存失败</string>
     <string name="wallpaper_pick_title">设置课表壁纸</string>
     <string name="timetable_wallpaper_description">课表背景壁纸</string>
@@ -1497,6 +1503,8 @@
     <string name="test_type_midterm">期中成绩</string>
     <string name="pick_query_building">选择查询教学楼</string>
     <string name="empty_classroom_format">%s 空闲情况</string>
+    <string name="empty_classroom_count">共 %1$d 间教室</string>
+    <string name="empty_classroom_cached_count">缓存中有 %1$d 间教室</string>
     <string name="fade_enabled">启用背景渐变</string>
     <string name="title_activity_profile">个人资料</string>
     <string name="edit_my_profile">编辑资料</string>

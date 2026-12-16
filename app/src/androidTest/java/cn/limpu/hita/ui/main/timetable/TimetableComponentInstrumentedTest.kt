@@ -34,11 +34,17 @@ import cn.limpu.hita.data.model.timetable.TermSubject
 import cn.limpu.hita.data.model.timetable.Timetable
 import cn.limpu.hita.data.model.timetable.TimeInDay
 import cn.limpu.hita.data.model.timetable.TimePeriodInDay
+import cn.limpu.hita.data.model.timetable.WEEK_MILLS
 import cn.limpu.hita.data.model.timetable.share.FriendTimetableEntity
 import cn.limpu.hita.feature.timetableshare.protocol.*
 import cn.limpu.hita.ui.design.HitaComposeTheme
 import cn.limpu.hita.ui.eas.catalog.CoursePlanPreviewContent
+import cn.limpu.hita.ui.event.add.AddEventViewModel
+import cn.limpu.hita.ui.event.add.PopupAddEvent
+import cn.limpu.hita.ui.main.timetable.panel.FragmentTimetablePanel
 import cn.limpu.hita.ui.subject.SubjectActivity
+import com.google.android.material.bottomsheet.BottomSheetBehavior
+import com.google.android.material.bottomsheet.BottomSheetDialog
 import cn.limpu.hita.ui.timetable.friend.FriendDetailState
 import cn.limpu.hita.ui.timetable.friend.FriendTimetableDetailScreen
 import com.limpu.component.data.DataState
@@ -63,6 +69,98 @@ class TimetableComponentInstrumentedTest {
     private val zone = ZoneId.of("Asia/Shanghai")
     private val monday = ZonedDateTime.of(2026, 10, 12, 0, 0, 0, 0, zone).toInstant().toEpochMilli()
     private val schedule = listOf(period(8, 0, 8, 45), period(9, 0, 9, 45), period(10, 0, 10, 45))
+
+    @Test fun outsideTapOnAddEventRespectsUnsavedChangesAndSaving() = host { scenario ->
+        fun openEditor(): PopupAddEvent {
+            val editor = PopupAddEvent().setInitTimetable(Timetable()).setInitTime(1, 1, schedule.first())
+            scenario.onActivity { activity ->
+                editor.showNow(activity.supportFragmentManager, "add-event")
+                val dialog = editor.requireDialog() as BottomSheetDialog
+                dialog.behavior.peekHeight = activity.resources.displayMetrics.heightPixels / 2
+                dialog.behavior.state = BottomSheetBehavior.STATE_COLLAPSED
+            }
+            return editor
+        }
+
+        fun tapOutside(editor: PopupAddEvent) {
+            val bounds = Rect()
+            waitUntil {
+                scenario.onActivity {
+                    val sheet = editor.requireDialog().findViewById<View>(com.google.android.material.R.id.design_bottom_sheet)
+                    sheet?.getGlobalVisibleRect(bounds)
+                }
+                bounds.top > 100
+            }
+            val now = SystemClock.uptimeMillis()
+            touch(now, now, MotionEvent.ACTION_DOWN, bounds.exactCenterX(), bounds.top * .6f)
+            touch(now, now + 30, MotionEvent.ACTION_UP, bounds.exactCenterX(), bounds.top * .6f)
+            instrumentation.waitForIdleSync()
+        }
+
+        val blank = openEditor()
+        tapOutside(blank)
+        waitUntil({ "Blank editor did not dismiss on an outside tap" }) { !blank.isAdded }
+
+        val edited = openEditor()
+        scenario.onActivity {
+            ViewModelProvider(edited)[AddEventViewModel::class.java].apply {
+                markEdited()
+                saveState.value = AddEventViewModel.SaveState.SAVING
+            }
+        }
+        tapOutside(edited)
+        val title = app.getString(cn.limpu.hita.R.string.ade_discard_title)
+        assertNull(findText(title))
+        scenario.onActivity {
+            assertTrue(edited.isAdded)
+            ViewModelProvider(edited)[AddEventViewModel::class.java].saveState.value = AddEventViewModel.SaveState.EDITING
+        }
+        tapOutside(edited)
+        waitUntil { findText(title) != null }
+        tapText(app.getString(cn.limpu.hita.R.string.ade_keep_editing))
+        waitUntil { findText(title) == null }
+        scenario.onActivity { assertTrue(edited.isAdded) }
+    }
+
+    @Test fun settingsSheetScrollsItsContentBeforeCollapsing() = host { scenario ->
+        val panel = FragmentTimetablePanel()
+        lateinit var sheet: View
+        lateinit var behavior: BottomSheetBehavior<*>
+        scenario.onActivity { activity ->
+            panel.showNow(activity.supportFragmentManager, "display-settings")
+            val dialog = panel.requireDialog() as BottomSheetDialog
+            sheet = requireNotNull(dialog.findViewById(com.google.android.material.R.id.design_bottom_sheet))
+            // Bound the viewport so the settings scroll on tall devices as well.
+            sheet.layoutParams = sheet.layoutParams.apply {
+                height = (activity.resources.displayMetrics.heightPixels * .68f).toInt()
+            }
+            behavior = dialog.behavior
+            behavior.state = BottomSheetBehavior.STATE_EXPANDED
+        }
+        val bounds = Rect()
+        waitUntil {
+            behavior.state == BottomSheetBehavior.STATE_EXPANDED &&
+                sheet.getGlobalVisibleRect(bounds) && findText("显示设置") != null
+        }
+        val top = sheet.top
+        val x = bounds.left + bounds.width() * .07f
+        val upper = bounds.top + bounds.height() * .26f
+        val lower = bounds.top + bounds.height() * .76f
+        drag(x, lower, x, upper)
+        waitUntil({ "Settings content did not scroll" }) { findText("显示设置") == null }
+        // A short downward pull away from the top must scroll the list, not the sheet.
+        drag(x, upper, x, upper + bounds.height() * .06f)
+        scenario.onActivity {
+            assertEquals(BottomSheetBehavior.STATE_EXPANDED, behavior.state)
+            assertEquals(top, sheet.top)
+        }
+        if (findText("显示设置") == null) drag(x, upper, x, lower)
+        waitUntil { findText("显示设置") != null }
+        drag(x, upper, x, lower)
+        waitUntil({ "Sheet did not move down after the list returned to the top" }) {
+            !sheet.isAttachedToWindow || sheet.top > top
+        }
+    }
 
     @Test fun cachedWeekRendersLateCardsAfterScrolling() = host { scenario ->
         val events = listOf(event("early", "Morning class", 8), event("late", "Late class", 22))
@@ -233,6 +331,61 @@ class TimetableComponentInstrumentedTest {
         }
     }
 
+    @Test fun expandedWeekAcceptsFirstHorizontalSwipeAfterRepeatedVerticalEdgePulls() = host { scenario ->
+        val week = mutableLongStateOf(monday)
+        val vertical = AtomicReference<ScrollState>()
+        val bounds = Rect()
+        lateinit var view: ComposeView
+        scenario.onActivity { activity ->
+            view = render(activity) {
+                TimetableWeekPager(
+                    week = week.longValue,
+                    onWeek = { _, next ->
+                        week.longValue = next
+                        true
+                    },
+                ) { date, scroll, _, canInteract ->
+                    LaunchedEffect(scroll) { vertical.set(scroll) }
+                    TimetableWeekContent(
+                        startDate = date,
+                        events = emptyList(),
+                        style = TimetableStyleSheet(cardHeight = 300),
+                        scheduleStructure = schedule,
+                        dateColor = Color.Black,
+                        labelColor = Color.Black,
+                        onEventClick = {},
+                        onEventLongClick = null,
+                        onAddClick = { _, _ -> },
+                        scrollState = scroll,
+                        interactionsAllowed = canInteract,
+                    )
+                }
+            }
+        }
+        waitUntil { (vertical.get()?.maxValue ?: 0) in 1 until Int.MAX_VALUE }
+        scenario.onActivity { assertTrue(view.getGlobalVisibleRect(bounds)) }
+        val scroll = vertical.get()
+        val x = bounds.exactCenterX()
+        val upper = bounds.top + bounds.height() * .35f
+        val lower = bounds.top + bounds.height() * .75f
+
+        // Do not wait for idle between lifting at an edge and starting the next gesture.
+        repeat(3) { drag(x, upper, x, lower) }
+        swipe(bounds, left = true)
+        waitUntil({ "First left swipe after pulling at the top did not change weeks" }) {
+            week.longValue == monday + WEEK_MILLS
+        }
+        assertEquals(0, scroll.value)
+
+        runBlocking { scroll.scrollTo(scroll.maxValue) }
+        repeat(3) { drag(x, lower, x, upper) }
+        swipe(bounds, left = false)
+        waitUntil({ "First right swipe after pulling at the bottom did not change weeks" }) {
+            week.longValue == monday
+        }
+        assertEquals(scroll.maxValue, scroll.value)
+    }
+
     @Test fun pagerDrawsFurtherWeeksWhileTheSelectionIsStillOnTheFirstWeek() = host { scenario ->
         val weekMillis = 7 * 86_400_000L
         val bounds = Rect()
@@ -390,13 +543,19 @@ class TimetableComponentInstrumentedTest {
         val from = bounds.left + bounds.width() * if (left) .85f else .15f
         val to = bounds.left + bounds.width() * if (left) .15f else .85f
         val y = bounds.top + bounds.height() * .45f
+        drag(from, y, to, y)
+    }
+
+    private fun drag(fromX: Float, fromY: Float, toX: Float, toY: Float) {
         val down = SystemClock.uptimeMillis()
-        touch(down, down, MotionEvent.ACTION_DOWN, from, y)
+        touch(down, down, MotionEvent.ACTION_DOWN, fromX, fromY)
         for (step in 1..12) {
             SystemClock.sleep(16)
-            touch(down, SystemClock.uptimeMillis(), MotionEvent.ACTION_MOVE, from + (to - from) * step / 12, y)
+            val fraction = step / 12f
+            touch(down, SystemClock.uptimeMillis(), MotionEvent.ACTION_MOVE,
+                fromX + (toX - fromX) * fraction, fromY + (toY - fromY) * fraction)
         }
-        touch(down, SystemClock.uptimeMillis(), MotionEvent.ACTION_UP, to, y)
+        touch(down, SystemClock.uptimeMillis(), MotionEvent.ACTION_UP, toX, toY)
     }
 
     private fun touch(down: Long, now: Long, action: Int, x: Float, y: Float) {
