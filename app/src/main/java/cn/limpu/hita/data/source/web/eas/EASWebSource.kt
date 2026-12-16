@@ -961,15 +961,31 @@ class EASWebSource internal constructor(
         academicSource.getPersonalScoresWithSummaryFlow(term, token, testType)
 
     // ================================================================ 教学楼列表
+    // 同一次空教室查询只允许使用开始时已经存在的同账号网页会话。
+    // 重新登录、切换账号或切换网页会话后，旧请求不能借用新身份重试。
+    private class ClassroomRoute(token: EASToken) {
+        val useWeb = ShenzhenCoreDataSourcePolicy.shouldUseWebFallback(token)
+        private val hasBackup = !useWeb && token.hasShenzhenWebSession()
+        private val generation = token.sessionGeneration
+        private val revision = token.shenzhenWebRevision
+        private val student = token.stuId
+        private val username = token.username
+        private val type = token.stutype
+
+        fun canRetryOnWeb(token: EASToken) = hasBackup && token.hasShenzhenWebSession() &&
+            token.sessionGeneration == generation && token.shenzhenWebRevision == revision &&
+            token.stuId == student && token.username == username && token.stutype == type
+    }
+
     override fun getTeachingBuildings(token: EASToken): LiveData<DataState<List<BuildingItem>>> {
-        val useWebSession = ShenzhenCoreDataSourcePolicy.shouldUseWebFallback(token)
+        val route = ClassroomRoute(token)
         val result = MutableLiveData<DataState<List<BuildingItem>>>()
         Thread {
             val state = try {
-                requestTeachingBuildings(token, useWebSession)
+                requestTeachingBuildings(token, route)
             } catch (cancelled: CancellationException) {
                 // The legacy callback API still reports every Exception as a terminal failure.
-                DataState(DataState.STATE.FETCH_FAILED, if (useWebSession) cancelled.message else null)
+                DataState(DataState.STATE.FETCH_FAILED, if (route.useWeb) cancelled.message else null)
             }
             result.postValue(state)
         }.start()
@@ -977,10 +993,10 @@ class EASWebSource internal constructor(
     }
 
     override suspend fun getTeachingBuildingsOnce(token: EASToken): DataState<List<BuildingItem>> {
-        val useWebSession = ShenzhenCoreDataSourcePolicy.shouldUseWebFallback(token)
+        val route = ClassroomRoute(token)
         return withContext(Dispatchers.IO) {
             val context = currentCoroutineContext()
-            requestTeachingBuildings(token, useWebSession) { context.ensureActive() }
+            requestTeachingBuildings(token, route) { context.ensureActive() }
         }
     }
 
@@ -989,26 +1005,31 @@ class EASWebSource internal constructor(
         else DataState(DataState.STATE.NOT_LOGGED_IN)
     }
 
-    private fun classroomPayload(response: Connection.Response): JSONObject {
+    private fun classroomPayload(response: Connection.Response, stage: String): JSONObject {
+        val payload = JsonUtils.getJsonObject(response.body())
+        val status = response.statusCode()
+        val code = payload?.optInt("code", -1)
+        // 诊断版只记录固定阶段、状态码和行数，不记录响应内容、日期、楼号或身份信息。
+        LogUtils.d("ShenzhenRooms stage=$stage http=$status code=$code rows=${payload?.optJSONArray("content")?.length()}")
         if (ShenzhenImportApi.forbidden(response)) throw ClassroomAccessFailure(denied = true)
         if (isAuthExpiredResponse(response)) throw ClassroomAccessFailure(denied = false)
-        require(response.statusCode() == 200)
-        return requireNotNull(JsonUtils.getJsonObject(response.body())).also {
+        require(status == 200)
+        return requireNotNull(payload).also {
             require(!it.has("code") || it.optInt("code") == 200)
         }
     }
 
     private fun requestTeachingBuildings(
         token: EASToken,
-        useWebSession: Boolean,
+        route: ClassroomRoute,
         checkCancelled: () -> Unit = {},
     ): DataState<List<BuildingItem>> {
-        if (useWebSession) return requestShenzhenWebTeachingBuildings(token, checkCancelled)
+        if (route.useWeb) return requestShenzhenWebTeachingBuildings(token, checkCancelled)
         return try {
             checkCancelled()
             val resp = authedFormPost(token, "/app/commapp/queryjxllist")
             checkCancelled()
-            val content = requireNotNull(classroomPayload(resp).optJSONArray("content"))
+            val content = requireNotNull(classroomPayload(resp, "buildings").optJSONArray("content"))
             val buildings = mutableListOf<BuildingItem>()
             for (i in 0 until content.length()) {
                 val item = content.optJSONObject(i) ?: continue
@@ -1019,7 +1040,9 @@ class EASWebSource internal constructor(
             }
             DataState(buildings)
         } catch (access: ClassroomAccessFailure) {
-            access.result()
+            checkCancelled()
+            if (route.canRetryOnWeb(token)) requestShenzhenWebTeachingBuildings(token, checkCancelled)
+            else access.result()
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
@@ -1070,10 +1093,11 @@ class EASWebSource internal constructor(
         building: BuildingItem,
         weeks: List<String>
     ): LiveData<DataState<List<ClassroomItem>>> {
-        val useWebSession = ShenzhenCoreDataSourcePolicy.shouldUseWebFallback(token)
+        val route = ClassroomRoute(token)
+        val snapshot = EmptyClassroomQuerySnapshot(term, building, weeks)
         val result = MutableLiveData<DataState<List<ClassroomItem>>>()
         Thread {
-            result.postValue(requestEmptyClassroom(token, term, building, weeks, useWebSession))
+            result.postValue(requestEmptyClassroom(token, snapshot.term, snapshot.building, snapshot.weeks, route))
         }.start()
         return result
     }
@@ -1084,12 +1108,12 @@ class EASWebSource internal constructor(
         building: BuildingItem,
         weeks: List<String>,
     ): DataState<List<ClassroomItem>> {
-        val useWebSession = ShenzhenCoreDataSourcePolicy.shouldUseWebFallback(token)
+        val route = ClassroomRoute(token)
         val snapshot = EmptyClassroomQuerySnapshot(term, building, weeks)
         return withContext(Dispatchers.IO) {
             val context = currentCoroutineContext()
             val result = requestEmptyClassroom(
-                token, snapshot.term, snapshot.building, snapshot.weeks, useWebSession,
+                token, snapshot.term, snapshot.building, snapshot.weeks, route,
             ) { context.ensureActive() }
             context.ensureActive()
             result
@@ -1101,10 +1125,10 @@ class EASWebSource internal constructor(
         term: TermItem,
         building: BuildingItem,
         weeks: List<String>,
-        useWebSession: Boolean,
+        route: ClassroomRoute,
         checkCancelled: (() -> Unit)? = null,
     ): DataState<List<ClassroomItem>> {
-        if (useWebSession) return requestShenzhenWebEmptyClassroom(token, term, building, weeks, checkCancelled)
+        if (route.useWeb) return requestShenzhenWebEmptyClassroom(token, term, building, weeks, checkCancelled)
         val resMap = linkedMapOf<String, ClassroomItem>()
         return try {
             checkCancelled?.invoke()
@@ -1123,7 +1147,7 @@ class EASWebSource internal constructor(
                     mapOf("nyr" to date, "jxl" to building.id)
                 )
                 checkCancelled?.invoke()
-                val content = requireNotNull(classroomPayload(resp).optJSONArray("content"))
+                val content = requireNotNull(classroomPayload(resp, "daily").optJSONArray("content"))
                 for (i in 0 until content.length()) {
                     val item = content.optJSONObject(i) ?: continue
                     val name = item.optString("CDMC").trim()
@@ -1153,13 +1177,17 @@ class EASWebSource internal constructor(
             checkCancelled?.invoke()
             DataState(resMap.values.toList())
         } catch (access: ClassroomAccessFailure) {
-            access.result()
+            checkCancelled?.invoke()
+            // 某一天失败时丢弃所有已读的日数据，网页必须重新给出整周结果。
+            if (route.canRetryOnWeb(token)) {
+                requestShenzhenWebEmptyClassroom(token, term, building, weeks, checkCancelled)
+            } else access.result()
         } catch (error: Exception) {
             if (checkCancelled != null) {
                 checkCancelled()
                 if (error is CancellationException) throw error
             }
-            LogUtils.e("queryEmptyClassroom: failed, error=${error.message}", error)
+            LogUtils.d("ShenzhenRooms failure=${error.javaClass.simpleName}")
             DataState(DataState.STATE.FETCH_FAILED)
         }
     }
@@ -1244,7 +1272,7 @@ class EASWebSource internal constructor(
             val kbBody = """{"xn":"${term.yearCode}","xq":"${term.termCode}","zc":"$week","type":"json"}"""
             val kbResp = jsonPost(token, "/app/Kbcx/query", kbBody)
             checkCancelled?.invoke()
-            val contentArr = classroomPayload(kbResp).optJSONArray("content")
+            val contentArr = classroomPayload(kbResp, "matrix").optJSONArray("content")
             val dates = mutableListOf<String>()
             for (i in 0 until (contentArr?.length() ?: 0)) {
                 val obj = contentArr?.optJSONObject(i) ?: continue
@@ -1317,7 +1345,7 @@ class EASWebSource internal constructor(
                 mapOf("nyr" to queryDate)
             )
             checkCancelled?.invoke()
-            val content = classroomPayload(response).optJSONArray("content")
+            val content = classroomPayload(response, "overview").optJSONArray("content")
             val sizeBefore = dates.size
             for (index in 0 until (content?.length() ?: 0)) {
                 val row = content?.optJSONObject(index) ?: continue

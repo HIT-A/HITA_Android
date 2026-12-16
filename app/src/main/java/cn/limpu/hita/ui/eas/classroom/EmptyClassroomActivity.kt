@@ -80,6 +80,7 @@ class EmptyClassroomActivity :
     EASActivity<EmptyClassroomViewModel, ComposeViewBinding>() {
 
     override val viewModel: EmptyClassroomViewModel by viewModels()
+    override val supportsShenzhenApiLogin = true
     private var isRefreshing by mutableStateOf(false)
     private var waitingForSelection by mutableStateOf(false)
 
@@ -134,7 +135,7 @@ class EmptyClassroomActivity :
                     getDisplayTermName = ::getDisplayTermName,
                     onBack = { onBackPressedDispatcher.onBackPressed() },
                     onRefresh = ::refresh,
-                    onRelogin = ::launchCurrentWebLogin,
+                    onRelogin = ::launchQueryLogin,
                     onPickTerm = { pickTerm() },
                     onPickBuilding = { pickBuilding() },
                     onPickWeek = { pickWeek() },

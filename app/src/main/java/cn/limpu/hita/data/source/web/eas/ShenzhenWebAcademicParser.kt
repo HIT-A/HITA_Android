@@ -225,8 +225,20 @@ internal object ShenzhenWebAcademicParser {
         }
     }
 
+    // Empty lists (including the legacy {}) are valid. A failed business response has no usable schedule.
+    private fun classroomResponse(body: String): JsonElement? {
+        val root = parse(body) ?: return null
+        if (root.isJsonArray) return root
+        if (!root.isJsonObject) return null
+        val obj = root.asJsonObject
+        if (first(obj, "success").equals("false", ignoreCase = true)) return null
+        val code = first(obj, "code")
+        if (code.isNotBlank() && code != "0" && code != "200") return null
+        return root
+    }
+
     fun parseBuildings(body: String): List<BuildingItem>? {
-        val parsed = parse(body) ?: return null
+        val parsed = classroomResponse(body) ?: return null
         return rowsElement(parsed).mapNotNull { element ->
             val row = element.takeIf { it.isJsonObject }?.asJsonObject ?: return@mapNotNull null
             val id = first(row, "DM", "dm")
@@ -239,8 +251,8 @@ internal object ShenzhenWebAcademicParser {
     }
 
     fun parseClassrooms(leftBody: String, occupancyBody: String): List<ClassroomItem>? {
-        val left = parse(leftBody) ?: return null
-        val occupancy = parse(occupancyBody) ?: return null
+        val left = classroomResponse(leftBody) ?: return null
+        val occupancy = classroomResponse(occupancyBody) ?: return null
         val schedules = mutableMapOf<String, MutableList<JSONObject>>()
         rowsElement(occupancy).forEach { element ->
             val row = element.takeIf { it.isJsonObject }?.asJsonObject ?: return@forEach

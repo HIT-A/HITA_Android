@@ -210,6 +210,100 @@ class ShenzhenEmptyClassroomSuspendContractTest : ShenzhenEmptyClassroomContract
     }
 
     @Test
+    fun fallbackWebErrorDoesNotPublishEmptyOrAllFreeRooms() = runBlocking {
+        apiResponse = { json("{}", 403) }
+        for (badPath in listOf(LEFT_PATH, RIGHT_PATH)) {
+            val token = apiToken().apply { webCookies["SESSION"] = "local-web-session" }
+            webResponse = { request -> when {
+                request.path == badPath -> json("""{"code":500,"message":"error","list":[]}""")
+                request.path == LEFT_PATH -> json("""[{"DM":"A","MC":"教室甲"}]""")
+                else -> json("[]")
+            } }
+            assertFailure(source.queryEmptyClassroomOnce(token, term, building, listOf("2")),
+                message = "空教室数据解析失败")
+        }
+    }
+
+    @Test
+    fun dualSessionUsesOneWebWeekAfterMatrixOverviewOrDailyAccessFailure() = runBlocking {
+        for (failedPath in listOf(MATRIX_PATH, OVERVIEW_PATH, DAILY_PATH)) {
+            apiRequests.clear()
+            webRequests.clear()
+            val token = apiToken().apply { webCookies["SESSION"] = "local-web-session" }
+            apiResponse = { request -> when (request.path) {
+                MATRIX_PATH -> when (failedPath) {
+                    MATRIX_PATH -> json("{}", 403)
+                    OVERVIEW_PATH -> json("""{"content":[]}""")
+                    else -> matrix()
+                }
+                OVERVIEW_PATH -> json("""{"code":401}""")
+                DAILY_PATH -> if (form(request)["nyr"] == MATRIX_WEEK_DATES.first()) {
+                    json("""{"content":[{"CDMC":"API-only","DJ1":"1"}]}""")
+                } else json("""{"code":403}""")
+                else -> error("Unexpected API call")
+            } }
+            webResponse = { request -> when (request.path) {
+                LEFT_PATH -> json("""[{"DM":"B","MC":"教学楼乙"}]""")
+                RIGHT_PATH -> json("""[{"CDDM":"B","XQJ":"3","XJ":"4","PKBJ":"1"}]""")
+                else -> error("Unexpected Web call")
+            } }
+
+            val result = source.queryEmptyClassroomOnce(token, term, building, listOf("2"))
+
+            assertRooms(result, Room("B", "教学楼乙", special = null, schedule = listOf(Slot(3, 4))))
+            val expectedApi = when (failedPath) {
+                MATRIX_PATH -> listOf(MATRIX_PATH)
+                OVERVIEW_PATH -> listOf(MATRIX_PATH, OVERVIEW_PATH)
+                else -> listOf(MATRIX_PATH, DAILY_PATH, DAILY_PATH)
+            }
+            assertEquals(expectedApi, apiRequests.map { it.path })
+            assertEquals(listOf(LEFT_PATH, RIGHT_PATH), webRequests.map { it.path })
+            apiRequests.forEach { assertFalse(it.getHeader("Cookie").orEmpty().contains("local-web-session")) }
+            webRequests.forEach {
+                assertWebPost(it, 2)
+                assertNull(it.getHeader("authorization"))
+            }
+            assertEquals("local-api-token", token.accessToken)
+        }
+    }
+
+    @Test
+    fun dualSessionDoesNotMixPartialResultsOnWebExpiryOrSwitchForADailyServerError() = runBlocking {
+        val token = apiToken().apply { webCookies["SESSION"] = "local-web-session" }
+        apiResponse = { request -> if (request.path == MATRIX_PATH) matrix() else json("{}", 503) }
+        assertFailure(source.queryEmptyClassroomOnce(token, term, building, listOf("2")))
+        assertTrue(webRequests.isEmpty())
+
+        apiResponse = { json("{}", 403) }
+        webResponse = { json("{}", 401) }
+        val failed = source.queryEmptyClassroomOnce(token, term, building, listOf("2"))
+        assertFailure(failed, DataState.STATE.NOT_LOGGED_IN, "深圳 Web 会话已失效")
+        assertEquals(listOf(LEFT_PATH), webRequests.map { it.path })
+        assertEquals(listOf(MATRIX_PATH, DAILY_PATH, MATRIX_PATH), apiRequests.map { it.path })
+    }
+
+    @Test
+    fun delayedApiDenialCannotBorrowANewWebSessionOrAnotherAccount() = runBlocking {
+        for (change in listOf("new", "account", "revision")) {
+            val token = apiToken().apply {
+                username = "student"
+                if (change != "new") webCookies["SESSION"] = "local-web-session"
+            }
+            apiResponse = {
+                when (change) {
+                    "new" -> token.webCookies["SESSION"] = "new-session"
+                    "account" -> token.username = "another-student"
+                    else -> token.shenzhenWebRevision++
+                }
+                json("{}", 403)
+            }
+            assertFailure(source.queryEmptyClassroomOnce(token, term, building, listOf("2")),
+                DataState.STATE.FETCH_FAILED, ShenzhenImportApi.DENIED)
+        }
+        assertTrue(webRequests.isEmpty())
+    }
+
+    @Test
     fun webOnceMatchesLegacyRoomAliasesSortedDuplicatesAndCookieCallbacks() = runBlocking {
         webResponse = { request -> when (request.path) {
             LEFT_PATH -> json("""{"list":[
