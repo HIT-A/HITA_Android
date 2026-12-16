@@ -34,6 +34,7 @@ import cn.limpu.hita.data.model.timetable.TermSubject
 import cn.limpu.hita.data.model.timetable.Timetable
 import cn.limpu.hita.data.model.timetable.TimeInDay
 import cn.limpu.hita.data.model.timetable.TimePeriodInDay
+import cn.limpu.hita.data.model.timetable.WEEK_MILLS
 import cn.limpu.hita.data.model.timetable.share.FriendTimetableEntity
 import cn.limpu.hita.feature.timetableshare.protocol.*
 import cn.limpu.hita.ui.design.HitaComposeTheme
@@ -233,6 +234,61 @@ class TimetableComponentInstrumentedTest {
         }
     }
 
+    @Test fun expandedWeekAcceptsFirstHorizontalSwipeAfterRepeatedVerticalEdgePulls() = host { scenario ->
+        val week = mutableLongStateOf(monday)
+        val vertical = AtomicReference<ScrollState>()
+        val bounds = Rect()
+        lateinit var view: ComposeView
+        scenario.onActivity { activity ->
+            view = render(activity) {
+                TimetableWeekPager(
+                    week = week.longValue,
+                    onWeek = { _, next ->
+                        week.longValue = next
+                        true
+                    },
+                ) { date, scroll, _, canInteract ->
+                    LaunchedEffect(scroll) { vertical.set(scroll) }
+                    TimetableWeekContent(
+                        startDate = date,
+                        events = emptyList(),
+                        style = TimetableStyleSheet(cardHeight = 300),
+                        scheduleStructure = schedule,
+                        dateColor = Color.Black,
+                        labelColor = Color.Black,
+                        onEventClick = {},
+                        onEventLongClick = null,
+                        onAddClick = { _, _ -> },
+                        scrollState = scroll,
+                        interactionsAllowed = canInteract,
+                    )
+                }
+            }
+        }
+        waitUntil { (vertical.get()?.maxValue ?: 0) in 1 until Int.MAX_VALUE }
+        scenario.onActivity { assertTrue(view.getGlobalVisibleRect(bounds)) }
+        val scroll = vertical.get()
+        val x = bounds.exactCenterX()
+        val upper = bounds.top + bounds.height() * .35f
+        val lower = bounds.top + bounds.height() * .75f
+
+        // Do not wait for idle between lifting at an edge and starting the next gesture.
+        repeat(3) { drag(x, upper, x, lower) }
+        swipe(bounds, left = true)
+        waitUntil({ "First left swipe after pulling at the top did not change weeks" }) {
+            week.longValue == monday + WEEK_MILLS
+        }
+        assertEquals(0, scroll.value)
+
+        runBlocking { scroll.scrollTo(scroll.maxValue) }
+        repeat(3) { drag(x, lower, x, upper) }
+        swipe(bounds, left = false)
+        waitUntil({ "First right swipe after pulling at the bottom did not change weeks" }) {
+            week.longValue == monday
+        }
+        assertEquals(scroll.maxValue, scroll.value)
+    }
+
     @Test fun pagerDrawsFurtherWeeksWhileTheSelectionIsStillOnTheFirstWeek() = host { scenario ->
         val weekMillis = 7 * 86_400_000L
         val bounds = Rect()
@@ -390,13 +446,19 @@ class TimetableComponentInstrumentedTest {
         val from = bounds.left + bounds.width() * if (left) .85f else .15f
         val to = bounds.left + bounds.width() * if (left) .15f else .85f
         val y = bounds.top + bounds.height() * .45f
+        drag(from, y, to, y)
+    }
+
+    private fun drag(fromX: Float, fromY: Float, toX: Float, toY: Float) {
         val down = SystemClock.uptimeMillis()
-        touch(down, down, MotionEvent.ACTION_DOWN, from, y)
+        touch(down, down, MotionEvent.ACTION_DOWN, fromX, fromY)
         for (step in 1..12) {
             SystemClock.sleep(16)
-            touch(down, SystemClock.uptimeMillis(), MotionEvent.ACTION_MOVE, from + (to - from) * step / 12, y)
+            val fraction = step / 12f
+            touch(down, SystemClock.uptimeMillis(), MotionEvent.ACTION_MOVE,
+                fromX + (toX - fromX) * fraction, fromY + (toY - fromY) * fraction)
         }
-        touch(down, SystemClock.uptimeMillis(), MotionEvent.ACTION_UP, to, y)
+        touch(down, SystemClock.uptimeMillis(), MotionEvent.ACTION_UP, toX, toY)
     }
 
     private fun touch(down: Long, now: Long, action: Int, x: Float, y: Float) {

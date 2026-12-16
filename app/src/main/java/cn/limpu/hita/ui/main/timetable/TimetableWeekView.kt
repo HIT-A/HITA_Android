@@ -5,6 +5,9 @@ import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.FlingBehavior
+import androidx.compose.foundation.gestures.ScrollScope
+import androidx.compose.foundation.gestures.ScrollableDefaults
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -92,6 +95,23 @@ private fun weekViewport(cache: Boolean): Modifier {
             CompositingStrategy.Offscreen
         } else CompositingStrategy.Auto
     }
+}
+
+// 触边后继续向外滑时，不启动没有位移的惯性滚动，否则下一次按下会被纵向滚动接管。
+@Composable
+private fun weekVerticalScroll(state: ScrollState): Modifier {
+    val defaultFling = ScrollableDefaults.flingBehavior()
+    val fling = remember(state, defaultFling) {
+        object : FlingBehavior {
+            override suspend fun ScrollScope.performFling(initialVelocity: Float): Float {
+                if (initialVelocity < 0f && !state.canScrollBackward ||
+                    initialVelocity > 0f && !state.canScrollForward
+                ) return initialVelocity
+                return with(defaultFling) { performFling(initialVelocity) }
+            }
+        }
+    }
+    return Modifier.verticalScroll(state, overscrollEffect = null, flingBehavior = fling)
 }
 
 private data class WeekSwipeEntry(val target: Long, val offsetPx: Float)
@@ -212,7 +232,7 @@ internal fun TimetableWeekContent(
                             // 缩小模式：整天一屏，纵向禁滚；横向滑周保留
                             Modifier
                         } else {
-                            Modifier.verticalScroll(scrollState)
+                            weekVerticalScroll(scrollState)
                         }
                     )
                     .padding(
