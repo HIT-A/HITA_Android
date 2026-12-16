@@ -337,7 +337,8 @@ internal class MainViewModel @Inject constructor(
         }
     }
 
-    fun saveWallpaper(uri: Uri) = changeWallpaper(uri)
+    fun wallpaperCrop() = wallpapers.crop()
+    fun saveWallpaper(uri: Uri, crop: WallpaperCrop) = changeWallpaper(uri, crop)
     fun removeWallpaper() = changeWallpaper(null)
     fun validateWallpaperPath(path: String?) {
         if (path.isNullOrBlank()) return
@@ -352,13 +353,13 @@ internal class MainViewModel @Inject constructor(
         }
     }
 
-    private fun changeWallpaper(uri: Uri?) {
+    private fun changeWallpaper(uri: Uri?, crop: WallpaperCrop = WallpaperCrop()) {
         val request = wallpapers.beginChange()
         wallpaperJob?.cancel()
         val host = activeHost
         wallpaperJob = viewModelScope.launch {
             try {
-                if (uri == null) wallpapers.remove(request) else wallpapers.replace(request, uri)
+                if (uri == null) wallpapers.remove(request) else wallpapers.replace(request, uri, crop)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {

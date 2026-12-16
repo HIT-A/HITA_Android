@@ -7,7 +7,7 @@ import java.util.UUID
 internal interface WallpaperPath {
     fun read(): String
     /** Publish durably before retiring the previous file. Throw on failure. */
-    fun write(path: String)
+    fun write(path: String, crop: WallpaperCrop = WallpaperCrop())
 }
 
 internal enum class WallpaperWriteResult { SAVED, SUPERSEDED }
@@ -22,6 +22,7 @@ internal class WallpaperFiles(private val directory: File, private val preferenc
     fun replace(
         request: Long,
         openInput: () -> InputStream?,
+        crop: WallpaperCrop = WallpaperCrop(),
         checkActive: () -> Unit = {},
     ): WallpaperWriteResult {
         val name = "timetable_wallpaper_${UUID.randomUUID()}"
@@ -47,7 +48,7 @@ internal class WallpaperFiles(private val directory: File, private val preferenc
                 checkActive()
                 if (request != generation) return@synchronized WallpaperWriteResult.SUPERSEDED
                 check(temporary.renameTo(destination)) { "Cannot publish wallpaper file" }
-                preference.write("local://${destination.absolutePath}")
+                preference.write("local://${destination.absolutePath}", crop)
                 published = true
                 retireFilesExcept(destination)
                 WallpaperWriteResult.SAVED

@@ -31,7 +31,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
@@ -145,12 +144,7 @@ internal fun MainScreen(
             // 用户壁纸只属于课表，不应透到“今日 / 助手 / 资讯 / 功能”页的状态栏区域。
             if (timetableWallpaper != null) {
                 Box(modifier = Modifier.fillMaxSize().graphicsLayer { alpha = wallpaperAlpha }) {
-                    Image(
-                        bitmap = timetableWallpaper.asImageBitmap(),
-                        contentDescription = stringResource(R.string.timetable_wallpaper_description),
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
-                    )
+                    WallpaperImage(timetableWallpaper, wallpaper.crop, Modifier.fillMaxSize())
                     Box(
                         modifier = Modifier
                             .fillMaxSize()

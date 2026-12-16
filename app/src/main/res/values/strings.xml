@@ -3,6 +3,12 @@
     <string name="timetable_wallpaper">课表壁纸</string>
     <string name="wallpaper_remove">移除壁纸</string>
     <string name="wallpaper_change">更换壁纸</string>
+    <string name="wallpaper_crop">调整壁纸</string>
+    <string name="wallpaper_crop_hint">拖动调整位置，双指缩放</string>
+    <string name="wallpaper_crop_failed">无法读取这张图片，请重新选择</string>
+    <string name="wallpaper_crop_reset">重置</string>
+    <string name="wallpaper_crop_apply">应用</string>
+    <string name="wallpaper_crop_zoom">壁纸缩放</string>
     <string name="wallpaper_save_failed">壁纸保存失败</string>
     <string name="wallpaper_pick_title">设置课表壁纸</string>
     <string name="timetable_wallpaper_description">课表背景壁纸</string>

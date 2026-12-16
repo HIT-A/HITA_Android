@@ -32,7 +32,7 @@ internal class WallpaperLoader(
     private var request: AutoCloseable? = null
     private var lastPath: String? = null
 
-    fun load(path: String?) {
+    fun load(path: String?, crop: WallpaperCrop = WallpaperCrop()) {
         if (closed || path == lastPath) return
         lastPath = path
         val expected = ++generation
@@ -42,10 +42,13 @@ internal class WallpaperLoader(
         if (path.isNullOrBlank()) return
         request = images.load(path, ready = { resource ->
             if (!closed && expected == generation) {
+                val area = crop.region(resource.width.toFloat() / resource.height, images.viewportRatio)
                 publish?.invoke(
                     resource, true,
-                    WallpaperColorAnalyzer.sampleRegion(resource, 0f, 0f, 1f, 0.12f, viewportRatio = images.viewportRatio),
-                    WallpaperColorAnalyzer.sampleRegion(resource, 0f, 0.12f, 0.08f, 0.88f, viewportRatio = images.viewportRatio),
+                    WallpaperColorAnalyzer.sampleRegion(resource, area.left, area.top, area.width, area.height * .12f),
+                    WallpaperColorAnalyzer.sampleRegion(
+                        resource, area.left, area.top + area.height * .12f, area.width * .08f, area.height * .88f,
+                    ),
                 )
             }
         }, cleared = {
@@ -82,17 +85,24 @@ private class GlideWallpaperImageSource(
 ) : WallpaperImageSource {
     override val viewportRatio get() = display.widthPixels.toFloat() / display.heightPixels.coerceAtLeast(1)
 
-    override fun load(path: String, ready: (Bitmap) -> Unit, cleared: () -> Unit): AutoCloseable {
-        val target = object : CustomTarget<Bitmap>(
-            display.widthPixels.coerceAtLeast(1), display.heightPixels.coerceAtLeast(1)
-        ) {
-            override fun onResourceReady(resource: Bitmap, transition: Transition<in Bitmap>?) = ready(resource)
-            override fun onLoadCleared(placeholder: Drawable?) = cleared()
-        }
-        requests.asBitmap().load(File(path.removePrefix("local://")))
-            .downsample(WallpaperDownsample)
-            .disallowHardwareConfig() // The color sampler reads pixels on a software canvas.
-            .into(target)
-        return AutoCloseable { requests.clear(target) }
+    override fun load(path: String, ready: (Bitmap) -> Unit, cleared: () -> Unit): AutoCloseable =
+        requests.loadWallpaper(File(path.removePrefix("local://")), display, ready, cleared)
+}
+
+internal fun RequestManager.loadWallpaper(
+    model: Any, display: DisplayMetrics, ready: (Bitmap) -> Unit,
+    cleared: () -> Unit, failed: () -> Unit = {},
+): AutoCloseable {
+    val target = object : CustomTarget<Bitmap>(
+        display.widthPixels.coerceAtLeast(1), display.heightPixels.coerceAtLeast(1)
+    ) {
+        override fun onResourceReady(resource: Bitmap, transition: Transition<in Bitmap>?) = ready(resource)
+        override fun onLoadCleared(placeholder: Drawable?) = cleared()
+        override fun onLoadFailed(errorDrawable: Drawable?) = failed()
     }
+    asBitmap().load(model)
+        .downsample(WallpaperDownsample)
+        .disallowHardwareConfig() // The color sampler reads pixels on a software canvas.
+        .into(target)
+    return AutoCloseable { clear(target) }
 }
