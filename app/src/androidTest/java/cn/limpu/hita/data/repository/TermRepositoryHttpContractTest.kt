@@ -292,6 +292,26 @@ class TermRepositoryHttpContractTest : TermRepositoryContractHarness() {
     }
 
     @Test
+    fun olderWebQueryCannotReplaceANewerSameAccountWebLogin() = kotlinx.coroutines.runBlocking {
+        val fixture = fixture(accountToken(EASToken.Campus.SHENZHEN).apply {
+            accessToken = null
+            webCookies["SESSION"] = "old"
+        }, realHttp = true)
+        val stale = fixture.repository.captureQuerySession()
+        fixture.preferences.saveEasToken(fixture.preferences.getEasToken().apply { webCookies["SESSION"] = "new" })
+        assertTrue(stale.isCurrent())
+        webResponse = { request -> when (request.path) {
+            WEB_TERMS -> json(WEB_LIST).addHeader("Set-Cookie", "SESSION=late; Path=/")
+            WEB_CURRENT -> json("""{"p_xn":"2026-2027","p_xq":"1"}""")
+            else -> error("Unexpected web path")
+        } }
+        assertEquals(DataState.STATE.SUCCESS, stale.service.getAllTermsOnce(stale.token).state)
+        assertEquals("late", stale.token.webCookies["SESSION"])
+        assertEquals("new", fixture.preferences.getEasToken().webCookies["SESSION"])
+        assertTrue(apiRequests.isEmpty())
+    }
+
+    @Test
     fun rejectedApiAndWebResponsesDoNotReplaceBusinessCookies() = kotlinx.coroutines.runBlocking {
         val fixture = fixture(accountToken(EASToken.Campus.SHENZHEN).apply {
             cookies["JSESSIONID"] = "original"

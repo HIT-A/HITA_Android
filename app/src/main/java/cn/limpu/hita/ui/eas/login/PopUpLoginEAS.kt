@@ -178,16 +178,11 @@ class PopUpLoginEAS : BottomSheetDialogFragment() {
                         },
                         onAutoLaunch = { campus ->
                             if (!autoLaunchTriggered && pendingWebViewCampus == null && autoLaunchWebLogin &&
-                                campus in setOf(
-                                    EASToken.Campus.BENBU,
-                                    EASToken.Campus.WEIHAI,
-                                    EASToken.Campus.SHENZHEN
-                                ) && isUserAgreementAccepted()
+                                campus != EASToken.Campus.SHENZHEN && isUserAgreementAccepted()
                             ) {
                                 autoLaunchTriggered = true
-                                // 深圳直接显示同一个登录窗口，避免静默窗口超时销毁正在进行的验证。
-                                silentWebLoginTried = campus != EASToken.Campus.SHENZHEN
-                                launchCampusWebLogin(campus, silentMode = silentWebLoginTried, webViewLauncher)
+                                silentWebLoginTried = true
+                                launchCampusWebLogin(campus, silentMode = true, webViewLauncher)
                             }
                         },
                         onSuccess = {

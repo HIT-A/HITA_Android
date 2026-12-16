@@ -15,6 +15,16 @@ class ExamReadStateStoreTest {
     private fun exam(name: String = "数学") = ExamItem().apply {
         courseName = name; examDate = "2026-11-17"; termId = "term"; examTime = "08:00-10:00"
     }
+    @Test fun backgroundReadCannotDisplaceForegroundExamQuery() {
+        val current = scope()
+        val store = ExamReadStateStore { current }
+        val foreground = store.begin(current, "term")
+        assertNotNull(foreground)
+        assertNull(store.begin(current, "term", background = true))
+        assertTrue(store.finish(foreground, DataState(listOf(exam()))))
+        assertNotNull(store.begin(current, "term", background = true))
+    }
+
     @Test fun `unknown success empty and failure are distinct`() {
         val current = scope()
         val store = ExamReadStateStore { current }

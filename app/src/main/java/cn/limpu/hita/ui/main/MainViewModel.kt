@@ -174,12 +174,6 @@ internal class MainViewModel @Inject constructor(
         }
     )
 
-    fun refreshAutomaticTimetable() {
-        startup.nextImport()?.let { execute(listOf(it)) }
-    }
-
-    fun nextAutomaticTimetableCheckDelay(): Long = startup.nextImportCheckDelay()
-
     private fun execute(actions: List<MainStartupAction>) {
         actions.forEach { action ->
             when (action) {
@@ -189,13 +183,15 @@ internal class MainViewModel @Inject constructor(
                         // Re-read account identity even while the Activity is stopped and observes no token.
                         val token = eas.getEasToken()
                         if (action.session != MainSession.from(token)) return@launch
-                        // 深圳本研与网页教务是独立会话。自动导入已经尝试 API 续登，
-                        // 首页只更新抽屉的重登录入口，不能代用户打开 aTrust 或触发验证码。
-                        val allowWebRenewal = token.campus != EASToken.Campus.SHENZHEN
+                        // 深圳两个来源可以各自失效，后台同步无权触发网页验证或标记整个账号。
+                        if (token.campus == EASToken.Campus.SHENZHEN) {
+                            startup.importFinished(action, result)
+                            return@launch
+                        }
                         // Silent WebView renewal first: it reuses still-valid identity cookies so the
                         // user is not asked to log in again on every cold start. The prompt stays as
                         // the fallback for a genuinely expired login.
-                        if (allowWebRenewal && startup.silentRenewalNeeded(action, result)) {
+                        if (startup.silentRenewalNeeded(action, result)) {
                             val effect = MainEffect.SilentRenewal(token.campus, token.stutype)
                             pendingSilentRenewal = PendingSilentRenewal(action, effect)
                             // 没有 Activity 承接就发不出续期：此时不消耗续期预算，
@@ -209,7 +205,6 @@ internal class MainViewModel @Inject constructor(
                         if (startup.importFinished(action, result)) {
                             eas.markSessionExpired()
                             refreshUser()
-                            if (!allowWebRenewal) return@launch
                             pendingSessionExpired = action.session
                             activeHost?.let { emit(it, MainEffect.SessionExpired, action.session) }
                         }

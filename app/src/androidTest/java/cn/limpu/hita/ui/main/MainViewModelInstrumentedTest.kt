@@ -72,13 +72,13 @@ class MainViewModelInstrumentedTest {
         assertEquals(2, h.accepted.filter { it.value is MainEffect.Update }.size)
     }
 
-    @Test fun shenzhenStartupKeepsTheReloginEntryWithoutOpeningWebOrPrompt() {
+    @Test fun shenzhenStartupKeepsPartialSessionWithoutOpeningWebOrPrompt() {
         Harness(loggedInEas = true, campus = EASToken.Campus.SHENZHEN).use { h ->
             h.start()
             h.main { h.requests.imports.single().complete(AutoImportResult.NOT_LOGGED_IN) }
             h.flush()
             h.replaceHost(start = true)
-            assertTrue(h.eas.isSessionExpired())
+            assertFalse(h.eas.isSessionExpired())
             assertTrue(h.eas.getEasToken().isLogin())
             assertTrue(h.accepted.none { it.value is MainEffect.SilentRenewal || it.value == MainEffect.SessionExpired })
             assertEquals(1, h.requests.imports.size)

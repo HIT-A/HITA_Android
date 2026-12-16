@@ -313,6 +313,33 @@ class TimetableImportFlowInstrumentedTest {
         }
     }
 
+    @Test fun manualImportCancelsBackgroundAndKeepsPriorityUntilItFinishes() = runBlocking {
+        TimetableImportFlowHarness().use { fixture ->
+            val started = CompletableDeferred<Unit>()
+            val entered = CompletableDeferred<Unit>()
+            val release = CompletableDeferred<Unit>()
+            fixture.fetchTerms = { started.complete(Unit); kotlinx.coroutines.awaitCancellation() }
+            val automatic = fixture.importer.startAutoImportCurrentTimetable(true)!!
+            withTimeout(10_000) { started.await() }
+            fixture.fetchCourses = {
+                entered.complete(Unit)
+                release.await()
+                DataState(listOf(course()))
+            }
+            val manual = async { fixture.import() }
+            try {
+                withTimeout(10_000) { entered.await() }
+                assertTrue(automatic.isCancelled)
+                assertNull(fixture.importer.startAutoImportCurrentTimetable(true))
+            } finally {
+                release.complete(Unit)
+            }
+            assertEquals(DataState.STATE.SUCCESS, withTimeout(10_000) { manual.await() }.state)
+            automatic.join()
+            assertEquals(1, fixture.calls.count { it == "timetable" })
+        }
+    }
+
     @Test fun shenzhenReloginReplacesStalledImportWithoutReleasingItsSuccessor() = runBlocking {
         for (webOnly in listOf(true, false)) TimetableImportFlowHarness(EASToken.Campus.SHENZHEN).use { fixture ->
             val initial = fixture.preferences.getEasToken().apply {
@@ -333,13 +360,14 @@ class TimetableImportFlowInstrumentedTest {
             val completed = CompletableDeferred<AutoImportResult>()
             try {
                 withTimeout(10_000) { started.await() }
+                fixture.importer.cancelAutomaticImport()
                 fixture.preferences.saveEasToken(fixture.preferences.getEasToken().apply { accessToken = "renewed" })
                 fixture.fetchTerms = {
                     freshStarted.complete(Unit)
                     finish.await()
                     DataState(listOf(term()))
                 }
-                val fresh = fixture.importer.startAutoImportCurrentTimetable(true, afterRelogin = true) {
+                val fresh = fixture.importer.startAutoImportCurrentTimetable(true) {
                     completed.complete(it)
                 }!!
                 withTimeout(10_000) { freshStarted.await() }

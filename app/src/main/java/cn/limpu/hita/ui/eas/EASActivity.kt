@@ -102,7 +102,7 @@ abstract class EASActivity<T : EASViewModel, V : ViewBinding> : HiltBaseActivity
             easRepository,
             directTo = null,
             autoLaunchWebLogin = autoLaunchWebLoginForSessionRecovery &&
-                !(supportsShenzhenApiLogin && tokenCampus == EASToken.Campus.SHENZHEN),
+                tokenCampus != EASToken.Campus.SHENZHEN,
             preferredCampus = tokenCampus,
             onResponseListener = object : PopUpLoginEAS.OnResponseListener {
                 override fun onSuccess(window: PopUpLoginEAS) {
@@ -133,9 +133,10 @@ abstract class EASActivity<T : EASViewModel, V : ViewBinding> : HiltBaseActivity
 
     protected fun recoverAcademicSession(state: DataState<*>) {
         if (!state.requiresAcademicLogin()) return
+        // 深圳只显示对应页面的恢复入口，另一来源仍可能有效。
+        val token = easRepository.getEasToken()
+        if (token.campus == EASToken.Campus.SHENZHEN) return
         easRepository.markSessionExpired()
-        // 深圳 API 自行续期。网页验证码需要用户交互，只由页面的重登录入口打开。
-        if (easRepository.getEasToken().campus == EASToken.Campus.SHENZHEN) return
         if (silentLoginAttempted || waitingForWebLogin || verifyingWebSession ||
             easRepository.cacheOwnerKey() == null ||
             !getSharedPreferences("user_agreement", MODE_PRIVATE).getBoolean("accepted", false)
@@ -144,7 +145,6 @@ abstract class EASActivity<T : EASViewModel, V : ViewBinding> : HiltBaseActivity
         // A silent attempt can restore an existing session. Interactive verification stays
         // on the explicit relogin path, so cancelling never opens a second login window.
         silentLoginAttempted = true
-        val token = easRepository.getEasToken()
         launchDirectWebLogin(token.campus, token.stutype, silent = true)
     }
 

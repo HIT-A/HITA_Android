@@ -68,6 +68,7 @@ internal class EASTimetableImportRepository(
     private val examImportRepository: ExamImportRepository,
     private val autoGroupImportedTimetable: (String) -> Unit,
     private val examReads: ExamReadStateStore? = null,
+    private val manualImports: MutableMap<EasTimetableImportGuard, EasQueryScope> = mutableMapOf(),
 ) {
     private companion object {
         /** 研究生课表链路一次导入要串行访问学期、校历、总课表、已选与作息多个页面。 */
@@ -110,7 +111,9 @@ internal class EASTimetableImportRepository(
         session.ensureCurrent()
         val deadline = SystemClock.elapsedRealtime() + timeoutMillis
         val operation = importOperation ?: synchronized(tokenStateLock) {
-            EasTimetableImportGuard(session.token, authEpoch.get(), deadline)
+            session.ensureCurrent()
+            cancelAutomaticImport()
+            EasTimetableImportGuard(session.token, authEpoch.get(), deadline).also { manualImports[it] = session.scope }
         }
         val graduate = isWeihaiGraduate(session)
         return try {
@@ -234,6 +237,7 @@ internal class EASTimetableImportRepository(
             DataState(DataState.STATE.FETCH_FAILED, error.message)
         } finally {
             operation.finishProcessing()
+            if (importOperation == null) synchronized(tokenStateLock) { manualImports.remove(operation) }
         }
     }
 
@@ -798,13 +802,20 @@ internal class EASTimetableImportRepository(
         return SelectedSubjectMeta(codeMap, teacherMap, creditMap, fieldMap, selectCategoryMap, natureMap)
     }
 
+    fun cancelAutomaticImport() {
+        synchronized(tokenStateLock) {
+            autoImportInProgress.getAndSet(null)?.job?.cancel()
+        }
+    }
+
     fun startAutoImportCurrentTimetable(
         isUndergraduate: Boolean,
-        afterRelogin: Boolean = false,
         onResult: ((AutoImportResult) -> Unit)? = null,
     ): Job? = synchronized(tokenStateLock) {
         val session = captureSession()
         val token = session.token
+        // 后台只能使用已取得的票据，不能在用户不知情时提交本研账号密码。
+        token.allowShenzhenApiRelogin = false
         val graduate = isWeihaiGraduate(session)
         val remoteTimeout = if (graduate) GRADUATE_REMOTE_TIMEOUT_MILLIS else DEFAULT_REMOTE_TIMEOUT_MILLIS
         val importBudget = if (graduate) GRADUATE_IMPORT_BUDGET_MILLIS else DEFAULT_IMPORT_BUDGET_MILLIS
@@ -817,10 +828,7 @@ internal class EASTimetableImportRepository(
             return null
         }
         val previous = autoImportInProgress.get()
-        // 同一会话下的重复刷新照常合并。深圳显式重登即使账号和登录方式相同，票据也可能已经换过。
-        val replace = previous != null && (previous.scope != session.scope ||
-            (afterRelogin && session.campus == EASToken.Campus.SHENZHEN))
-        if (previous != null && !replace) {
+        if (previous?.scope == session.scope || session.scope in manualImports.values) {
             onResult?.invoke(AutoImportResult.SKIPPED_IN_PROGRESS)
             return null
         }
@@ -878,12 +886,15 @@ internal class EASTimetableImportRepository(
                     // The timetable has already committed; an optional exam request must not
                     // turn that successful write into a generic import failure.
                     if (importState.state == DataState.STATE.SUCCESS) result = AutoImportResult.SUCCESS
-                    val examTicket = examReads?.begin(session.scope, term.id)
+                    val examTicket = examReads?.begin(session.scope, term.id, background = true)
+                    if (examReads != null && examTicket == null) return@whileCurrent
                     try {
                         val examTimeout = if (graduate) remoteTimeout else DEFAULT_EXAM_TIMEOUT_MILLIS
                         val examState = withTimeoutOrNull(examTimeout) { session.service.getExamItemsOnce(token, term) }
                             ?: DataState(DataState.STATE.FETCH_FAILED)
                         session.ensureCurrent()
+                        // 前台可能在后台等待网络期间开始查询，旧结果不能再触发登录或写入考试。
+                        if (examReads?.accepts(examTicket) == false) return@whileCurrent
                         if (examState.state != DataState.STATE.SUCCESS) examReads?.finish(examTicket, examState)
                         if (examState.state in setOf(DataState.STATE.NOT_LOGGED_IN, DataState.STATE.TOKEN_INVALID)) {
                             // 深圳考试可走另一套会话。考试页保留重登录提示，不能否定已提交的课表。
@@ -907,7 +918,9 @@ internal class EASTimetableImportRepository(
                                     // Once this guard passes, the complete exam batch commits atomically.
                                     coroutine.ensureActive()
                                     session.ensureCurrent()
-                                    if (!operation.isCurrentSession(authEpoch.get(), easPreferenceSource.getEasToken())) {
+                                    if (examReads?.accepts(examTicket) == false ||
+                                        !operation.isCurrentSession(authEpoch.get(), easPreferenceSource.getEasToken())
+                                    ) {
                                         return@runInTransaction 0
                                     }
                                     val timetable = timetableDao.getTimetableByEASCodeCandidatesSync(

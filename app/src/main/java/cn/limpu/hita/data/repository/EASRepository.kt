@@ -207,13 +207,15 @@ class EASRepository @Inject internal constructor(
         tokenStateLock = tokenStateLock,
         autoImportInProgress = autoImportInProgress,
         captureSession = ::captureQuerySession,
-        queryTerms = { queryTermsRemoteOnce(it) },
+        // 自动同步只消费远程结果，不抢占前台学期查询的缓存写入顺序。
+        queryTerms = { it.service.getAllTermsOnce(it.token) },
         applicationScope = queryCoordinator.applicationScope,
         database = database,
         timetableGroupDao = timetableGroupDao,
         examImportRepository = examImportRepository,
         autoGroupImportedTimetable = timetableImportGrouping::autoGroupAfterEasImportSync,
         examReads = examReadStore,
+        manualImports = queryCoordinator.manualImports,
     )
 
     companion object {
@@ -380,6 +382,7 @@ class EASRepository @Inject internal constructor(
         campus: EASToken.Campus,
         studentType: EASToken.TYPE = EASToken.TYPE.UNDERGRAD,
     ): LiveData<DataState<Boolean>> {
+        timetableImportRepository.cancelAutomaticImport()
         val expectedEpoch = authEpoch.get()
         val result = MediatorLiveData<DataState<Boolean>>()
         val loginSource = getService(campus, studentType).login(username, password, null)
@@ -876,7 +879,7 @@ class EASRepository @Inject internal constructor(
                     if (state.state == DataState.STATE.SUCCESS && state.data != null) {
                         emittedRemote = true
                         val result = state.data!!
-                        if (useCache && owner != null && ticket != null) {
+                        if (useCache && owner != null && ticket != null && !state.fromCache && !state.refreshFailed) {
                             try {
                                 withContext(Dispatchers.IO) {
                                     ensureTicket()
@@ -1184,21 +1187,9 @@ class EASRepository @Inject internal constructor(
     fun startAutoImportCurrentTimetable(isUndergraduate: Boolean,
         onResult: ((AutoImportResult) -> Unit)? = null) = timetableImportRepository.startAutoImportCurrentTimetable(isUndergraduate, onResult = onResult)
 
-    /**
-     * 教务重登成功后的统一收尾：立即强制 MERGE 刷新当前学期
-     * （绕过打开应用的 10 分钟节流，节流在调用方）。
-     *
-     * 这里**不再**清空「记住忽略」指纹。用户对某类课表变更勾选「记住」后，
-     * 该选择必须跨会话保留：会话过期重登是常态（静默续期、切网、长时间未用都会
-     * 触发），每次重登都清一次会让记住的选择等于失效。指纹只在用户显式登出或
-     * 切换账号时清除，见 [logout]。
-     */
+    /** 由发起重登的页面重试原请求，避免同时强制导入课表和考试。 */
     fun onEasReloginSuccess() {
         clearSessionExpired()
-        val token = easPreferenceSource.getEasToken()
-        if (!token.isLogin()) return
-        val isUndergrad = token.stutype == EASToken.TYPE.UNDERGRAD
-        timetableImportRepository.startAutoImportCurrentTimetable(isUndergrad, afterRelogin = true)
     }
 
     private val sessionExpiredLiveData = MutableLiveData(false)
@@ -1210,11 +1201,18 @@ class EASRepository @Inject internal constructor(
      * 无法用来区分"有效"与"过期"。页面收到 NOT_LOGGED_IN 时调用 [markSessionExpired]，
      * 抽屉等常驻入口据此提供"重新登录"路径，避免用户只能退出登录或重启应用。
      */
-    fun isSessionExpired(): Boolean = sessionExpiredLiveData.value == true
+    fun isSessionExpired(): Boolean = sessionExpiredLiveData.value == true &&
+        expiredScope == querySessionState.current()
+
+    private var expiredScope: EasQueryScope? = null
 
     fun observeSessionExpired(): LiveData<Boolean> = sessionExpiredLiveData
 
     fun markSessionExpired() {
+        val scope = querySessionState.current()
+        // 深圳本研和网页独立鉴权。某一来源失效时只在该功能内提示。
+        if (scope.campus == EASToken.Campus.SHENZHEN) return
+        expiredScope = scope
         if (sessionExpiredLiveData.value != true) {
             LogUtils.d("session: marked expired")
             sessionExpiredLiveData.value = true
@@ -1222,6 +1220,7 @@ class EASRepository @Inject internal constructor(
     }
 
     fun clearSessionExpired() {
+        expiredScope = null
         if (sessionExpiredLiveData.value != false) {
             sessionExpiredLiveData.value = false
         }
@@ -1344,6 +1343,7 @@ class EASRepository @Inject internal constructor(
                 ) || EasSessionGenerationGuard.blocksStoredSessionInheritance(stored, token)
             ) return
             if (token.accessToken != previousBearer) {
+                if (stored.cookies != previousCookies) return
                 stored.accessToken = token.accessToken
                 stored.refreshToken = token.refreshToken
                 stored.cookies = HashMap(token.cookies)
@@ -1371,6 +1371,10 @@ class EASRepository @Inject internal constructor(
                 LogUtils.d("saveRefreshedEasToken: ignored stale or mismatched session")
                 return
             }
+            // 同账号重新网页登录不会使本研查询失效，旧网页回调也不能再覆盖新 Cookie。
+            if (token.campus == EASToken.Campus.SHENZHEN &&
+                token.shenzhenWebRevision != storedToken.shenzhenWebRevision
+            ) return
             token.password = null
             token.sessionGeneration = EasSessionGenerationGuard.resolveCredentialScopeGeneration(
                 storedToken = storedToken,
