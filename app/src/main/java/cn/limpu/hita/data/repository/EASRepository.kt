@@ -425,7 +425,8 @@ class EASRepository @Inject internal constructor(
                     token,
                     campus,
                     expectedEpoch = expectedEpoch,
-                    credentialsToSave = credentialToSave
+                    credentialsToSave = credentialToSave,
+                    loginNotice = state.message.takeIf { credentialToSave != null }
                 )
             }
             result.removeSource(loginSource)
@@ -439,7 +440,8 @@ class EASRepository @Inject internal constructor(
         campus: EASToken.Campus,
         attempt: Int = 0,
         expectedEpoch: Long,
-        credentialsToSave: EasCredential? = null
+        credentialsToSave: EasCredential? = null,
+        loginNotice: String? = null
     ) {
         if (authEpoch.get() != expectedEpoch) {
             result.value = DataState(false, DataState.STATE.NOT_LOGGED_IN)
@@ -470,7 +472,8 @@ class EASRepository @Inject internal constructor(
                             campus,
                             attempt + 1,
                             expectedEpoch,
-                            credentialsToSave
+                            credentialsToSave,
+                            loginNotice
                         )
                     },
                     LOGIN_ENRICH_RETRY_DELAY_MS
@@ -485,7 +488,7 @@ class EASRepository @Inject internal constructor(
             }
             LogUtils.d("login: saving token campus=$campus hasDisplayInfo=$hasDisplayInfo")
             if (saveEasToken(finalToken, expectedEpoch, credentialsToSave, verifiedBenbuLogin = campus == EASToken.Campus.BENBU)) {
-                result.value = DataState(true, DataState.STATE.SUCCESS)
+                result.value = DataState(true, DataState.STATE.SUCCESS).apply { message = loginNotice }
             } else {
                 result.value = DataState(false, DataState.STATE.NOT_LOGGED_IN)
             }

@@ -120,7 +120,7 @@ class TermRepositoryHttpContractTest : TermRepositoryContractHarness() {
     }
 
     @Test
-    fun shenzhenFreshLdapTokenMustPassItsOwnTermProbeBeforeReplacingStoredSession() {
+    fun shenzhenAliasMustPassItsOwnTermProbeBeforeReplacingStoredSession() {
         val fixture = fixture(accountToken(EASToken.Campus.SHENZHEN).apply {
             webCookies["SESSION"] = "unchanged"
         }, realHttp = true)
@@ -149,6 +149,89 @@ class TermRepositoryHttpContractTest : TermRepositoryContractHarness() {
         assertEquals("new", fixture.preferences.getEasToken().accessToken)
         assertEquals("unchanged", fixture.preferences.getEasToken().webCookies["SESSION"])
         assertTrue(success { fixture.repository.loginCheck() })
+    }
+
+    @Test
+    fun shenzhenConfirmedStudentKeepsLoginWhenOnlyTermsAreForbidden() {
+        for (status in listOf(403, 200)) {
+            apiRequests.clear()
+            val fixture = fixture(accountToken(EASToken.Campus.SHENZHEN).apply {
+                username = "student"
+                webCookies["SESSION"] = "separate-web"
+            }, realHttp = true)
+            apiResponse = { request ->
+                when (request.path) {
+                    "/authentication/ldap" -> json("""{"access_token":"new","info":{"yhdm":"student"}}""")
+                        .addHeader("Set-Cookie", "JSESSIONID=new; Path=/")
+                    API_TERMS -> json(if (status == 403) "{}" else """{"code":403}""", status)
+                        .addHeader("Set-Cookie", "JSESSIONID=denied; Path=/")
+                    else -> json("{}")
+                }
+            }
+            val result = awaitState { fixture.repository.login("student", "local-only") }
+            assertEquals(DataState.STATE.SUCCESS, result.state)
+            assertEquals(true, result.data)
+            assertTrue(result.message.orEmpty().contains("学期列表"))
+            assertTrue(result.message.orEmpty().contains("403"))
+            val stored = fixture.preferences.getEasToken()
+            assertEquals("new", stored.accessToken)
+            assertEquals("new", stored.cookies["JSESSIONID"])
+            assertEquals("separate-web", stored.webCookies["SESSION"])
+            assertFalse(stored.shenzhenApiRejected)
+            assertEquals(1, apiRequests.count { it.path == "/authentication/ldap" })
+            assertEquals(1, apiRequests.count { it.path == API_TERMS })
+            assertEquals("bearer new", apiRequests.last().getHeader("Authorization"))
+            assertTrue(webRequests.isEmpty())
+        }
+    }
+
+    @Test
+    fun ldapRefusalNeverStoresTokenOrProbesTerms() {
+        val fixture = fixture(accountToken(EASToken.Campus.SHENZHEN), realHttp = true)
+        for (status in listOf(403, 200)) {
+            apiRequests.clear()
+            apiResponse = { request ->
+                if (request.path == "/authentication/ldap") {
+                    json("""{"code":403,"access_token":"invalid","info":{"yhdm":"student"}}""", status)
+                } else json("{}")
+            }
+            val failure = awaitState { fixture.repository.login("student", "local-only") }
+            assertEquals(DataState.STATE.FETCH_FAILED, failure.state)
+            assertTrue(failure.message.orEmpty().contains("账号认证被拒（403）"))
+            assertEquals("local-api-token", fixture.preferences.getEasToken().accessToken)
+            assertEquals(1, apiRequests.count { it.path == "/authentication/ldap" })
+            assertTrue(apiRequests.none { it.path == API_TERMS })
+            assertTrue(webRequests.isEmpty())
+        }
+    }
+
+    @Test
+    fun loginProbeCannotIgnoreExplicitExpiryMalformedTermsOrUnknownIdentity() {
+        val fixture = fixture(accountToken(EASToken.Campus.SHENZHEN), realHttp = true)
+        for ((identity, status, body) in listOf(
+            Triple("student", 401, "{}"),
+            Triple("student", 403, """{"code":401}"""),
+            Triple("student", 200, """{"code":403,"message":"token expired"}"""),
+            Triple("student", 403, "<form action='/login'><input name='password'></form>"),
+            Triple("student", 200, """{"code":200}"""),
+            Triple("student", 503, "unavailable"),
+            Triple("", 403, "{}"),
+            Triple("different", 403, "{}"),
+        )) {
+            apiRequests.clear()
+            apiResponse = { request ->
+                when (request.path) {
+                    "/authentication/ldap" -> json("""{"access_token":"new","info":{"yhdm":"$identity"}}""")
+                    API_TERMS -> json(body, status)
+                    else -> json("{}")
+                }
+            }
+            val result = awaitState { fixture.repository.login("student", "local-only") }
+            assertEquals(DataState.STATE.FETCH_FAILED, result.state)
+            assertEquals("local-api-token", fixture.preferences.getEasToken().accessToken)
+            assertEquals(1, apiRequests.count { it.path == "/authentication/ldap" })
+            assertTrue(webRequests.isEmpty())
+        }
     }
 
     @Test
