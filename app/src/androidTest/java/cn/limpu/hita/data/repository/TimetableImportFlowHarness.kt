@@ -18,7 +18,7 @@ import java.io.Closeable
 import java.lang.reflect.Proxy
 import java.util.Calendar
 import java.util.concurrent.CopyOnWriteArrayList
-import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.coroutines.Continuation
 import kotlin.coroutines.intrinsics.startCoroutineUninterceptedOrReturn
 import kotlinx.coroutines.CoroutineScope
@@ -38,7 +38,7 @@ internal class TimetableImportFlowHarness(campus: EASToken.Campus = EASToken.Cam
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     val state = preferences.querySessionState
     val examReads = ExamReadStateStore.forSession(state, scope)
-    val inProgress = AtomicBoolean()
+    val inProgress = AtomicReference<ActiveTimetableImport?>()
     val calls = CopyOnWriteArrayList<String>()
     @Volatile var onSql: (String) -> Unit = {}
     @Volatile var importThread: Thread? = null

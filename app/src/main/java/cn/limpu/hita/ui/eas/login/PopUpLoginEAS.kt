@@ -178,15 +178,10 @@ class PopUpLoginEAS : BottomSheetDialogFragment() {
                         },
                         onAutoLaunch = { campus ->
                             if (!autoLaunchTriggered && pendingWebViewCampus == null && autoLaunchWebLogin &&
-                                campus in setOf(
-                                    EASToken.Campus.BENBU,
-                                    EASToken.Campus.WEIHAI,
-                                    EASToken.Campus.SHENZHEN
-                                ) && isUserAgreementAccepted()
+                                campus != EASToken.Campus.SHENZHEN && isUserAgreementAccepted()
                             ) {
                                 autoLaunchTriggered = true
                                 silentWebLoginTried = true
-                                LogUtils.d("auto launch silent web login for session recovery campus=$campus")
                                 launchCampusWebLogin(campus, silentMode = true, webViewLauncher)
                             }
                         },
@@ -258,7 +253,6 @@ class PopUpLoginEAS : BottomSheetDialogFragment() {
             if (autoLaunchWebLogin && silentWebLoginTried && campus in setOf(
                     EASToken.Campus.BENBU,
                     EASToken.Campus.WEIHAI,
-                    EASToken.Campus.SHENZHEN
                 )
             ) {
                 LogUtils.i("silent session recovery needs interaction; opening visible login")

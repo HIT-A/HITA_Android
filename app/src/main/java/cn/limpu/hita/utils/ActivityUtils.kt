@@ -166,8 +166,7 @@ object ActivityUtils {
             window.preferredCampus = preferredCampus
             window.onResponseListener = object : PopUpLoginEAS.OnResponseListener {
                 override fun onSuccess(window: PopUpLoginEAS) {
-                    // 重登成功统一收尾：清「记住忽略」指纹并立即强制 MERGE 刷新，
-                    // 上游课表变更无需等 10 分钟节流即可进入待确认。
+                    // 由发起页面恢复原操作。首页根据自动刷新开关单独调度。
                     easRepository.onEasReloginSuccess()
                     onResponseListener.onSuccess(window)
                 }

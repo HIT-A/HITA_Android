@@ -9,6 +9,7 @@ import java.util.Locale
 /** Pure classifier for login pages and expired Shenzhen EAS sessions. */
 internal object ShenzhenWebAuthenticationClassifier {
     fun isExpired(statusCode: Int, responseUrl: String?, body: String): Boolean {
+        if (statusCode >= 500) return false
         if (statusCode in 300..399 || statusCode == 401 || statusCode == 403) return true
 
         val uri = responseUrl?.let { runCatching { URI(it) }.getOrNull() }

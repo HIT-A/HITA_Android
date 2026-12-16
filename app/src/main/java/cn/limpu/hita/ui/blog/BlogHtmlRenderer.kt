@@ -33,7 +33,10 @@ object BlogHtmlRenderer {
               line-height: 1.8;
               -webkit-text-size-adjust: 100%;
             }
-            body { padding: 16px 18px 48px; }
+            body { padding: 16px 18px 48px; overflow-wrap: anywhere; }
+            figure { margin-inline: 0; }
+            .katex-display, table { display: block; max-width: 100%; overflow-x: auto; }
+            .katex-display, pre, table { overflow-wrap: normal; }
             a { color: ${cssColor(link)}; text-decoration: none; }
             a:hover { text-decoration: underline; }
             h1, h2, h3, h4, h5, h6 {
@@ -60,6 +63,7 @@ object BlogHtmlRenderer {
             }
             th, td {
               border: 1px solid ${cssColor(tableBorder)};
+              min-width: 4em;
               padding: 8px 10px;
               vertical-align: top;
             }

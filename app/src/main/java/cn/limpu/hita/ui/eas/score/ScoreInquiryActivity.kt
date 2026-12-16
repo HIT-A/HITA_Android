@@ -80,11 +80,13 @@ import cn.limpu.hita.utils.formatCredits
 import com.limpu.style.widgets.PopUpCheckableList
 import dagger.hilt.android.AndroidEntryPoint
 import java.util.Locale
+import cn.limpu.hita.ui.eas.AcademicReloginButton
 
 @AndroidEntryPoint
 class ScoreInquiryActivity :
     EASActivity<ScoreInquiryViewModel, ComposeViewBinding>() {
 
+    override val supportsShenzhenApiLogin = true
     override val viewModel: ScoreInquiryViewModel by viewModels()
     private lateinit var scoreReminderStore: ScoreReminderStore
     private var isRefreshing by mutableStateOf(false)
@@ -154,7 +156,7 @@ class ScoreInquiryActivity :
                     getDisplayTermName = ::getDisplayTermName,
                     onBack = { onBackPressedDispatcher.onBackPressed() },
                     onRefresh = ::refresh,
-                    onRelogin = ::launchCurrentWebLogin,
+                    onRelogin = ::launchQueryLogin,
                     onPickStartTerm = { pickTerm(isStart = true) },
                     onPickEndTerm = { pickTerm(isStart = false) },
                     onPickTestType = { pickTestType() },
@@ -295,6 +297,7 @@ private fun ScoreInquiryScreen(
                 }
             },
             actions = {
+                AcademicReloginButton(onRelogin)
                 IconButton(onClick = onRefresh) {
                     if (isRefreshing) {
                         CircularProgressIndicator(
@@ -329,7 +332,7 @@ private fun ScoreInquiryScreen(
                 contentPadding = PaddingValues(bottom = tokens.spacing.xl)
             ) {
                 if (refreshFailure != null && !isRefreshing) {
-                    item { AcademicRefreshFeedback(refreshFailure, onRefresh, onRelogin) }
+                    item { AcademicRefreshFeedback(refreshFailure, onRefresh, onRelogin = null) }
                 }
                 item {
                     ScoreSummaryCard(summary = summary, localEstimate = localEstimate)

@@ -62,7 +62,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cn.limpu.hita.R
-import cn.limpu.hita.data.model.eas.EASToken
 import cn.limpu.hita.data.model.eas.ShenzhenCourseCatalogItem
 import cn.limpu.hita.data.model.eas.ShenzhenGradeAnalysis
 import cn.limpu.hita.data.model.eas.ShenzhenGradeCourse
@@ -73,12 +72,10 @@ import cn.limpu.hita.data.model.eas.TermItem
 import cn.limpu.hita.ui.base.ComposeViewBinding
 import cn.limpu.hita.ui.design.HitaComposeTheme
 import cn.limpu.hita.ui.design.HitaTheme
-import cn.limpu.hita.ui.design.StaleDataBanner
 import cn.limpu.hita.ui.design.hitaGlassCardBorder
 import cn.limpu.hita.ui.design.hitaGlassCardColors
 import cn.limpu.hita.ui.design.hitaGlassCardModifier
 import cn.limpu.hita.ui.eas.EASActivity
-import cn.limpu.hita.ui.eas.login.PopUpLoginEAS
 import cn.limpu.hita.utils.ActivityUtils
 import cn.limpu.hita.utils.TermNameFormatter
 import cn.limpu.hita.utils.TermUtils
@@ -86,6 +83,12 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.limpu.component.data.DataState
 import dagger.hilt.android.AndroidEntryPoint
 import java.util.Locale
+import cn.limpu.hita.ui.eas.AcademicReloginButton
+import cn.limpu.hita.ui.eas.AcademicRefreshFeedback
+import cn.limpu.hita.ui.eas.academicRefreshFailure
+import cn.limpu.hita.ui.eas.isAcademicLoading
+import cn.limpu.hita.ui.eas.requiresAcademicLogin
+import androidx.compose.ui.res.stringResource
 
 @AndroidEntryPoint
 class ShenzhenGradeAnalysisActivity :
@@ -133,7 +136,7 @@ class ShenzhenGradeAnalysisActivity :
                         else refresh()
                     },
                     onSelectTerm = { showTermPicker() },
-                    onConnectWeb = { connectWebSession() },
+                    onConnectWeb = ::launchCurrentWebLogin,
                     peerComparisonDialog = peerComparisonDialog,
                     onCompareTeachers = { showPeerTeacherComparison() },
                     onDismissComparison = { peerComparisonDialog = null },
@@ -146,24 +149,20 @@ class ShenzhenGradeAnalysisActivity :
 
     private fun bindState() {
         viewModel.terms.observe(this) { state ->
-            if (state.state == DataState.STATE.SUCCESS) {
-                allTerms = state.data.orEmpty()
-                viewModel.reconcileTerms(allTerms)
-                resetSessionRetryState()
-            }
+            allTerms = state.data.orEmpty()
+            if (viewModel.selectedCourse.value == null) recoverAcademicSession(state)
         }
         viewModel.courses.observe(this) { state ->
-            if (state.state == DataState.STATE.SUCCESS) {
-                resetSessionRetryState()
-            }
+            if (viewModel.selectedCourse.value == null) recoverAcademicSession(state)
         }
-        viewModel.analysis.observe(this) { state ->
-            if (state.state == DataState.STATE.SUCCESS) {
-                resetSessionRetryState()
-            }
-        }
+        viewModel.analysis.observe(this, ::recoverAcademicSession)
         viewModel.peerTeacherComparison.observe(this) { state ->
             val dialog = peerComparisonDialog ?: return@observe
+            if (state.requiresAcademicLogin()) {
+                peerComparisonDialog = dialog.copy(loading = false, error = getString(R.string.eas_session_expired), login = true)
+                recoverAcademicSession(state)
+                return@observe
+            }
             when (state.state) {
                 DataState.STATE.SUCCESS -> {
                     peerComparisonDialog = dialog.copy(
@@ -172,12 +171,6 @@ class ShenzhenGradeAnalysisActivity :
                         error = null
                     )
                     resetSessionRetryState()
-                }
-                DataState.STATE.NOT_LOGGED_IN -> {
-                    peerComparisonDialog = dialog.copy(
-                        loading = false,
-                        error = state.message ?: "请先连接深圳 Web 教务"
-                    )
                 }
                 DataState.STATE.FETCH_FAILED -> {
                     peerComparisonDialog = dialog.copy(
@@ -196,9 +189,15 @@ class ShenzhenGradeAnalysisActivity :
         }
     }
 
+    override fun onWebSessionRestored() {
+        peerComparisonDialog = null
+        refresh()
+    }
+
     override fun refresh() {
-        if (viewModel.selectedCourse.value != null) viewModel.retryAnalysis()
-        else viewModel.refreshTerms()
+        if (viewModel.retryAnalysis()) return
+        val needsTerms = academicRefreshFailure(viewModel.terms.value) != null
+        if (!viewModel.retryCourses() || needsTerms) viewModel.refreshTerms()
     }
 
     private fun openExternalCourseIfPresent() {
@@ -230,11 +229,6 @@ class ShenzhenGradeAnalysisActivity :
             .show()
     }
 
-    private fun connectWebSession() {
-        // 直接打开网页登录，不再弹校区/账号选择框。
-        launchDirectWebLogin(EASToken.Campus.SHENZHEN, EASToken.TYPE.UNDERGRAD)
-    }
-
     private fun showPeerTeacherComparison() {
         val course = viewModel.selectedCourse.value ?: return
         peerComparisonDialog = PeerComparisonDialogState(
@@ -256,6 +250,7 @@ class ShenzhenGradeAnalysisActivity :
 }
 
 private data class PeerComparisonDialogState(
+    val login: Boolean = false,
     val courseName: String,
     val loading: Boolean = false,
     val report: ShenzhenHistoricalFailureReport? = null,
@@ -281,14 +276,22 @@ private fun GradeScreen(
     val termsState by viewModel.terms.observeAsState()
     val coursesState by viewModel.courses.observeAsState()
     val analysisState by viewModel.analysis.observeAsState()
-    val activeState = if (selectedCourse != null) analysisState else coursesState ?: termsState
-    val loading = activeState == null || activeState?.state == DataState.STATE.NOTHING
+    val activeState = when {
+        selectedCourse != null -> analysisState
+        selectedTerm == null -> termsState
+        else -> coursesState
+    }
+    val failure = if (selectedCourse != null) academicRefreshFailure(analysisState)
+        else academicRefreshFailure(coursesState, termsState)
+    val loading = activeState.isAcademicLoading() && failure == null
 
     peerComparisonDialog?.let { state ->
         PeerTeacherComparisonDialog(
             state = state,
             onDismiss = onDismissComparison,
-            onRetry = onRetryComparison
+            onRetry = if (state.login) {
+                { onDismissComparison(); onConnectWeb() }
+            } else onRetryComparison
         )
     }
 
@@ -313,6 +316,7 @@ private fun GradeScreen(
                 }
             },
             actions = {
+                AcademicReloginButton(onConnectWeb)
                 IconButton(onClick = onRefresh) {
                     if (loading) CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
                     else Icon(
@@ -326,22 +330,9 @@ private fun GradeScreen(
             )
         )
 
-        if (activeState?.refreshFailed == true) {
-            // 刷新失败但还有上次的成绩可看：提示数据是旧的，页面照常展示。
-            StaleDataBanner(cachedAtMillis = activeState?.cachedAtMillis, onRetry = onRefresh)
-        }
-
+        if (failure != null) AcademicRefreshFeedback(failure, onRefresh, onRelogin = null)
         when {
-            activeState?.state == DataState.STATE.NOT_LOGGED_IN -> StateCard(
-                message = activeState?.message ?: "请先连接深圳 Web 教务",
-                action = "连接 Web 教务",
-                onAction = onConnectWeb
-            )
-            activeState?.state == DataState.STATE.FETCH_FAILED -> StateCard(
-                message = activeState?.message ?: "数据加载失败",
-                action = "重试",
-                onAction = onRefresh
-            )
+            failure != null && activeState?.data == null -> Unit
             selectedCourse != null && analysisState?.state == DataState.STATE.SUCCESS ->
                 AnalysisContent(
                     analysis = requireNotNull(analysisState?.data)
@@ -760,7 +751,7 @@ private fun PeerTeacherComparisonDialog(
                 state.error != null -> Column {
                     Text(state.error, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     TextButton(onClick = onRetry, modifier = Modifier.padding(top = 8.dp)) {
-                        Text("重试")
+                        Text(stringResource(if (state.login) R.string.eas_relogin_entry else R.string.stale_data_retry))
                     }
                 }
                 report == null -> Text("尚未生成查询结果")

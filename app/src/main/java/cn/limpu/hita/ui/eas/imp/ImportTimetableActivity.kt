@@ -63,6 +63,7 @@ import cn.limpu.hita.R
 import cn.limpu.hita.data.analytics.UsageAnalyticsClient
 import cn.limpu.hita.data.analytics.UsageAnalyticsDimensions
 import cn.limpu.hita.data.analytics.UsageAnalyticsEvent
+import cn.limpu.hita.data.model.eas.EASToken
 import cn.limpu.hita.data.model.eas.TermItem
 import cn.limpu.hita.data.model.timetable.TimePeriodInDay
 import cn.limpu.hita.data.repository.SnapshotRetention
@@ -88,15 +89,19 @@ import java.util.Date
 class ImportTimetableActivity :
     EASActivity<ImportTimetableViewModel, ComposeViewBinding>() {
 
+    override val supportsShenzhenApiLogin = true
     override val viewModel: ImportTimetableViewModel by viewModels()
 
     override fun shouldRefreshOnStart(): Boolean = false
-    // 进页即校验教务会话：过期立即弹重登窗，而不是等导入失败才发现。
-    override fun shouldCheckLoginOnStart(): Boolean = true
+    // 深圳的学期查询本身就是登录校验，不能再并发发起第二轮验证。
+    override fun shouldCheckLoginOnStart(): Boolean {
+        val token = easRepository.getEasToken()
+        return token.campus != EASToken.Campus.SHENZHEN || (!token.isLogin() && !autoImportPending)
+    }
 
     private var autoImportPending: Boolean = false
     private var autoImportTriggered: Boolean = false
-    private var importActionInFlight: Boolean = false
+    private var accessProblem by mutableStateOf<String?>(null)
     private var termQueryInFlight: Boolean = false
     private var calibrationPromptTermCode: String? = null
     private var openTermPickerWhenLoaded: Boolean = false
@@ -134,6 +139,9 @@ class ImportTimetableActivity :
                             refresh()
                         }
                     },
+                    accessProblem = accessProblem,
+                    onRelogin = { launchQueryLogin() },
+                    onWebLogin = { launchCurrentWebLogin() },
                     onShowSnapshots = { showSnapshotHistory() },
                     onPickTerm = { pickTerm() },
                     onImport = {
@@ -156,8 +164,7 @@ class ImportTimetableActivity :
         }
         if (easRepository.getEasToken().isLogin()) {
             refresh()
-        }
-        if (autoImportPending) {
+        } else if (autoImportPending) {
             ensureLoggedInForImport {
                 refresh()
             }
@@ -165,6 +172,7 @@ class ImportTimetableActivity :
     }
 
     override fun refresh() {
+        accessProblem = null
         importEnabled = false
         importing = false
         importSuccess = null
@@ -214,8 +222,14 @@ class ImportTimetableActivity :
         }
         viewModel.termsLiveData.observe(this) { data ->
             isRefreshing = false
+            if (showShenzhenAccessProblem(data)) {
+                termQueryInFlight = false
+                openTermPickerWhenLoaded = false
+                return@observe
+            }
             when (data.state) {
                 DataState.STATE.SUCCESS -> {
+                    importEnabled = !viewModel.scheduleStructureLiveData.value?.data.isNullOrEmpty()
                     termQueryInFlight = false
                     resetSessionRetryState()
                     val terms = data.data.orEmpty()
@@ -274,29 +288,40 @@ class ImportTimetableActivity :
             }
             if (it.state == DataState.STATE.NOTHING) {
                 importing = false
-                importActionInFlight = false
                 return@observe
             }
             importing = false
             importSuccess = it.state == DataState.STATE.SUCCESS
+            if (showShenzhenAccessProblem(it)) return@observe
             when {
                 it.state == DataState.STATE.SUCCESS -> {
-                    importActionInFlight = false
                     resetSessionRetryState()
-                    Toast.makeText(this, R.string.import_success, Toast.LENGTH_SHORT).show()
+                    val notice = it.message?.takeIf(String::isNotBlank)
+                    if (notice == null) {
+                        Toast.makeText(this, R.string.import_success, Toast.LENGTH_SHORT).show()
+                    } else {
+                        Toast.makeText(this, getString(R.string.import_with_notice, notice), Toast.LENGTH_LONG).show()
+                    }
                 }
 
                 it.state == DataState.STATE.NOT_LOGGED_IN -> {
-                    // 不再受 importActionInFlight 门控：会话失效时始终提供重登入口。
                     if (!handleSessionExpired { retryImportFlow() }) {
-                        importActionInFlight = false
                         showImportFailureWithRelogin(it.message)
                     }
                 }
 
+                viewModel.hasShenzhenSession() && it.state == DataState.STATE.FETCH_FAILED -> {
+                    // 身份校验由上面的分支处理，无法解析数据时不引导用户重复输入密码。
+                    resetSessionRetryState()
+                    AlertDialog.Builder(this)
+                        .setTitle(R.string.import_failed)
+                        .setMessage(it.message?.takeIf(String::isNotBlank) ?: getString(R.string.import_incomplete))
+                        .setPositiveButton(android.R.string.ok, null)
+                        .show()
+                }
+
                 else -> {
                     // 失效页特征漏匹配时归类为普通失败：toast 升级为带重登入口的对话框。
-                    importActionInFlight = false
                     resetSessionRetryState()
                     showImportFailureWithRelogin(it.message)
                 }
@@ -345,7 +370,22 @@ class ImportTimetableActivity :
             .show()
     }
 
+    // 学期、日期、作息和导入可能先后失败。只显示一个可操作的提示，不由回调反复打开认证。
+    private fun showShenzhenAccessProblem(state: DataState<*>): Boolean {
+        if (!viewModel.hasShenzhenSession()) return false
+        accessProblem = when (state.state) {
+            DataState.STATE.NOT_AVAILABLE -> state.message ?: getString(R.string.import_shenzhen_api_unavailable)
+            DataState.STATE.NOT_LOGGED_IN, DataState.STATE.TOKEN_INVALID ->
+                getString(R.string.import_shenzhen_login_required)
+            else -> return false
+        }
+        importEnabled = false
+        autoImportTriggered = true
+        return true
+    }
+
     private fun recoverImportSessionIfNeeded(state: DataState<*>) {
+        if (showShenzhenAccessProblem(state)) return
         if (state.state != DataState.STATE.NOT_LOGGED_IN &&
             state.state != DataState.STATE.TOKEN_INVALID
         ) {
@@ -391,7 +431,7 @@ class ImportTimetableActivity :
     }
 
     private fun maybeAutoImport() {
-        if (!autoImportPending || autoImportTriggered) return
+        if (!autoImportPending || autoImportTriggered || accessProblem != null) return
         if (viewModel.isBenbuTerm() && viewModel.benbuCalibrationConfirmedLiveData.value != true) return
         if (startImportFlow()) {
             autoImportTriggered = true
@@ -400,7 +440,6 @@ class ImportTimetableActivity :
 
     private fun startImportFlow(): Boolean {
         if (viewModel.startImportTimetable()) {
-            importActionInFlight = true
             importing = true
             importSuccess = null
             if (viewModel.isBenbuTerm()) {
@@ -413,7 +452,6 @@ class ImportTimetableActivity :
 
     private fun retryImportFlow(): Boolean {
         if (viewModel.retryImportTimetable()) {
-            importActionInFlight = true
             importing = true
             importSuccess = null
             return true
@@ -613,6 +651,9 @@ private fun ImportTimetableScreen(
     getDisplayTermName: (TermItem) -> String,
     onBack: () -> Unit,
     onRefresh: () -> Unit,
+    accessProblem: String?,
+    onRelogin: () -> Unit,
+    onWebLogin: () -> Unit,
     onShowSnapshots: () -> Unit,
     onPickTerm: () -> Unit,
     onImport: () -> Unit,
@@ -703,11 +744,22 @@ private fun ImportTimetableScreen(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(bottom = tokens.spacing.xl)
         ) {
+            if (accessProblem != null) {
+                item {
+                    Column(Modifier.fillMaxWidth().padding(horizontal = tokens.spacing.lg)) {
+                        Text(accessProblem, color = MaterialTheme.colorScheme.error)
+                        Row {
+                            TextButton(onClick = onWebLogin) { Text(stringResource(R.string.import_shenzhen_web)) }
+                            TextButton(onClick = onRelogin) { Text(stringResource(R.string.eas_relogin_entry)) }
+                        }
+                    }
+                }
+            }
             item {
                 ImportHeader(
                     termText = selectedTerm?.let(getDisplayTermName)
                         ?: stringResource(R.string.pick_import_term),
-                    importEnabled = importEnabled,
+                    importEnabled = importEnabled && accessProblem == null && startDateState?.state == DataState.STATE.SUCCESS,
                     importing = importing,
                     importSuccess = importSuccess,
                     onPickTerm = onPickTerm,

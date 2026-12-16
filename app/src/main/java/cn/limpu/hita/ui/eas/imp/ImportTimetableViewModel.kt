@@ -42,7 +42,8 @@ class ImportTimetableViewModel @Inject constructor(
     private val termQueries = TermQueryLiveData(viewModelScope, easRepo.querySessions,
         createRequest = {
             termSession = easRepo.captureQuerySession()
-            easRepo.createTermQueryRequest(termSession)
+            // 深圳导入会根据学期立即请求首周和作息。先等一次真实学期响应，仍然写回成功结果。
+            easRepo.createTermQueryRequest(termSession, showCachedTerms = !hasShenzhenSession())
         },
         onSessionChanged = { cancelSelectionOperations(); selectedTermLiveData.value = null; selectedTermDisplay.updateOptions(emptyList()) },
         onResult = { session, state ->
@@ -177,6 +178,9 @@ class ImportTimetableViewModel @Inject constructor(
     private fun isUndergraduateStudent(): Boolean =
         termSession.studentType == EASToken.TYPE.UNDERGRAD
 
+    internal fun hasShenzhenSession() =
+        termSession.campus == EASToken.Campus.SHENZHEN && termSession.loggedIn
+
     fun startRefreshTerms() {
         termQueries.refresh()
     }
@@ -184,7 +188,14 @@ class ImportTimetableViewModel @Inject constructor(
     fun changeSelectedTerm(termItem: TermItem) {
         selectedTermDisplay.updateTerm(termItem)
         val current = selectedTermLiveData.value
-        if (current?.yearCode == termItem.yearCode && current?.termCode == termItem.termCode) return
+        if (current?.yearCode == termItem.yearCode && current?.termCode == termItem.termCode) {
+            // 同一学期补登以后，失败的日期或作息也需要重新加载。
+            val retryMetadata = hasShenzhenSession() && listOf(
+                startDateLiveData.value?.state, scheduleStructureLiveData.value?.state
+            ).any { it == DataState.STATE.NOT_LOGGED_IN || it == DataState.STATE.TOKEN_INVALID ||
+                it == DataState.STATE.NOT_AVAILABLE || it == DataState.STATE.FETCH_FAILED }
+            if (!retryMetadata) return
+        }
         cancelSelectionOperations()
         selectedTermLiveData.value = termItem
     }
@@ -224,7 +235,10 @@ class ImportTimetableViewModel @Inject constructor(
         val schedule = scheduleStructureLiveData.value?.takeIf { it.state == DataState.STATE.SUCCESS }?.data ?: return false
         val capturedDate = cloneCalendar(date)
         val capturedSchedule = schedule.map { it.clone() }
-        val session = termSession
+        // 同账号续登可不改变 scope，但学期查询时捕获的 bearer、Cookie 与拒绝标记已经过时。
+        val session = if (hasShenzhenSession()) {
+            easRepo.captureQuerySession().takeIf { it.scope == termSession.scope && it.isCurrent() } ?: return false
+        } else termSession
         val generation = ++importGeneration
         importOperation = UsageAnalyticsClient.begin(UsageAnalyticsEvent.TIMETABLE_IMPORT_STARTED, mapOf("source" to "eas"))
         importTimetableResultLiveData.value = DataState(DataState.STATE.LOADING)

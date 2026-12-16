@@ -77,10 +77,11 @@ object RepositoryModule {
     @Singleton
     internal fun provideEasRepositoryServiceFactories(): EasRepositoryServiceFactories =
         EasRepositoryServiceFactories(
-            shenzhen = { onTokenRefreshed, credentialProvider ->
+            shenzhen = { onTokenRefreshed, credentialProvider, apiSessionChanged ->
                 EASWebSource(
                     onTokenRefreshed = onTokenRefreshed,
                     credentialProvider = credentialProvider,
+                    onApiSessionChanged = apiSessionChanged,
                 )
             },
             benbu = { onTokenRefreshed -> BenbuEASWebSource(onTokenRefreshed) },

@@ -40,20 +40,25 @@ class MainStartupCoordinatorTest {
         assertEquals(other, coordinator.accountChanged(other, false).imports().single().session)
     }
 
-    @Test fun returningToForegroundAllowsNewImportAfterSuccessAndFailure() {
-        val first = coordinator.accountChanged(account, false).imports().single()
-        clock += 1000
-        coordinator.importFinished(first, AutoImportResult.SUCCESS)
-        clock += AUTO_IMPORT_INTERVAL_MS - 1
-        assertEquals(1L, coordinator.nextImportCheckDelay())
-        assertTrue(coordinator.nextImport() == null)
-        clock++
-        val retry = requireNotNull(coordinator.nextImport())
-        assertEquals(account, retry.session)
-        coordinator.importFinished(retry, AutoImportResult.FAILED)
-        assertTrue(coordinator.nextImport() == null)
-        clock += AUTO_IMPORT_INTERVAL_MS
-        assertEquals(account, coordinator.start(true, 100).imports().single().session)
+    @Test fun timeAndCookieReplaysDoNotRestartImportUntilExplicitRelogin() {
+        for (result in listOf(AutoImportResult.SUCCESS, AutoImportResult.FAILED)) {
+            val next = account.copy(key = "SHENZHEN:$result")
+            settings.last = 0
+            val request = coordinator.accountChanged(next, false).imports().single()
+            coordinator.importFinished(request, result)
+            repeat(3) {
+                clock += 20 * 60 * 1000L
+                assertTrue(coordinator.start(true, 100).imports().isEmpty())
+                assertTrue(coordinator.accountChanged(next, false).imports().isEmpty())
+            }
+            coordinator.reloginSucceeded()
+            assertEquals(next, coordinator.start(true, 100).imports().single().session)
+        }
+    }
+
+    @Test fun futureSuccessTimestampDoesNotBlockStartupAfterClockCorrection() {
+        settings.last = clock + 1000
+        assertEquals(account, coordinator.accountChanged(account, false).imports().single().session)
     }
 
     @Test fun onlyCurrentSuccessfulImportRecordsCompletionTimeOnce() {

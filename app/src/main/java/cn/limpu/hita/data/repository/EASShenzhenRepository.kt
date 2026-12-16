@@ -418,6 +418,8 @@ internal class EASShenzhenRepository(
             cacheKey = "training-plans",
             payloadType = shenzhenTrainingPlanListType,
             canRefreshRemotely = token.isLogin(),
+            // 查询会把“2024级”等年级值规范化。保留账号、会话与培养类型校验。
+            acceptGradeUpdate = true,
             remote = { shenzhenService.getShenzhenTrainingPlans(token) },
         )
     }

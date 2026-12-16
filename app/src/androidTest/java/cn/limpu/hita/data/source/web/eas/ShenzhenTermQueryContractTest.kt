@@ -18,6 +18,19 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class ShenzhenTermQueryContractTest : TermQueryContractHarness() {
     @Test
+    fun webSessionCheckDistinguishesServerAndParserFailuresFromExpiredIdentity() {
+        val token = webToken()
+        for (status in listOf(503, 200)) {
+            webResponse = { json("malformed", status) }
+            assertEquals(DataState.STATE.FETCH_FAILED, awaitState { source.loginCheck(token) }.state)
+        }
+        webResponse = { json("{}", 401) }
+        assertEquals(false, success { source.loginCheck(token) }.first)
+        assertTrue(apiRequests.isEmpty())
+        assertTrue(token.hasShenzhenWebSession())
+    }
+
+    @Test
     fun apiStartsEagerlyWithoutAnInitialLoadingState() {
         val entered = CountDownLatch(1)
         val release = CountDownLatch(1)
@@ -51,20 +64,23 @@ class ShenzhenTermQueryContractTest : TermQueryContractHarness() {
     }
 
     @Test
-    fun expiredBearerWithoutWebSessionRequiresLogin() {
-        listOf(401, 403).forEach { status ->
-            apiResponse = { json("""{"code":$status}""", status) }
-            assertEquals(DataState.STATE.NOT_LOGGED_IN, awaitState { source.getAllTerms(apiToken()) }.state)
+    fun expiredBearerRequiresLoginButForbiddenDoesNotResubmitCredentials() {
+        apiResponse = { json("""{"code":401}""", 401) }
+        assertEquals(DataState.STATE.NOT_LOGGED_IN, awaitState { source.getAllTerms(apiToken()) }.state)
+        for (status in listOf(403, 200)) {
+            apiResponse = { json("""{"code":403}""", status) }
+            val denied = awaitState { source.getAllTerms(apiToken()) }
+            assertEquals(DataState.STATE.NOT_AVAILABLE, denied.state)
+            assertTrue(denied.message.orEmpty().contains("403"))
         }
-        assertEquals(2, apiRequests.size)
+        assertEquals(listOf(API_TERMS, API_TERMS, API_TERMS), apiRequests.map { it.path })
         assertTrue(webRequests.isEmpty())
     }
 
     @Test
-    fun apiUsesContentEvenWhenHttpStatusIsAnError() {
+    fun apiErrorWithPartialContentCannotBeCachedAsSuccess() {
         apiResponse = { json("""{"content":[{"XN":"2025-2026","XQ":"2","XNXQMC":"春季","SFDQXQ":"1"}]}""", 500) }
-        val item = success { source.getAllTerms(apiToken()) }.single()
-        assertEquals(listOf("2025-2026", "2025-2026", "2", "春季", "2025-2026 春季", "2025-2026-2", true), termFields(item))
+        assertEquals(DataState.STATE.FETCH_FAILED, awaitState { source.getAllTerms(apiToken()) }.state)
         assertEquals(1, apiRequests.size)
     }
 

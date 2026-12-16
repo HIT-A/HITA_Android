@@ -14,6 +14,7 @@ import com.limpu.component.data.MTransformations
 import cn.limpu.hita.R
 import cn.limpu.hita.utils.LogUtils
 import cn.limpu.hita.data.AppDatabase
+import cn.limpu.hita.data.source.dao.TimetableEventRow
 import cn.limpu.hita.data.model.eas.TermItem
 import cn.limpu.hita.data.model.eas.EASToken
 import cn.limpu.hita.data.model.eas.ShenzhenCourseCatalogItem
@@ -278,46 +279,26 @@ class TimetableRepository @Inject internal constructor(
      * 手动活动、考试、ICS 导入等非 EAS 课程不在这里合并。
      */
     fun getEventsDuringWithColor(from: Long, to: Long): LiveData<List<EventItem>> {
-        return MTransformations.switchMap(eventItemDao.getEventsDuring(from, to)) { events ->
-            attachSubjectColors(events)
-        }
+        return MTransformations.map(eventItemDao.getEventsDuring(from, to)) { withSubjectColors(it) }
     }
 
     /** 显示目标过滤版：只取目标课表集合内与窗口相交的事件，其余逻辑与全量版一致。 */
     fun getEventsDuringWithColor(from: Long, to: Long, timetableIds: List<String>): LiveData<List<EventItem>> {
         if (timetableIds.isEmpty()) return MutableLiveData(emptyList())
-        return MTransformations.switchMap(
-            eventItemDao.getEventsDuringForTimetables(from, to, timetableIds)
-        ) { events ->
-            attachSubjectColors(events)
+        return MTransformations.map(eventItemDao.getEventsDuringForTimetables(from, to, timetableIds)) {
+            withSubjectColors(it)
         }
     }
 
-    private fun attachSubjectColors(events: List<EventItem>): LiveData<List<EventItem>> {
-        val displayEvents = dedupeDisplayEvents(events)
-        val subjects = mutableSetOf<String>()
-        for (e in displayEvents) {
-            if (e.subjectId.isNotBlank()) {
-                subjects.add(e.subjectId)
-            }
+    private fun withSubjectColors(
+        rows: List<TimetableEventRow>,
+        ownerKey: String = currentTimetableOwner(),
+    ): List<EventItem> {
+        rows.forEach { row ->
+            val event = row.event
+            event.color = row.subjectColor ?: if (event.subjectId.isBlank()) manualEventFallbackColor else 0
         }
-        val colorSource = subjectDao.getSubjectColorsWithId(subjects)
-        return MTransformations.map(colorSource) { colors ->
-            val map = mutableMapOf<String, Int>()
-            for (color in colors) {
-                map[color.id] = color.color
-            }
-            for (e in displayEvents) {
-                map[e.subjectId]?.let {
-                    e.color = it
-                } ?: run {
-                    if (e.subjectId.isBlank()) {
-                        e.color = manualEventFallbackColor
-                    }
-                }
-            }
-            displayEvents
-        }
+        return dedupeDisplayEventsForOwner(rows, ownerKey)
     }
 
     internal fun observeTimetableOwner(): Flow<String> = flow {
@@ -329,12 +310,7 @@ class TimetableRepository @Inject internal constructor(
     internal fun observeLocalTimetableEvents(timetableIds: List<String>, ownerKey: String): Flow<List<EventItem>> {
         if (timetableIds.isEmpty()) return flowOf(emptyList())
         return eventItemDao.observeTimetableEventRows(timetableIds).map { rows ->
-            val events = rows.map { row ->
-                row.event.apply {
-                    color = row.subjectColor ?: if (subjectId.isBlank()) manualEventFallbackColor else 0
-                }
-            }
-            dedupeDisplayEventsForOwner(events, ownerKey)
+            withSubjectColors(rows, ownerKey)
         }.distinctUntilChanged(::sameTimetableRevision).flowOn(Dispatchers.Default)
     }
 
@@ -1074,8 +1050,7 @@ class TimetableRepository @Inject internal constructor(
         if (easTables.isEmpty()) return
 
         val easEventKeys = easTables.associate { timetable ->
-            timetable.id to eventItemDao.getImportedClassEventsOfTimetableSync(timetable.id)
-                .mapTo(mutableSetOf()) { importedClassEventIdentityKey(it) }
+            timetable.id to eventItemDao.importedClassRows(timetable.id).mapTo(mutableSetOf()) { it.cleanupKey() }
         }
 
         val deleteIds = defaults.mapNotNull { timetable ->
@@ -1089,8 +1064,7 @@ class TimetableRepository @Inject internal constructor(
                 return@mapNotNull null
             }
 
-            val defaultKeys = eventItemDao.getImportedClassEventsOfTimetableSync(timetable.id)
-                .mapTo(mutableSetOf()) { importedClassEventIdentityKey(it) }
+            val defaultKeys = eventItemDao.importedClassRows(timetable.id).mapTo(mutableSetOf()) { it.cleanupKey() }
             val duplicatedByEas = defaultKeys.isNotEmpty() && easEventKeys.values.any { easKeys ->
                 easKeys.isNotEmpty() && easKeys.containsAll(defaultKeys)
             }
@@ -1559,48 +1533,41 @@ class TimetableRepository @Inject internal constructor(
     private fun currentTimetableOwner(): String =
         FollowedTeachingSectionStore.ownerKey(easPreferenceSource.getEasToken())
 
-    private fun dedupeDisplayEvents(events: List<EventItem>): List<EventItem> =
-        dedupeDisplayEventsForOwner(events, currentTimetableOwner())
+    private fun dedupeDisplayEvents(rows: List<TimetableEventRow>): List<EventItem> =
+        dedupeDisplayEventsForOwner(rows, currentTimetableOwner())
 
-    private fun dedupeDisplayEventsForOwner(events: List<EventItem>, currentOwnerKey: String): List<EventItem> {
-        val seenImportedClasses = mutableSetOf<String>()
-        return events.filter { event ->
+    private fun dedupeDisplayEventsForOwner(rows: List<TimetableEventRow>, currentOwnerKey: String): List<EventItem> {
+        val seenImportedClasses = EasImportIdentity.Occurrences()
+        return rows.filter { (event) ->
             when {
                 event.source.startsWith("${EventItem.SOURCE_FOLLOWED_SCHOOL}:") ||
                     event.source.startsWith("${EventItem.SOURCE_COURSE_PLAN}:") ->
                     event.source.substringAfterLast(':') == currentOwnerKey
                 else -> true
             }
-        }.sortedBy { event ->
+        }.sortedBy { (event) ->
             when {
                 event.source == EventItem.SOURCE_EAS_IMPORT -> 0
                 event.source.startsWith(EventItem.SOURCE_FOLLOWED_SCHOOL) -> 1
                 event.source.startsWith(EventItem.SOURCE_COURSE_PLAN) -> 2
                 else -> 3
             }
-        }.filter { event ->
+        }.mapNotNull { row ->
+            val event = row.event
             val shouldDedupe = event.type == EventItem.TYPE.CLASS && (
                 event.source == EventItem.SOURCE_EAS_IMPORT ||
                     event.source.startsWith(EventItem.SOURCE_FOLLOWED_SCHOOL) ||
                     event.source.startsWith(EventItem.SOURCE_COURSE_PLAN)
                 )
-            !shouldDedupe || seenImportedClasses.add(importedClassEventIdentityKey(event))
+            event.takeIf { !shouldDedupe || seenImportedClasses.add(EasImportIdentity.occurrenceKey(event), row.subjectCode) }
         }
     }
 
-    private fun importedClassEventIdentityKey(event: EventItem): String {
-        return listOf(
-            event.name.trim(),
-            event.place.orEmpty().trim(),
-            event.teacher.orEmpty().trim(),
-            event.from.time.toString(),
-            event.to.time.toString(),
-            event.fromNumber.toString(),
-            event.lastNumber.toString(),
-        ).joinToString("|")
-    }
 
 }
+
+// 清理旧表需要确认课号也一致，避免删除实际不同的课。
+internal fun TimetableEventRow.cleanupKey() = EasImportIdentity.occurrenceKey(event) to subjectCode.orEmpty().trim()
 
 // Room invalidates by table, even when another timetable changed. Preserve the prepared
 // weeks only when every row is identical. EventItem.equals omits type, hidden and createdAt.

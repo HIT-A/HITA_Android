@@ -45,6 +45,8 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import cn.limpu.hita.ui.eas.academicRefreshFailure
+import cn.limpu.hita.ui.eas.withAcademicLoading
 
 data class ShenzhenCourseCatalogQuery(
     val source: ShenzhenCourseCatalogSource,
@@ -197,14 +199,9 @@ class ShenzhenCourseCatalogViewModel @Inject constructor(
     val pools = ShenzhenSelectionPools.all
 
     /** 实际会话是否为威海研究生；所有研究生分流都读取这一处。 */
-    private val graduateToken: EASToken?
-        get() = easRepo.getEasToken().takeIf {
-            it.isLogin() && it.campus == EASToken.Campus.WEIHAI && it.stutype == EASToken.TYPE.GRAD
-        }
-
     private val graduateCatalog = GraduateCourseCatalogRepository { easRepo.captureQuerySession() }
-
-    val isGraduateCatalog: Boolean get() = graduateToken != null
+    val isGraduateCatalog: Boolean
+        get() = easRepo.getEasToken().courseCatalogMode() == CourseCatalogMode.WEIHAI_GRADUATE
 
     /** 研究生动态选课类别（`xkgzszList`）；仅研究生模式使用。 */
     val graduateCategories = MutableLiveData<List<GraduateSelectionCategory>>(emptyList())
@@ -393,8 +390,9 @@ class ShenzhenCourseCatalogViewModel @Inject constructor(
                 query.keyword,
                 query.page
             )
-        } }
+        } }.withAcademicLoading()
     }
+
     private val submissionDraftState = ShenzhenCourseSelectionDraftState()
     private var scheduleTarget: CourseSelectionScheduleTarget? = null
 
@@ -456,7 +454,12 @@ class ShenzhenCourseCatalogViewModel @Inject constructor(
         }
 
     fun startRefresh() {
-        termQueries.refresh()
+        // Reload the actual query. Re-selecting an unchanged term does not submit it again.
+        val needsTerms = academicRefreshFailure(termsLiveData.value) != null
+        if (academicRefreshFailure(selectedCoursesLiveData.value) != null) {
+            selectedTermDisplay.current()?.let { selectedTermLiveData.value = it }
+        }
+        if (!retry() || needsTerms) termQueries.refresh()
     }
 
     fun reconcileTerms(terms: List<TermItem>) {

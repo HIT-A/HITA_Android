@@ -4,9 +4,15 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -14,6 +20,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import cn.limpu.hita.R
+import cn.limpu.hita.data.source.preference.TodaySummaryStore
 import java.time.Instant
 import java.time.format.DateTimeFormatter
 
@@ -31,12 +38,23 @@ internal fun TodaySummaryCards(state: TodayUiState, action: (TodayAction) -> Uni
     val homework = if (showHomework) homeworkCard(state) else null
     val cards = listOfNotNull(exam, homework)
     val fontScale = LocalDensity.current.fontScale
+    val context = LocalContext.current
+    val store = remember(context) { TodaySummaryStore(context) }
     // 两张卡上下排列各占整行，考试的时间与科目才有完整宽度。
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         cards.forEach { model ->
-            val height = if (fixed) Modifier.fillMaxWidth().height(TodayLayoutPolicy.summaryCardHeight(compact, fontScale).dp)
-            else Modifier.fillMaxWidth()
-            SummaryCard(model, height, compact, action)
+            val card = if (model.action == TodayAction.OpenExams) TodaySummaryStore.Card.EXAMS
+                else TodaySummaryStore.Card.HOMEWORK
+            var collapsed by remember(store, card) { mutableStateOf(store.collapsed(card)) }
+            val height = when {
+                collapsed -> Modifier.heightIn(min = 48.dp)
+                fixed -> Modifier.height(TodayLayoutPolicy.summaryCardHeight(compact, fontScale).dp)
+                else -> Modifier
+            }
+            SummaryCard(model, height, compact, action, collapsed) {
+                collapsed = !collapsed
+                store.setCollapsed(card, collapsed)
+            }
         }
     }
 }
@@ -100,45 +118,58 @@ private fun homeworkCard(state: TodayUiState): SummaryCardModel {
 }
 
 @Composable
-private fun SummaryCard(model: SummaryCardModel, modifier: Modifier, compact: Boolean, action: (TodayAction) -> Unit) {
+private fun SummaryCard(
+    model: SummaryCardModel,
+    modifier: Modifier,
+    compact: Boolean,
+    action: (TodayAction) -> Unit,
+    collapsed: Boolean,
+    onToggle: () -> Unit,
+) {
     val secondary = MaterialTheme.colorScheme.onSurfaceVariant
-    // 标题压深一档、正文加粗一级：白卡上正文保持灰色，靠字重而不是颜色区分主次。
     val titleColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.82f)
-    // 做实的白卡 + 细描边 + 轻阴影：两张摘要卡要像独立可点的卡片，不像分组的列表行。
     val cardBorder = BorderStroke(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f))
-    val onClick: () -> Unit = { action(model.action) }
-    if (compact) {
-        TodayCard(modifier, padding = PaddingValues(horizontal = 14.dp, vertical = 12.dp), spacing = 4.dp,
-            onClick = onClick, elevation = 10.dp, opaque = true, border = cardBorder) {
-            SummaryCardTitle(model, secondary, titleColor)
-            Text(model.lines.firstOrNull() ?: model.empty, style = todayLabel(), fontWeight = FontWeight.Medium,
-                maxLines = 1, overflow = TextOverflow.Ellipsis, color = secondary)
-        }
-        return
-    }
-    TodayCard(modifier, padding = PaddingValues(horizontal = 14.dp, vertical = 14.dp), spacing = 4.dp,
-        onClick = onClick, elevation = 10.dp, opaque = true, border = cardBorder) {
-        SummaryCardTitle(model, secondary, titleColor)
-        if (model.lines.isEmpty()) {
-            Text(model.empty, style = todayLabel(), maxLines = 1, overflow = TextOverflow.Ellipsis, color = secondary)
-        } else {
-            model.lines.forEach { line ->
-                Text(line, style = todayLabel(), fontWeight = FontWeight.Medium, maxLines = 1,
-                    overflow = TextOverflow.Ellipsis, color = secondary)
+    val padding = if (compact) 12.dp else 14.dp
+    TodayCard(modifier, padding = PaddingValues(0.dp), onClick = { action(model.action) },
+        elevation = 10.dp, opaque = true, border = cardBorder) {
+        // 右侧独立触控区域只管折叠。标题和正文仍可直接打开详情。
+        Row(Modifier.fillMaxWidth(), verticalAlignment = if (collapsed) Alignment.CenterVertically else Alignment.Top) {
+            Column(
+                Modifier.weight(1f).padding(start = 14.dp).padding(vertical = if (collapsed) 4.dp else padding),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                SummaryCardTitle(model, secondary, titleColor)
+                if (!collapsed) {
+                    if (model.lines.isEmpty()) {
+                        Text(model.empty, style = todayLabel(), maxLines = 1, overflow = TextOverflow.Ellipsis, color = secondary)
+                    } else {
+                        model.lines.take(if (compact) 1 else 3).forEach { line ->
+                            Text(line, style = todayLabel(), fontWeight = FontWeight.Medium, maxLines = 1,
+                                overflow = TextOverflow.Ellipsis, color = secondary)
+                        }
+                    }
+                }
+            }
+            IconButton(onClick = onToggle, modifier = Modifier.size(48.dp)) {
+                Icon(
+                    painterResource(R.drawable.ic_baseline_keyboard_arrow_right_24),
+                    contentDescription = stringResource(
+                        if (collapsed) R.string.today_summary_expand else R.string.today_summary_collapse, model.label,
+                    ),
+                    modifier = Modifier.size(22.dp).rotate(if (collapsed) 90f else -90f),
+                    tint = secondary,
+                )
             }
         }
     }
 }
 
-/** 标题行：图标 + 标题 + 右端箭头，箭头暗示整张卡可以点进去。 */
 @Composable
 private fun SummaryCardTitle(model: SummaryCardModel, iconTint: Color, textColor: Color) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         Icon(painterResource(model.icon), null, Modifier.size(15.dp), tint = iconTint)
         Text(model.label, style = todayLabel(), fontWeight = FontWeight.SemiBold, maxLines = 1,
             overflow = TextOverflow.Ellipsis, color = textColor, modifier = Modifier.weight(1f))
-        Icon(painterResource(R.drawable.ic_baseline_keyboard_arrow_right_24), null, Modifier.size(16.dp),
-            tint = iconTint.copy(alpha = 0.72f))
     }
 }
 

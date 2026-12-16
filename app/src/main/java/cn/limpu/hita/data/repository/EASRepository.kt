@@ -88,8 +88,11 @@ internal interface EasRepositoryWiringEntryPoint {
 
 /** Source construction stays at the repository boundary, including its session-refresh callbacks. */
 internal class EasRepositoryServiceFactories(
-    val shenzhen: ((EASToken) -> Unit, (EASToken.Campus, String?) -> EasCredential?) -> EASShenzhenService =
-        LegacyEasRepositorySourceFactory::shenzhen,
+    val shenzhen: (
+        (EASToken) -> Unit,
+        (EASToken.Campus, String?) -> EasCredential?,
+        (EASToken, String?, Map<String, String>) -> Unit,
+    ) -> EASShenzhenService = LegacyEasRepositorySourceFactory::shenzhen,
     val benbu: ((EASToken) -> Unit) -> EASService = LegacyEasRepositorySourceFactory::benbu,
     val weihai: ((EASToken) -> Unit) -> EASService = LegacyEasRepositorySourceFactory::weihai,
 )
@@ -151,6 +154,7 @@ class EASRepository @Inject internal constructor(
     private val shenzhenService: EASShenzhenService = serviceFactories.shenzhen(
         { token -> saveRefreshedEasToken(token) },
         { campus, username -> easCredentialStore.get(campus, username) },
+        ::saveShenzhenApiSession,
     )
     private val benbuService: EASService = serviceFactories.benbu { token ->
         saveRefreshedEasToken(token)
@@ -203,13 +207,15 @@ class EASRepository @Inject internal constructor(
         tokenStateLock = tokenStateLock,
         autoImportInProgress = autoImportInProgress,
         captureSession = ::captureQuerySession,
-        queryTerms = { queryTermsRemoteOnce(it) },
+        // 自动同步只消费远程结果，不抢占前台学期查询的缓存写入顺序。
+        queryTerms = { it.service.getAllTermsOnce(it.token) },
         applicationScope = queryCoordinator.applicationScope,
         database = database,
         timetableGroupDao = timetableGroupDao,
         examImportRepository = examImportRepository,
         autoGroupImportedTimetable = timetableImportGrouping::autoGroupAfterEasImportSync,
         examReads = examReadStore,
+        manualImports = queryCoordinator.manualImports,
     )
 
     companion object {
@@ -376,6 +382,7 @@ class EASRepository @Inject internal constructor(
         campus: EASToken.Campus,
         studentType: EASToken.TYPE = EASToken.TYPE.UNDERGRAD,
     ): LiveData<DataState<Boolean>> {
+        timetableImportRepository.cancelAutomaticImport()
         val expectedEpoch = authEpoch.get()
         val result = MediatorLiveData<DataState<Boolean>>()
         val loginSource = getService(campus, studentType).login(username, password, null)
@@ -406,8 +413,10 @@ class EASRepository @Inject internal constructor(
             ) {
                 token.electronicExpToken = password
             }
-            if (campus == EASToken.Campus.WEIHAI && token.stutype == EASToken.TYPE.GRAD) {
-                // Graduate login already proved identity; do not repeat it as optional enrichment.
+            val verifiedShenzhenWeb = campus == EASToken.Campus.SHENZHEN && credentialToSave == null &&
+                token.hasShenzhenWebSession() && !token.stuId.isNullOrBlank()
+            if (verifiedShenzhenWeb || (campus == EASToken.Campus.WEIHAI && token.stutype == EASToken.TYPE.GRAD)) {
+                // 深圳网页和威海研究生登录已经核验身份，不再重复请求个人信息。
                 val saved = saveEasToken(token, expectedEpoch)
                 result.value = DataState(saved, if (saved) DataState.STATE.SUCCESS else DataState.STATE.NOT_LOGGED_IN)
             } else {
@@ -516,6 +525,18 @@ class EASRepository @Inject internal constructor(
                 }
                 return@addSource
             }
+            if (token.campus == EASToken.Campus.SHENZHEN) {
+                // 本研与网页已分别回写自己的凭据。校验结束时整份写回会撤销并发续期。
+                val current = synchronized(tokenStateLock) {
+                    val stored = easPreferenceSource.getEasToken()
+                    EasSessionGenerationGuard.acceptsServiceRefresh(
+                        acceptServiceTokenRefresh, checkedToken.sessionGeneration, authEpoch.get(), stored.isLogin(),
+                    ) && !EasSessionGenerationGuard.blocksStoredSessionInheritance(stored, checkedToken)
+                }
+                result.removeSource(checkSource)
+                result.value = DataState(current, if (current) DataState.STATE.SUCCESS else DataState.STATE.NOT_LOGGED_IN)
+                return@addSource
+            }
             if (token.campus == EASToken.Campus.WEIHAI && token.stutype == EASToken.TYPE.GRAD) {
                 result.value = DataState(saveEasToken(checkedToken, expectedEpoch), DataState.STATE.SUCCESS)
                 result.removeSource(checkSource)
@@ -584,6 +605,7 @@ class EASRepository @Inject internal constructor(
         session: EasQuerySession = captureQuerySession(),
         useCache: Boolean = true,
         kind: TermQueryKind = TermQueryKind.ACADEMIC,
+        showCachedTerms: Boolean = true,
     ): TermQueryRequest {
         val cache = TermQueryCache(scoreCacheDao)
         val owner = session.ownerKey
@@ -592,7 +614,7 @@ class EASRepository @Inject internal constructor(
             begin = { queryCoordinator.begin(owner) },
             prepareCache = { owner != null && queryCoordinator.cleanOwnerSync(owner, scoreCacheDao) },
             cacheIsReady = { owner != null && !queryCoordinator.hasPendingCleanup(owner) },
-            readCache = { owner?.let(cache::read).orEmpty() },
+            readCache = { if (showCachedTerms) owner?.let(cache::read).orEmpty() else emptyList() },
             saveCache = { terms, canReplace -> if (owner != null) cache.save(owner, terms, canReplace) },
             queryRemote = {
                 when (kind) {
@@ -857,7 +879,7 @@ class EASRepository @Inject internal constructor(
                     if (state.state == DataState.STATE.SUCCESS && state.data != null) {
                         emittedRemote = true
                         val result = state.data!!
-                        if (useCache && owner != null && ticket != null) {
+                        if (useCache && owner != null && ticket != null && !state.fromCache && !state.refreshFailed) {
                             try {
                                 withContext(Dispatchers.IO) {
                                     ensureTicket()
@@ -1163,23 +1185,11 @@ class EASRepository @Inject internal constructor(
         importMode: TimetableImportMode = TimetableImportMode.REPLACE,
     ) = timetableImportRepository.importTimetableOfTerm(session, term, startDate, schedule, importMode)
     fun startAutoImportCurrentTimetable(isUndergraduate: Boolean,
-        onResult: ((AutoImportResult) -> Unit)? = null) = timetableImportRepository.startAutoImportCurrentTimetable(isUndergraduate, onResult)
+        onResult: ((AutoImportResult) -> Unit)? = null) = timetableImportRepository.startAutoImportCurrentTimetable(isUndergraduate, onResult = onResult)
 
-    /**
-     * 教务重登成功后的统一收尾：立即强制 MERGE 刷新当前学期
-     * （绕过打开应用的 10 分钟节流，节流在调用方）。
-     *
-     * 这里**不再**清空「记住忽略」指纹。用户对某类课表变更勾选「记住」后，
-     * 该选择必须跨会话保留：会话过期重登是常态（静默续期、切网、长时间未用都会
-     * 触发），每次重登都清一次会让记住的选择等于失效。指纹只在用户显式登出或
-     * 切换账号时清除，见 [logout]。
-     */
+    /** 由发起重登的页面重试原请求，避免同时强制导入课表和考试。 */
     fun onEasReloginSuccess() {
         clearSessionExpired()
-        val token = easPreferenceSource.getEasToken()
-        if (!token.isLogin()) return
-        val isUndergrad = token.stutype == EASToken.TYPE.UNDERGRAD
-        startAutoImportCurrentTimetable(isUndergrad)
     }
 
     private val sessionExpiredLiveData = MutableLiveData(false)
@@ -1191,11 +1201,18 @@ class EASRepository @Inject internal constructor(
      * 无法用来区分"有效"与"过期"。页面收到 NOT_LOGGED_IN 时调用 [markSessionExpired]，
      * 抽屉等常驻入口据此提供"重新登录"路径，避免用户只能退出登录或重启应用。
      */
-    fun isSessionExpired(): Boolean = sessionExpiredLiveData.value == true
+    fun isSessionExpired(): Boolean = sessionExpiredLiveData.value == true &&
+        expiredScope == querySessionState.current()
+
+    private var expiredScope: EasQueryScope? = null
 
     fun observeSessionExpired(): LiveData<Boolean> = sessionExpiredLiveData
 
     fun markSessionExpired() {
+        val scope = querySessionState.current()
+        // 深圳本研和网页独立鉴权。某一来源失效时只在该功能内提示。
+        if (scope.campus == EASToken.Campus.SHENZHEN) return
+        expiredScope = scope
         if (sessionExpiredLiveData.value != true) {
             LogUtils.d("session: marked expired")
             sessionExpiredLiveData.value = true
@@ -1203,6 +1220,7 @@ class EASRepository @Inject internal constructor(
     }
 
     fun clearSessionExpired() {
+        expiredScope = null
         if (sessionExpiredLiveData.value != false) {
             sessionExpiredLiveData.value = false
         }
@@ -1310,6 +1328,36 @@ class EASRepository @Inject internal constructor(
         true
     }
 
+    // API and Web queries hold detached snapshots. A late cookie response must not restore
+    // an old bearer, undo a different query's cookie rotation, or touch the other cookie jar.
+    private fun saveShenzhenApiSession(
+        token: EASToken,
+        previousBearer: String?,
+        previousCookies: Map<String, String>,
+    ) {
+        synchronized(tokenStateLock) {
+            val stored = easPreferenceSource.getEasToken()
+            if (token.campus != EASToken.Campus.SHENZHEN || stored.accessToken != previousBearer ||
+                !EasSessionGenerationGuard.acceptsServiceRefresh(
+                    acceptServiceTokenRefresh, token.sessionGeneration, authEpoch.get(), stored.isLogin()
+                ) || EasSessionGenerationGuard.blocksStoredSessionInheritance(stored, token)
+            ) return
+            if (token.accessToken != previousBearer) {
+                if (stored.cookies != previousCookies) return
+                stored.accessToken = token.accessToken
+                stored.refreshToken = token.refreshToken
+                stored.cookies = HashMap(token.cookies)
+            } else {
+                token.cookies.forEach { (name, value) ->
+                    if (value != previousCookies[name] && stored.cookies[name] == previousCookies[name]) {
+                        stored.cookies[name] = value
+                    }
+                }
+            }
+            if (easPreferenceSource.saveEasToken(stored)) publishCurrentToken()
+        }
+    }
+
     private fun saveRefreshedEasToken(token: EASToken) {
         synchronized(tokenStateLock) {
             val storedToken = easPreferenceSource.getEasToken()
@@ -1323,6 +1371,10 @@ class EASRepository @Inject internal constructor(
                 LogUtils.d("saveRefreshedEasToken: ignored stale or mismatched session")
                 return
             }
+            // 同账号重新网页登录不会使本研查询失效，旧网页回调也不能再覆盖新 Cookie。
+            if (token.campus == EASToken.Campus.SHENZHEN &&
+                token.shenzhenWebRevision != storedToken.shenzhenWebRevision
+            ) return
             token.password = null
             token.sessionGeneration = EasSessionGenerationGuard.resolveCredentialScopeGeneration(
                 storedToken = storedToken,
@@ -1332,6 +1384,10 @@ class EASRepository @Inject internal constructor(
             )
             authEpoch.set(token.sessionGeneration)
             val mergedToken = mergeWithStoredEasToken(token, storedToken)
+            if (token.campus == EASToken.Campus.SHENZHEN) {
+                // This callback belongs to Web traffic. Only saveShenzhenApiSession rotates App auth.
+                mergedToken.restoreShenzhenApiSession(storedToken)
+            }
             if (easPreferenceSource.saveEasToken(mergedToken)) publishCurrentToken()
         }
     }
@@ -1350,6 +1406,16 @@ class EASRepository @Inject internal constructor(
                 tokenDeliveryPending.set(false)
                 easTokenLiveData.value = easPreferenceSource.getEasToken()
             }
+        }
+    }
+
+    private fun EASToken.restoreShenzhenApiSession(stored: EASToken) {
+        accessToken = stored.accessToken
+        refreshToken = stored.refreshToken
+        cookies = HashMap(stored.cookies)
+        // 本研保存密码使用登录名，/user/me 可能只返回同一人的学号。
+        if (!stored.accessToken.isNullOrBlank()) {
+            stored.username?.takeIf { it.isNotBlank() && it != "value" }?.let { username = it }
         }
     }
 
@@ -1372,6 +1438,15 @@ class EASRepository @Inject internal constructor(
         token.email = token.email?.takeIf { it.isNotBlank() } ?: stored.email
         token.phone = token.phone?.takeIf { it.isNotBlank() } ?: stored.phone
         token.sfxsx = token.sfxsx?.takeIf { it.isNotBlank() } ?: stored.sfxsx
+        if (token.campus == EASToken.Campus.SHENZHEN) {
+            // 重新登录的一端使用完整的新凭据，不混入旧会话或另一域名的 Cookie。
+            if (token.accessToken.isNullOrBlank()) token.restoreShenzhenApiSession(stored)
+            if (token.webCookies.isEmpty()) {
+                token.webCookies = HashMap(stored.webCookies)
+                token.webBaseUrl = stored.webBaseUrl
+            }
+            return token
+        }
         token.accessToken = token.accessToken?.takeIf { it.isNotBlank() } ?: stored.accessToken
         token.refreshToken = token.refreshToken?.takeIf { it.isNotBlank() } ?: stored.refreshToken
         token.electronicExpToken = token.electronicExpToken?.takeIf { it.isNotBlank() } ?: stored.electronicExpToken

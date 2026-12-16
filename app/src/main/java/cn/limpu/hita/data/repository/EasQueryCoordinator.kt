@@ -1,5 +1,6 @@
 package cn.limpu.hita.data.repository
 
+import cn.limpu.hita.data.model.eas.EasQueryScope
 import cn.limpu.hita.data.source.dao.ScoreCacheDao
 import cn.limpu.hita.data.source.preference.EasQuerySessionState
 import cn.limpu.hita.utils.LogUtils
@@ -24,7 +25,9 @@ internal class EasQueryCoordinator private constructor(private val sessionState:
 
     private val owners = ConcurrentHashMap<String, OwnerLane>()
     private val markerLock = Any()
-    val autoImportInProgress = java.util.concurrent.atomic.AtomicBoolean(false)
+    val autoImportInProgress = java.util.concurrent.atomic.AtomicReference<ActiveTimetableImport?>()
+    // 与自动任务共用 tokenStateLock，同一账号可能有多个手动导入同时等待返回。
+    val manualImports = mutableMapOf<EasTimetableImportGuard, EasQueryScope>()
     val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     private fun lane(owner: String): OwnerLane = owners.computeIfAbsent(owner) {

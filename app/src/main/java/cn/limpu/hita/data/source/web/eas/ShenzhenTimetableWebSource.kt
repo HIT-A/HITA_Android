@@ -17,6 +17,7 @@ import cn.limpu.hita.utils.JsonUtils
 import cn.limpu.hita.utils.LogUtils
 import com.limpu.component.data.DataState
 import java.text.SimpleDateFormat
+import java.time.LocalDate
 import java.util.Calendar
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
@@ -38,8 +39,6 @@ internal class ShenzhenTimetableWebSource(
     private val jwFormPost: (EASToken, String, Map<String, String>, String) -> Connection.Response,
     private val jsonPost: (EASToken, String, String, String) -> Connection.Response,
     private val isJwAuthenticationExpired: (Connection.Response) -> Boolean,
-    private val debugWeek: Int,
-    private val debugDow: Int,
 ) {
     /** Blocking sockets finish on IO; cancellation prevents every subsequent request and delivery. */
     private suspend fun checkedJsonPost(token: EASToken, path: String, body: String, role: String): Connection.Response {
@@ -63,7 +62,7 @@ internal class ShenzhenTimetableWebSource(
 
     suspend fun getStartDateOnce(token: EASToken, term: TermItem): DataState<Calendar> {
         val selected = term.timetableQueryCopy()
-        val useWeb = token.accessToken.isNullOrBlank() && token.hasShenzhenWebSession()
+        val useWeb = ShenzhenCoreDataSourcePolicy.shouldUseWebFallback(token)
         return withContext(Dispatchers.IO) {
             currentCoroutineContext().ensureActive()
             requestStartDate(token, selected, useWeb)
@@ -73,32 +72,27 @@ internal class ShenzhenTimetableWebSource(
     private suspend fun requestStartDate(token: EASToken, term: TermItem, useWeb: Boolean): DataState<Calendar> {
         if (useWeb) return requestCoursePlanningStartDate(token, term)
         try {
-            val calendar = Calendar.getInstance()
-            calendar.firstDayOfWeek = Calendar.MONDAY
-            // 用第1周课表矩阵接口获取第1天日期
-            val weekBody = """{"xn":"${term.yearCode}","xq":"${term.termCode}","zc":"1","type":"json"}"""
-            val weekResp = checkedJsonPost(token, "/app/Kbcx/query", weekBody, "06")
-            val weekJo = JsonUtils.getJsonObject(weekResp.body())
-            val contentArr = weekJo?.optJSONArray("content")
-            val df = SimpleDateFormat("yyyy-MM-dd", Locale.ROOT)
-            if (contentArr != null) {
-                for (i in 0 until contentArr.length()) {
-                    val obj = contentArr.optJSONObject(i) ?: continue
-                    val rqList = obj.optJSONArray("rqList") ?: continue
-                    val firstDay = rqList.optJSONObject(0) ?: continue
-                    val rq = firstDay.optString("RQ")
-                    if (rq.isNotEmpty()) {
-                        val parsed = df.parse(rq)
-                        if (parsed != null) calendar.timeInMillis = parsed.time
-                    }
-                    break
-                }
-            }
-            return DataState(calendar)
+            val content = weekContent(token, term, 1)
+            val firstDate = extractWeekDatesFromKbcx(content).firstOrNull()
+                ?: return if (token.hasShenzhenWebSession()) requestCoursePlanningStartDate(token, term)
+                else DataState(DataState.STATE.FETCH_FAILED, "未获取到第一教学周日期")
+            val date = LocalDate.parse(firstDate)
+            return DataState(Calendar.getInstance().apply {
+                clear()
+                firstDayOfWeek = Calendar.MONDAY
+                set(date.year, date.monthValue - 1, date.dayOfMonth)
+            })
+        } catch (expired: ApiSessionExpired) {
+            return if (token.hasShenzhenWebSession()) requestCoursePlanningStartDate(token, term)
+            else expired.failure()
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (e: Exception) {
             currentCoroutineContext().ensureActive()
+            if (token.hasShenzhenWebSession()) {
+                val web = requestCoursePlanningStartDate(token, term)
+                if (web.state == DataState.STATE.SUCCESS && web.data != null) return web
+            }
             LogUtils.e("getStartDate: failed, error=${e.message}", e)
             return DataState(DataState.STATE.FETCH_FAILED, e.message)
         }
@@ -227,6 +221,13 @@ internal class ShenzhenTimetableWebSource(
                             val body =
                                 """{"RoleCode":"$roleHeader","p_pylx":"$pylx","p_xn":"${term.yearCode}","p_xq":"${term.termCode}","p_xnxq":"$xnxq","p_gjz":"","p_kc_gjz":"","p_xkfsdm":"$xkfs"}"""
                             val resp = checkedJsonPost(token, "/app/Xsxk/queryYxkc?_lang=zh_CN", body, roleHeader)
+                            val denied = ShenzhenImportApi.forbidden(resp)
+                            if (denied || isJwAuthenticationExpired(resp)) {
+                                if (token.hasShenzhenWebSession()) return requestWebSubjects(token, term, studentType)
+                                return if (denied) DataState(DataState.STATE.NOT_AVAILABLE, ShenzhenImportApi.DENIED)
+                                else DataState(DataState.STATE.NOT_LOGGED_IN)
+                            }
+                            if (resp.statusCode() >= 500) return DataState(DataState.STATE.FETCH_FAILED)
                             val jo = JsonUtils.getJsonObject(resp.body())
                             val list = extractYxkcList(jo)
                             if (list != null && list.length() > 0) {
@@ -394,80 +395,90 @@ internal class ShenzhenTimetableWebSource(
 
     suspend fun getTimetableOfTermOnce(term: TermItem, token: EASToken): DataState<List<CourseItem>> {
         val selected = term.timetableQueryCopy()
-        val useWeb = token.accessToken.isNullOrBlank() && token.hasShenzhenWebSession()
+        val useWeb = ShenzhenCoreDataSourcePolicy.shouldUseWebFallback(token)
         val studentType = token.getStudentType()
         return withContext(Dispatchers.IO) {
             currentCoroutineContext().ensureActive()
-            if (useWeb) requestWebTimetable(token, selected, studentType)
-            else requestTimetable(token, selected, studentType)
+            if (useWeb) return@withContext requestWebTimetable(token, selected, studentType)
+            val api = requestTimetable(token, selected, studentType)
+            // 逐周接口缺任意一周时，整份改用已验证的网页课表，绝不拼接两个来源的残缺数据。
+            if (api.state != DataState.STATE.FETCH_FAILED || !token.hasShenzhenWebSession()) {
+                return@withContext api
+            }
+            val web = requestWebTimetable(token, selected, studentType)
+            web.takeIf { it.state == DataState.STATE.SUCCESS && !it.data.isNullOrEmpty() } ?: api
         }
+    }
+
+    private class ApiSessionExpired(val forbidden: Boolean) : Exception() {
+        fun <T> failure(): DataState<T> = if (forbidden) {
+            DataState(DataState.STATE.NOT_AVAILABLE, ShenzhenImportApi.DENIED)
+        } else DataState(DataState.STATE.NOT_LOGGED_IN)
+    }
+
+    private suspend fun weekContent(token: EASToken, term: TermItem, week: Int): org.json.JSONArray {
+        val body = """{"xn":"${term.yearCode}","xq":"${term.termCode}","zc":"$week","type":"json"}"""
+        suspend fun fetch(): Connection.Response {
+            val response = checkedJsonPost(token, ShenzhenImportApi.WEEK, body, "06")
+            if (isJwAuthenticationExpired(response)) {
+                throw ApiSessionExpired(forbidden = ShenzhenImportApi.forbidden(response))
+            }
+            return response
+        }
+        val first = try {
+            fetch()
+        } catch (_: java.net.SocketTimeoutException) {
+            currentCoroutineContext().ensureActive()
+            null
+        }
+        // 只补一次当前周的网关瞬时失败，不重跑整学期或自动重放身份校验。
+        val response = if (first == null || first.statusCode() in 502..504) fetch() else first
+        val json = JsonUtils.getJsonObject(response.body())
+        require(response.statusCode() == 200 && json?.optInt("code", -1) == 200) { "第${week}周课表请求失败" }
+        return requireNotNull(json?.optJSONArray("content")) { "第${week}周课表数据不完整" }
     }
 
     private suspend fun requestTimetable(token: EASToken, term: TermItem, studentType: String): DataState<List<CourseItem>> {
         try {
-            // 策略1：先尝试 querykbrczong 总览接口
-            val zongResult = fetchTimetableFromOverview(token, term)
-            if (!zongResult.isNullOrEmpty()) {
-                LogUtils.d("getTimetableOfTerm: using overview result, count=${zongResult.size}")
-                return DataState(zongResult, DataState.STATE.SUCCESS)
+            // 总览按日期返回且可能没有周次，不能当作全学期数据。先验证第一周，
+            // 再并发读取其余周次。任何一周失败都不得用残缺结果覆盖本地课表。
+            val merged = linkedMapOf<String, CourseItem>()
+            val dayScheduleCache = ConcurrentHashMap<String, List<DayScheduleItem>>()
+            val requests = Semaphore(4)
+            val enrichmentNeeded = linkedSetOf<String>()
+            data class WeekData(val week: Int, val kcxxList: org.json.JSONArray, val weekDates: List<String>)
+
+            suspend fun readWeek(week: Int): WeekData {
+                val content = weekContent(token, term, week)
+                return WeekData(week, extractKcxxListFromKbcxContent(content), extractWeekDatesFromKbcx(content))
             }
 
-            // 策略2：总览没结果，走 Kbcx/query + querykbrcbyday 周表路径
-            LogUtils.d("getTimetableOfTerm: overview empty, falling back to week schedule")
-            val merged = linkedMapOf<String, CourseItem>()
-            fetchSelectedCourseNameByCode(token, term, studentType)
-            val dayScheduleCache = java.util.concurrent.ConcurrentHashMap<String, List<DayScheduleItem>>()
-            val requests = Semaphore(4)
-
-            // 收集所有需要富化的日期，然后并行请求
-            val enrichmentNeeded = java.util.concurrent.ConcurrentLinkedQueue<String>()
-            data class WeekData(val week: Int, val kcxxList: org.json.JSONArray, val weekDates: List<String>)
-            val allWeekData = mutableListOf<WeekData>()
-
-            // 并行获取所有周数据
-            val fetchedWeekData = coroutineScope {
-                (1..25).map { week ->
-                    async {
-                        requests.withPermit {
-                            val kbBody = """{"xn":"${term.yearCode}","xq":"${term.termCode}","zc":"$week","type":"json"}"""
-                            val kbResp = checkedJsonPost(token, "/app/Kbcx/query", kbBody, "06")
-                            val kbJo = JsonUtils.getJsonObject(kbResp.body()) ?: return@withPermit null
-                            if (kbJo.optInt("code", -1) != 200) return@withPermit null
-
-                            val contentArr = kbJo.optJSONArray("content") ?: return@withPermit null
-                            val kcxxList = extractKcxxListFromKbcxContent(contentArr)
-                            val weekDates = extractWeekDatesFromKbcx(contentArr)
-                            if (kcxxList.length() == 0) {
-                                return@withPermit null
-                            }
-                            WeekData(week, kcxxList, weekDates)
-                        }
-                    }
-                }.awaitAll().filterNotNull().sortedBy { it.week }
+            val firstWeek = readWeek(1)
+            val allWeekData = listOf(firstWeek) + coroutineScope {
+                (2..25).map { week -> async { requests.withPermit { readWeek(week) } } }.awaitAll()
             }
 
             // 第一遍：收集需要富化的日期
-            for (wd in fetchedWeekData) {
+            for (wd in allWeekData) {
                 val weekDates = wd.weekDates
                 for (i in 0 until wd.kcxxList.length()) {
                     val kc = wd.kcxxList.optJSONObject(i) ?: continue
                     val kbxx = kc.optString("KBXX", "")
-                    if (kbxx.contains("...") || kbxx.contains("[") || kbxx.contains("【实验】")) {
+                    if (needsDayDetail(kc, kbxx)) {
                         val dow = kc.optInt("XQJ", -1)
                         val dateForDow = weekDates.getOrNull(dow - 1)
-                        if (!dateForDow.isNullOrBlank() && !dayScheduleCache.containsKey(dateForDow)) {
+                        if (!dateForDow.isNullOrBlank()) {
                             enrichmentNeeded.add(dateForDow)
                         }
                     }
                 }
-                allWeekData.add(wd)
             }
 
             // 并行请求所有需要富化的日期
             if (enrichmentNeeded.isNotEmpty()) {
                 LogUtils.d("getTimetableOfTerm: fetching ${enrichmentNeeded.size} day schedules in parallel")
                 coroutineScope {
-                    enrichmentNeeded.distinct().map { date ->
+                    enrichmentNeeded.map { date ->
                         async {
                             requests.withPermit {
                                 dayScheduleCache[date] = fetchDaySchedule(token, date)
@@ -482,32 +493,36 @@ internal class ShenzhenTimetableWebSource(
                 val week = wd.week
                 val kcxxList = wd.kcxxList
                 val weekDates = wd.weekDates
-                val debugWeekRows = mutableListOf<CourseItem>()
                 for (i in 0 until kcxxList.length()) {
                     val kc = kcxxList.optJSONObject(i) ?: continue
                     val dow = kc.optInt("XQJ", -1)
                     val ksjc = kc.optInt("KSJC", -1)
                     val jsjc = kc.optInt("JSJC", -1)
-                    if (dow !in 1..7 || ksjc <= 0) continue
+                    require(dow in 1..7 && ksjc > 0 && (jsjc == -1 || jsjc >= ksjc)) { "课表节次不完整" }
 
                     val kbxx = kc.optString("KBXX", "")
                     val rawCode = kc.optString("KCDM", "")
                     val code = CourseCodeUtils.normalize(rawCode) ?: rawCode
-                    val fallbackName = normalizedCourseName(kbxx)
-                    if (fallbackName.isBlank()) continue
+                    val fallbackName = kc.optString("KCMC", "").trim().ifBlank { normalizedCourseName(kbxx) }
+                    require(fallbackName.isNotBlank()) { "课表缺少课程名称" }
 
-                    val classroom = extractClassroomFromKbxx(kbxx) ?: ""
+                    val classroom = kc.optString("CDMC", "").trim().ifBlank { extractClassroomFromKbxx(kbxx).orEmpty() }
                     val sessionHint = extractSessionHint(kbxx)
 
-                    // 只在 KBXX 包含 ... 或 [] 时才查日课表
-                    val needsEnrichment = kbxx.contains("...") || kbxx.contains("[")
+                    val needsEnrichment = needsDayDetail(kc, kbxx)
                     val dateForDow = weekDates.getOrNull(dow - 1)
                     val canonicalName = if (needsEnrichment && !dateForDow.isNullOrBlank()) {
                         val daySchedules = dayScheduleCache[dateForDow]
                         if (daySchedules != null) bestDayScheduleRawName(daySchedules, dow, ksjc, jsjc, classroom) else null
                     } else null
 
-                    val displayName = composeCourseDisplayName(canonicalName, fallbackName, sessionHint)
+                    // 日课表和 KCMC 可能只有母课程名，保留周表的实验标记。
+                    val lab = kbxx.trimStart().startsWith("【实验】")
+                    val labName = if (lab) normalizedCourseName(kbxx).takeIf {
+                        it != "【实验】" && !it.contains("...") && !it.contains('…')
+                    } else null
+                    val title = composeCourseDisplayName(labName ?: canonicalName, fallbackName, sessionHint)
+                    val displayName = if (lab && !title.startsWith("【实验】")) "【实验】$title" else title
 
                     val teacher = extractTeacher(kc, displayName, kbxx)
                     val last = if (jsjc >= ksjc) jsjc - ksjc + 1 else 1
@@ -523,43 +538,22 @@ internal class ShenzhenTimetableWebSource(
                         this.last = last
                         this.weeks = mutableListOf(week)
                     }
-                    if (week == debugWeek && dow == debugDow) {
-                        debugWeekRows.add(copyCourse(course))
-                    }
                     upsertCourse(merged, course)
-                }
-                if (week == debugWeek) {
-                    val summary = debugWeekRows
-                        .sortedWith(compareBy<CourseItem> { it.dow }.thenBy { it.begin })
-                        .joinToString(" || ") { debugCourseIdentity(it) }
-                    LogUtils.d("[DBG] raw week=$week dow=$debugDow rows=${debugWeekRows.size} term=${term.getCode()} -> $summary")
                 }
             }
 
             val result = merged.values.toMutableList()
             result.forEach { it.weeks = it.weeks.distinct().sorted().toMutableList() }
             result.sortWith(compareBy<CourseItem> { it.dow }.thenBy { it.begin }.thenBy { it.name })
-            val debugBeforeMerge = result
-                .filter { it.dow == debugDow && it.weeks.contains(debugWeek) }
-                .sortedWith(compareBy<CourseItem> { it.begin }.thenBy { it.name })
-            LogUtils.d(
-                "[DBG] dedup week=$debugWeek dow=$debugDow count=${debugBeforeMerge.size} term=${term.getCode()} -> " +
-                    debugBeforeMerge.joinToString(" || ") { debugCourseIdentity(it) }
-            )
             val mergedAdjacent = mergeAdjacentCourses(result)
-            val debugAfterMerge = mergedAdjacent
-                .filter { it.dow == debugDow && it.weeks.contains(debugWeek) }
-                .sortedWith(compareBy<CourseItem> { it.begin }.thenBy { it.name })
-            LogUtils.d(
-                "[DBG] merged week=$debugWeek dow=$debugDow count=${debugAfterMerge.size} term=${term.getCode()} -> " +
-                    debugAfterMerge.joinToString(" || ") { debugCourseIdentity(it) }
-            )
-
             if (mergedAdjacent.isEmpty()) {
                 return DataState(DataState.STATE.FETCH_FAILED, "未获取到课表数据")
             } else {
                 return DataState(mergedAdjacent, DataState.STATE.SUCCESS)
             }
+        } catch (expired: ApiSessionExpired) {
+            return if (token.hasShenzhenWebSession()) requestWebTimetable(token, term, studentType)
+            else expired.failure()
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (e: Exception) {
@@ -575,17 +569,32 @@ internal class ShenzhenTimetableWebSource(
             if (isJwAuthenticationExpired(timetableResponse)) {
                 return DataState(DataState.STATE.NOT_LOGGED_IN, "深圳 Web 会话已失效")
             }
-            val subjectResponse = checkedSelectedSubjects(token, term, studentType)
-            val subjects = if (isJwAuthenticationExpired(subjectResponse)) {
+            if (timetableResponse.statusCode() != 200) return DataState(DataState.STATE.FETCH_FAILED)
+            // 已选课程仅用于补全名称和教师，失败时仍可读个人课表本身。
+            val subjects = try {
+                val response = checkedSelectedSubjects(token, term, studentType)
+                if (response.statusCode() == 200 && !isJwAuthenticationExpired(response)) {
+                    ShenzhenWebAcademicParser.parseSelectedSubjects(response.body()).orEmpty()
+                } else emptyList()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: java.io.IOException) {
+                currentCoroutineContext().ensureActive()
                 emptyList()
-            } else {
-                ShenzhenWebAcademicParser.parseSelectedSubjects(subjectResponse.body()).orEmpty()
             }
-            val courses = ShenzhenWebAcademicParser.parseTimetable(timetableResponse.body(), subjects)
-            if (timetableResponse.statusCode() != 200 || courses == null) {
-                return DataState(DataState.STATE.FETCH_FAILED, "个人课表解析失败")
-            } else {
-                return DataState(courses, DataState.STATE.SUCCESS)
+            var reason = "无法识别课程记录"
+            var unscheduled = 0
+            val courses = ShenzhenWebAcademicParser.parseTimetable(
+                timetableResponse.body(), subjects, onUnscheduled = { unscheduled++ }, onInvalid = { reason = it }
+            )
+            if (courses == null) {
+                return DataState(DataState.STATE.FETCH_FAILED, "个人课表解析失败，$reason。原课表已保留。")
+            }
+            if (unscheduled > 0 && courses.isEmpty()) {
+                return DataState(DataState.STATE.FETCH_FAILED, "本学期暂无已排时间的课程，原课表已保留。")
+            }
+            return DataState(courses, DataState.STATE.SUCCESS).apply {
+                if (unscheduled > 0) message = "有 $unscheduled 条记录未排时间，未加入课表"
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -595,13 +604,24 @@ internal class ShenzhenTimetableWebSource(
         }
     }
 
+    private fun needsDayDetail(row: JSONObject, text: String): Boolean =
+        row.optString("KCMC", "").isBlank() && (text.contains("...") || text.contains("…") ||
+            text.contains("【实验】") || extractSessionHint(text) != null)
+
     private fun extractKcxxListFromKbcxContent(contentArr: org.json.JSONArray): org.json.JSONArray {
+        val rows = org.json.JSONArray()
+        var found = false
         for (i in 0 until contentArr.length()) {
-            val obj = contentArr.optJSONObject(i) ?: continue
-            val arr = obj.optJSONArray("kcxxList") ?: continue
-            return arr
+            val obj = requireNotNull(contentArr.optJSONObject(i)) { "课表分组无效" }
+            if (!obj.has("kcxxList")) continue
+            val list = requireNotNull(obj.optJSONArray("kcxxList")) { "课程列表无效" }
+            found = true
+            for (j in 0 until list.length()) {
+                rows.put(requireNotNull(list.optJSONObject(j)) { "课程数据无效" })
+            }
         }
-        return org.json.JSONArray()
+        require(found || contentArr.length() == 0) { "课表缺少课程列表" }
+        return rows
     }
 
     private fun extractWeekDatesFromKbcx(contentArr: org.json.JSONArray): List<String> {
@@ -611,95 +631,11 @@ internal class ShenzhenTimetableWebSource(
             val rqList = obj.optJSONArray("rqList") ?: continue
             for (j in 0 until rqList.length()) {
                 val rq = rqList.optJSONObject(j)?.optString("RQ")?.trim().orEmpty()
-                if (rq.isNotBlank()) dates.add(rq)
+                if (rq.isNotBlank()) dates.add(rq.substringBefore(' ').substringBefore('T'))
             }
         }
-        return dates
-    }
-
-    private suspend fun fetchSelectedCourseNameByCode(
-        token: EASToken,
-        term: TermItem,
-        studentType: String,
-    ): Map<String, String> {
-        return runCatching {
-            val mapping = linkedMapOf<String, String>()
-            val pylxRaw = studentType
-            val pylxPad = pylxRaw.padStart(2, '0')
-            val pylxCandidates = linkedSetOf(pylxRaw, pylxPad)
-            val roleCandidates = listOf("01", "06")
-            val xnxqCandidates = linkedSetOf(
-                term.getCode(),
-                "${term.yearCode}-${term.termCode}",
-                term.yearCode + term.termCode.padStart(2, '0'),
-                "${term.yearCode}-${term.termCode.padStart(2, '0')}"
-            )
-            val xkfsCandidates = listOf("yixuan", "")
-
-            var yxkc: org.json.JSONArray? = null
-            for (roleHeader in roleCandidates) {
-                for (pylx in pylxCandidates) {
-                    for (xnxq in xnxqCandidates) {
-                        for (xkfs in xkfsCandidates) {
-                            val body =
-                                """{"RoleCode":"$roleHeader","p_pylx":"$pylx","p_xn":"${term.yearCode}","p_xq":"${term.termCode}","p_xnxq":"$xnxq","p_gjz":"","p_kc_gjz":"","p_xkfsdm":"$xkfs"}"""
-                            val resp = checkedJsonPost(token, "/app/Xsxk/queryYxkc?_lang=zh_CN", body, roleHeader)
-                            val jo = JsonUtils.getJsonObject(resp.body())
-                            val list = extractYxkcList(jo)
-                            if (list != null && list.length() > 0) {
-                                yxkc = list
-                                break
-                            }
-                        }
-                        if (yxkc != null) break
-                    }
-                    if (yxkc != null) break
-                }
-                if (yxkc != null) break
-            }
-
-            yxkc?.let { list ->
-                for (i in 0 until list.length()) {
-                    val subject = list.optJSONObject(i) ?: continue
-                    val rawCode = subject.optString("kcdm").trim()
-                    val normalizedCode = CourseCodeUtils.normalize(rawCode)
-                    val name = subject.optString("kcmc", "").trim()
-                    if (name.isBlank()) continue
-                    if (!normalizedCode.isNullOrBlank()) {
-                        mapping[normalizedCode] = name
-                    }
-                    if (rawCode.isNotBlank()) {
-                        mapping[rawCode] = name
-                    }
-                }
-            }
-
-            mapping
-        }.getOrElse { error ->
-            if (error is CancellationException) throw error
-            currentCoroutineContext().ensureActive()
-            emptyMap()
-        }
-    }
-
-    private fun resolveTimetableCourseName(
-        rawName: String,
-        code: String,
-        selectedCourseNameByCode: Map<String, String>
-    ): String {
-        if (!rawName.contains("...")) return rawName
-        val normalizedCode = CourseCodeUtils.normalize(code) ?: code
-        if (normalizedCode.isBlank()) return rawName
-        return selectedCourseNameByCode[normalizedCode] ?: selectedCourseNameByCode[code] ?: rawName
-    }
-
-    private fun extractCourseNameFromKbxx(kbxx: String): String {
-        if (kbxx.isBlank()) return ""
-        return kbxx
-            .lineSequence()
-            .map { it.trim() }
-            .firstOrNull { it.isNotBlank() }
-            .orEmpty()
+        // rqList 可能只有有课的日期。矩阵已经按周查询，按该周周一对齐星期下标。
+        return ShenzhenAcademicWeekResolver.resolveWeekDates(dates, week = 1)
     }
 
     internal fun extractClassroomFromKbxx(kbxx: String): String? {
@@ -762,6 +698,7 @@ internal class ShenzhenTimetableWebSource(
 
     private fun upsertCourse(target: MutableMap<String, CourseItem>, incoming: CourseItem) {
         val key = listOf(
+            incoming.code.orEmpty().trim(),
             incoming.name.orEmpty().trim(),
             incoming.dow.toString(),
             incoming.begin.toString(),
@@ -777,9 +714,6 @@ internal class ShenzhenTimetableWebSource(
         }
         for (w in incoming.weeks) {
             if (!existing.weeks.contains(w)) existing.weeks.add(w)
-        }
-        if (existing.code.isNullOrBlank() && !incoming.code.isNullOrBlank()) {
-            existing.code = incoming.code
         }
     }
 
@@ -852,24 +786,11 @@ internal class ShenzhenTimetableWebSource(
 
                     val canMerge = canMergeCourses(base, candidate)
                     if (canMerge) {
-                        base.last += candidate.last
-                        if (base.classroom.isNullOrBlank()) {
-                            base.classroom = candidate.classroom
-                        }
-                        if (base.code.isNullOrBlank()) {
-                            base.code = candidate.code
-                        }
+                        appendPeriods(base, candidate)
                         mergedIndex = candidateIndex
                         break
                     }
-
-                    if (shouldDebug(base, candidate)) {
-                        LogUtils.d(
-                            "[DBG] no-merge week=$debugWeek dow=$debugDow reason=${mergeBlockReason(base, candidate)} left=${debugCourseIdentity(base)} right=${debugCourseIdentity(candidate)}"
-                        )
-                    }
                 }
-
                 if (mergedIndex == -1) break
                 used[mergedIndex] = true
                 changed = true
@@ -916,21 +837,15 @@ internal class ShenzhenTimetableWebSource(
         }
 
         left.weeks = sharedWeeks.toMutableList()
-        left.last += right.last
-        if (left.classroom.isNullOrBlank()) {
-            left.classroom = right.classroom
-        }
-        if (left.code.isNullOrBlank()) {
-            left.code = right.code
-        }
-
-        if (shouldDebug(left, right)) {
-            LogUtils.d(
-                "[DBG] week-split-merge shared=$sharedWeeks leftOnly=$leftOnlyWeeks rightOnly=$rightOnlyWeeks left=${debugCourseIdentity(left)} right=${debugCourseIdentity(right)}"
-            )
-        }
-
+        appendPeriods(left, right)
         return true
+    }
+
+    private fun appendPeriods(left: CourseItem, right: CourseItem) {
+        left.last += right.last
+        if (left.classroom.isNullOrBlank()) left.classroom = right.classroom
+        if (left.code.isNullOrBlank()) left.code = right.code
+        if (left.teacher.isNullOrBlank()) left.teacher = right.teacher
     }
 
     private fun canMergeCourses(left: CourseItem, right: CourseItem): Boolean {
@@ -940,7 +855,8 @@ internal class ShenzhenTimetableWebSource(
 
     private fun canMergeBaseIgnoringWeeks(left: CourseItem, right: CourseItem): Boolean {
         if (left.dow != right.dow) return false
-        if (!sameCourseIdentity(left, right)) return false
+        // 相同课号可以对应正课、实验或不同项目，连堂还要核对具体名称和授课教师。
+        if (normalized(left.name) != normalized(right.name)) return false
         if (!teacherCompatible(left, right)) return false
 
         val leftEndPeriod = left.begin + left.last - 1
@@ -961,35 +877,9 @@ internal class ShenzhenTimetableWebSource(
         return true
     }
 
-    private fun sameCourseIdentity(left: CourseItem, right: CourseItem): Boolean {
-        val leftName = normalized(left.name)
-        val rightName = normalized(right.name)
-        if (leftName == rightName) return true
-
-        val leftCode = normalized(left.code)
-        val rightCode = normalized(right.code)
-        if (leftCode.isNotEmpty() && rightCode.isNotEmpty() && leftCode == rightCode) {
-            return true
-        }
-
-        return false
-    }
-
-
     private fun teacherCompatible(left: CourseItem, right: CourseItem): Boolean {
-        val leftTeacher = normalizedTeacher(left.teacher)
-        val rightTeacher = normalizedTeacher(right.teacher)
-        if (leftTeacher.isEmpty() || rightTeacher.isEmpty()) return true
-        if (leftTeacher == rightTeacher) return true
-        if (leftTeacher.contains(rightTeacher) || rightTeacher.contains(leftTeacher)) return true
-
-        val leftCode = normalized(left.code)
-        val rightCode = normalized(right.code)
-        if (leftCode.isNotEmpty() && rightCode.isNotEmpty() && leftCode == rightCode) {
-            return true
-        }
-
-        return false
+        if (left.teacher.isNullOrBlank() || right.teacher.isNullOrBlank()) return true
+        return normalizedTeacher(left.teacher) == normalizedTeacher(right.teacher)
     }
 
     private fun normalized(value: String?): String {
@@ -1019,17 +909,7 @@ internal class ShenzhenTimetableWebSource(
                     .replace(Regex("\\p{Cntrl}"), "")
                     .trim()
             }
-            .filterNot { token ->
-                token.isBlank() ||
-                    token.contains("周") ||
-                    token.contains("节") ||
-                    token.contains("星期") ||
-                    token.contains("课程") ||
-                    token.contains("上课") ||
-                    token.contains("教室") ||
-                    token.contains("地点") ||
-                    token.any { it.isDigit() }
-            }
+            .filter { it.isNotBlank() }
             .distinct()
             .sorted()
 
@@ -1044,6 +924,8 @@ internal class ShenzhenTimetableWebSource(
         return CourseItem().apply {
             code = source.code
             name = source.name
+            rawName = source.rawName
+            notes = source.notes
             weeks = source.weeks.toMutableList()
             teacher = source.teacher
             classroom = source.classroom
@@ -1051,40 +933,6 @@ internal class ShenzhenTimetableWebSource(
             begin = source.begin
             last = source.last
         }
-    }
-
-    private fun shouldDebug(left: CourseItem, right: CourseItem): Boolean {
-        if (left.dow != debugDow || right.dow != debugDow) return false
-        if (!left.weeks.contains(debugWeek) || !right.weeks.contains(debugWeek)) return false
-        return true
-    }
-
-    private fun mergeBlockReason(left: CourseItem, right: CourseItem): String {
-        if (left.dow != right.dow) return "dow"
-        if (!sameCourseIdentity(left, right)) return "identity"
-        if (!teacherCompatible(left, right)) return "teacher"
-        if (left.weeks.distinct().sorted() != right.weeks.distinct().sorted()) return "weeks"
-
-        val leftEndPeriod = left.begin + left.last - 1
-        if (leftEndPeriod + 1 != right.begin) return "period"
-
-        val leftClassroom = normalized(left.classroom)
-        val rightClassroom = normalized(right.classroom)
-        if (leftClassroom.isNotEmpty() && rightClassroom.isNotEmpty() && leftClassroom != rightClassroom) {
-            return "classroom"
-        }
-
-        val leftCode = normalized(left.code)
-        val rightCode = normalized(right.code)
-        if (leftCode.isNotEmpty() && rightCode.isNotEmpty() && leftCode != rightCode) {
-            return "code"
-        }
-
-        return "unknown"
-    }
-
-    private fun debugCourseIdentity(course: CourseItem): String {
-        return "name=${course.name.orEmpty()} begin=${course.begin} last=${course.last} weeks=${course.weeks.sorted()} teacher=${course.teacher.orEmpty()} classroom=${course.classroom.orEmpty()} code=${course.code.orEmpty()}"
     }
 
     private fun parseXszykbCourseRow(row: JSONObject, weekHint: Int?): CourseItem? {
@@ -1287,7 +1135,7 @@ internal class ShenzhenTimetableWebSource(
 
     suspend fun getScheduleStructureOnce(term: TermItem, isUndergraduate: Boolean?, token: EASToken): DataState<MutableList<TimePeriodInDay>> {
         val selected = term.timetableQueryCopy()
-        val useWeb = token.accessToken.isNullOrBlank() && token.hasShenzhenWebSession()
+        val useWeb = ShenzhenCoreDataSourcePolicy.shouldUseWebFallback(token)
         val undergraduate = isUndergraduate ?: (token.stutype == EASToken.TYPE.UNDERGRAD)
         val studentType = token.getStudentType()
         return withContext(Dispatchers.IO) {
@@ -1299,63 +1147,58 @@ internal class ShenzhenTimetableWebSource(
 
     private suspend fun requestSchedule(token: EASToken, term: TermItem, isUndergraduate: Boolean): DataState<MutableList<TimePeriodInDay>> {
         try {
-            val kbBody = """{"xn":"${term.yearCode}","xq":"${term.termCode}","zc":"1","type":"json"}"""
-            val kbResp = checkedJsonPost(token, "/app/Kbcx/query", kbBody, "06")
-            val kbJo = JsonUtils.getJsonObject(kbResp.body())
-            val contentArr = kbJo?.optJSONArray("content")
+            val contentArr = weekContent(token, term, 1)
             val df = SimpleDateFormat("HH:mm", Locale.ROOT)
             val slots: MutableList<TimePeriodInDay?> = mutableListOf()
-            if (contentArr != null) {
-                for (i in 0 until contentArr.length()) {
-                    val obj = contentArr.optJSONObject(i) ?: continue
-                    val jcList = obj.optJSONArray("jcList") ?: continue
-                    var maxPeriod = 0
-                    for (j in 0 until jcList.length()) {
-                        val jc = jcList.optJSONObject(j) ?: continue
-                        val jsjc = jc.optInt("JSJC", 0)
-                        if (jsjc > maxPeriod) maxPeriod = jsjc
-                    }
-                    if (maxPeriod <= 0) continue
-                    val defaults = defaultScheduleStructure(
-                        isUndergraduate
-                    )
-                    if (maxPeriod <= defaults.size) {
-                        return DataState(defaults.take(maxPeriod).toMutableList())
-                    }
-                    while (slots.size < maxPeriod) slots.add(null)
-                    for (j in 0 until jcList.length()) {
-                        val jc = jcList.optJSONObject(j) ?: continue
-                        val ks = jc.optInt("KSJC", 0)
-                        val js = jc.optInt("JSJC", 0)
-                        val count = js - ks + 1
-                        val sj = jc.optString("SJ", "")
-                        val parts = sj.split("—", "–", "-")
-                        if (count <= 0 || parts.size < 2) continue
-                        try {
-                            val start = df.parse(parts[0].trim()) ?: continue
-                            val end = df.parse(parts[1].trim()) ?: continue
-                            val totalMinutes = ((end.time - start.time) / 60000L).toInt()
-                            if (totalMinutes <= 0) continue
-                            val perSlot = totalMinutes / count
-                            if (perSlot <= 0) continue
-                            for (idx in 0 until count) {
-                                val slotStart = (start.time / 60000L).toInt() + perSlot * idx
-                                val slotEnd = if (idx == count - 1) {
-                                    (end.time / 60000L).toInt()
-                                } else {
-                                    (start.time / 60000L).toInt() + perSlot * (idx + 1)
-                                }
-                                val from = TimeInDay(slotStart / 60, slotStart % 60)
-                                val to = TimeInDay(slotEnd / 60, slotEnd % 60)
-                                val pos = ks - 1 + idx
-                                if (pos in slots.indices) {
-                                    slots[pos] = TimePeriodInDay(from, to)
-                                }
-                            }
-                        } catch (_: Exception) { LogUtils.w("Failed to parse slot structure") }
-                    }
-                    if (slots.any { it != null }) break
+            for (i in 0 until contentArr.length()) {
+                val obj = contentArr.optJSONObject(i) ?: continue
+                val jcList = obj.optJSONArray("jcList") ?: continue
+                var maxPeriod = 0
+                for (j in 0 until jcList.length()) {
+                    val jc = jcList.optJSONObject(j) ?: continue
+                    val jsjc = jc.optInt("JSJC", 0)
+                    if (jsjc > maxPeriod) maxPeriod = jsjc
                 }
+                if (maxPeriod <= 0) continue
+                val defaults = defaultScheduleStructure(
+                    isUndergraduate
+                )
+                if (maxPeriod <= defaults.size) {
+                    return DataState(defaults.take(maxPeriod).toMutableList())
+                }
+                while (slots.size < maxPeriod) slots.add(null)
+                for (j in 0 until jcList.length()) {
+                    val jc = jcList.optJSONObject(j) ?: continue
+                    val ks = jc.optInt("KSJC", 0)
+                    val js = jc.optInt("JSJC", 0)
+                    val count = js - ks + 1
+                    val sj = jc.optString("SJ", "")
+                    val parts = sj.split("—", "–", "-")
+                    if (count <= 0 || parts.size < 2) continue
+                    try {
+                        val start = df.parse(parts[0].trim()) ?: continue
+                        val end = df.parse(parts[1].trim()) ?: continue
+                        val totalMinutes = ((end.time - start.time) / 60000L).toInt()
+                        if (totalMinutes <= 0) continue
+                        val perSlot = totalMinutes / count
+                        if (perSlot <= 0) continue
+                        for (idx in 0 until count) {
+                            val slotStart = (start.time / 60000L).toInt() + perSlot * idx
+                            val slotEnd = if (idx == count - 1) {
+                                (end.time / 60000L).toInt()
+                            } else {
+                                (start.time / 60000L).toInt() + perSlot * (idx + 1)
+                            }
+                            val from = TimeInDay(slotStart / 60, slotStart % 60)
+                            val to = TimeInDay(slotEnd / 60, slotEnd % 60)
+                            val pos = ks - 1 + idx
+                            if (pos in slots.indices) {
+                                slots[pos] = TimePeriodInDay(from, to)
+                            }
+                        }
+                    } catch (_: Exception) { LogUtils.w("Failed to parse slot structure") }
+                }
+                if (slots.any { it != null }) break
             }
             val result = if (slots.isNotEmpty() && slots.all { it != null }) {
                 slots.map { it!! }.toMutableList()
@@ -1370,6 +1213,9 @@ internal class ShenzhenTimetableWebSource(
                 filled
             }
             return DataState(result)
+        } catch (expired: ApiSessionExpired) {
+            return if (token.hasShenzhenWebSession()) requestWebSchedule(token, term, token.getStudentType())
+            else expired.failure()
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (e: Exception) {
@@ -1461,63 +1307,6 @@ internal class ShenzhenTimetableWebSource(
         return firstLine.replace(Regex("\\[[^\\]]*]"), "").trim()
     }
 
-    private suspend fun fetchTimetableFromOverview(
-        token: EASToken,
-        term: TermItem
-    ): List<CourseItem>? {
-        return try {
-            val body = """{"xn":"${term.yearCode}","xq":"${term.termCode}","type":"json"}"""
-            val resp = checkedJsonPost(token, "/app/kbrcbyapp/querykbrczong", body, "06")
-            val jo = JsonUtils.getJsonObject(resp.body())
-            val content = jo?.optJSONArray("content") ?: return null
-            val result = mutableListOf<CourseItem>()
-            for (i in 0 until content.length()) {
-                val course = content.optJSONObject(i) ?: continue
-                val kbxx = course.optString("KBXX", "")
-                val rawCode = course.optString("KCDM", "")
-                val code = CourseCodeUtils.normalize(rawCode) ?: rawCode
-                val xqj = course.optInt("XQJ", -1)
-                val dj = course.optInt("DJ", -1)
-                val ksjc = course.optInt("KSJC", -1)
-                val jsjc = course.optInt("JSJC", -1)
-                if (xqj !in 1..7 || dj <= 0) continue
-
-                // 优先 KCMC，其次 KBXX
-                val kcmc = course.optString("KCMC", "").trim()
-                val kcmcEn = course.optString("KCMC_EN", "").trim()
-                val canonicalName = kcmc.takeIf { it.isNotBlank() } ?: kcmcEn.takeIf { it.isNotBlank() }
-                val fallbackName = normalizedCourseName(kbxx)
-                val sessionHint = extractSessionHint(kbxx)
-                val displayName = composeCourseDisplayName(canonicalName, fallbackName, sessionHint)
-
-                val classroom = extractClassroomFromKbxx(kbxx) ?: ""
-                val teacher = course.optString("JSXM", "").trim()
-                val begin = if (ksjc > 0) ksjc else (dj - 1) * 2 + 1
-                val end = if (jsjc >= ksjc) jsjc else begin + 1
-                val last = end - begin + 1
-
-                result.add(CourseItem().apply {
-                    this.code = code
-                    this.name = displayName
-                    this.rawName = displayName
-                    this.teacher = teacher
-                    this.classroom = classroom
-                    this.dow = xqj
-                    this.begin = begin
-                    this.last = last
-                    this.weeks = mutableListOf() // 总览接口没有周次信息，需要后续补充
-                })
-            }
-            result.takeIf { it.isNotEmpty() }
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (e: Exception) {
-            currentCoroutineContext().ensureActive()
-            LogUtils.e("fetchTimetableFromOverview: failed, error=${e.message}", e)
-            null
-        }
-    }
-
     private suspend fun fetchDaySchedule(
         token: EASToken,
         date: String
@@ -1560,10 +1349,9 @@ internal class ShenzhenTimetableWebSource(
             it.xqj == dow && it.ksjc == begin && it.jsjc == end
         }
         if (candidates.isEmpty()) return null
-        // 优先匹配教室
-        val withClassroom = candidates.find { it.cdmc == classroom }
-        return withClassroom?.kcmc?.takeIf { it.isNotBlank() }
-            ?: candidates.firstOrNull { it.kcmc.isNotBlank() }?.kcmc
+        // 同节多门课时不能拿第一门课的名称覆盖另一门。只有唯一匹配才补全。
+        return candidates.filter { classroom.isBlank() || it.cdmc.isBlank() || it.cdmc == classroom }
+            .map { it.kcmc }.filter { it.isNotBlank() }.distinct().singleOrNull()
     }
 
     private data class DayScheduleItem(

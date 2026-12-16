@@ -12,6 +12,8 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
 import cn.limpu.hita.R
 import cn.limpu.hita.data.model.timetable.EventItem
+import cn.limpu.hita.data.source.preference.TodaySummaryStore
+import cn.limpu.hita.data.source.preference.TodaySummaryStore.Card
 import cn.limpu.hita.ui.design.HitaComposeTheme
 import cn.limpu.hita.ui.main.homework.HomeworkActivity
 import cn.limpu.hita.ui.main.homework.HomeworkViewModel
@@ -150,6 +152,62 @@ class TodayScreenInstrumentedTest {
                 }
                 assertTrue("Future homework fixture was cleaned up", deleted.await(10, TimeUnit.SECONDS))
             }
+        }
+    }
+
+    @Test fun summaryArrowsCollapseIndependentlyAndSurviveRecreationWithoutOpeningDetails() {
+        val store = TodaySummaryStore(base)
+        val previous = Card.entries.associateWith(store::collapsed)
+        val rendered = state(emptyList()).copy(
+            exams = TodayExamSummary(emptyList(), emptyList(), emptyList(), emptyList(), 0),
+            homework = TodayHomeworkSummary(
+                TodayHomeworkSourceSummary(TodayHomeworkSource.LOCAL, TodaySourceStatus.READY, dueToday = 0, overdue = 0),
+                TodayHomeworkSourceSummary(TodayHomeworkSource.GRADER, TodaySourceStatus.DISCONNECTED),
+            ),
+        )
+        val exams = base.getString(R.string.today_exam_card)
+        val homework = base.getString(R.string.today_homework_card)
+        val examBody = base.getString(R.string.today_exam_none)
+        val homeworkBody = base.getString(R.string.today_homework_none)
+        fun collapse(label: String) = base.getString(R.string.today_summary_collapse, label)
+        fun expand(label: String) = base.getString(R.string.today_summary_expand, label)
+        var action: TodayAction? = null
+        try {
+            Card.entries.forEach { store.setCollapsed(it, false) }
+            ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
+                fun show() = scenario.onActivity { activity ->
+                    activity.setContentView(ComposeView(activity).apply {
+                        setContent { HitaComposeTheme { TodayScreen(rendered, { action = it }) } }
+                    })
+                }
+                show()
+                awaitText(examBody)
+                awaitText(homeworkBody)
+                clickText(collapse(exams))
+                awaitText(expand(exams))
+                assertFalse(hasText(examBody))
+                awaitText(homeworkBody)
+                assertTrue(store.collapsed(Card.EXAMS))
+                assertFalse(store.collapsed(Card.HOMEWORK))
+                clickText(collapse(homework))
+                awaitText(expand(homework))
+                assertFalse(hasText(homeworkBody))
+                assertNull(action)
+                scenario.recreate()
+                show()
+                awaitText(expand(exams))
+                awaitText(expand(homework))
+                clickText(expand(exams))
+                awaitText(examBody)
+                assertFalse(hasText(homeworkBody))
+                clickText(homework)
+                assertEquals(TodayAction.OpenHomework(TodayHomeworkSource.LOCAL), action)
+                clickText(expand(homework))
+                awaitText(homeworkBody)
+                assertFalse(store.collapsed(Card.HOMEWORK))
+            }
+        } finally {
+            previous.forEach { (card, old) -> store.setCollapsed(card, old) }
         }
     }
 

@@ -18,13 +18,10 @@ class LoginEASViewModel @Inject constructor(easRepo: EASRepository) : EASViewMod
      * LiveData区
      */
     private val loginController:MutableLiveData<LoginTrigger> = MutableLiveData()
-    val loginResultLiveData:LiveData<DataState<Boolean>>
-        get() {
-            return  loginController.switchMap{
-                return@switchMap easRepo.login(it.username, it.password, it.campus)
-            }
-        }
-
+    // One switchMap per ViewModel. Recomposition must not resubmit the current credentials.
+    val loginResultLiveData: LiveData<DataState<Boolean>> = loginController.switchMap {
+        easRepo.login(it.username, it.password, it.campus)
+    }
 
     /**
      * 方法区

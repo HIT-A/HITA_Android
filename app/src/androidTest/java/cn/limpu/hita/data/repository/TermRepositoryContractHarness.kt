@@ -125,6 +125,7 @@ abstract class TermRepositoryContractHarness : TermQueryContractHarness() {
         }
         val sql = CopyOnWriteArrayList<SqlCall>()
         @Volatile var onSql: (SqlCall) -> Unit = {}
+        val credentials = EasCredentialStore(application)
         val preferences = EasPreferenceSource(application).also { it.saveEasToken(initialToken) }
         val database: AppDatabase = Room.inMemoryDatabaseBuilder(application, AppDatabase::class.java)
             .setQueryExecutor(roomQueryExecutor)
@@ -136,10 +137,11 @@ abstract class TermRepositoryContractHarness : TermQueryContractHarness() {
 
         init {
             serviceFactories = EasRepositoryServiceFactories(
-                shenzhen = { callback, credentials ->
+                shenzhen = { callback, credentials, apiSessionChanged ->
                     EASWebSource(
                         onTokenRefreshed = callback,
                         credentialProvider = credentials,
+                        onApiSessionChanged = apiSessionChanged,
                         apiHostOverride = api.url("/").toString(),
                         webHostOverride = web.url("/").toString(),
                     )
@@ -161,7 +163,7 @@ abstract class TermRepositoryContractHarness : TermQueryContractHarness() {
                 },
             )
             repository = EASRepository(
-                application, preferences, EasCredentialStore(application),
+                application, preferences, credentials,
                 TimetablePreferenceSource(application, preferences), TimetableChangeStore(application),
                 TimetableMutationLock(), database, serviceFactories,
             )

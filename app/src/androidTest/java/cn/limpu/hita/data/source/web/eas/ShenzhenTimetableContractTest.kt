@@ -147,18 +147,231 @@ class ShenzhenTimetableContractTest {
     }
 
     @Test
-    fun apiTimetableUsesOverviewAndPreservesItsMissingWeeks() {
-        apiResponse = { json(fixture("overview.json")) }
+    fun apiTimetablePreservesActualWeeksAndDeduplicatesRepeatedLessons() {
+        weekFallback { week ->
+            when (week) {
+                1 -> matrix(listOf(row(1, 2), row(1, 2)))
+                3 -> matrix(listOf(row(1, 2)))
+                else -> matrix(emptyList())
+            }
+        }
         val token = apiToken().apply { webCookies["SESSION"] = "expired-local-web" }
-
         val courses = success { source.getTimetableOfTerm(term, token) }
 
         assertEquals(
-            listOf(CourseView("数据结构", "CS1001", "测试教师甲", "B101", 1, 1, 2, emptyList())),
+            listOf(CourseView("数据结构", "CS1001", "测试教师甲", "B101", 1, 1, 2, listOf(1, 3))),
             courses.map(::courseView),
         )
-        assertEquals("/app/kbrcbyapp/querykbrczong", apiRequests.single().path)
+        assertEquals(25, apiRequests.size)
+        assertTrue(apiRequests.all { it.path == "/app/Kbcx/query" })
         assertTrue(webRequests.isEmpty())
+    }
+
+    @Test
+    fun allCourseGroupsAreReadAndDifferentCodesAreKeptSeparate() {
+        weekFallback { week ->
+            if (week == 2) {
+                val response = JSONObject(matrix(listOf(row(1, 2))))
+                val rows = JSONArray().put(row(1, 2)).put(row(1, 2).put("KCDM", "CS1002"))
+                response.getJSONArray("content").put(JSONObject().put("kcxxList", rows))
+                response.toString()
+            } else matrix(emptyList())
+        }
+        val courses = success { source.getTimetableOfTerm(term, apiToken()) }
+
+        assertEquals(listOf("CS1001", "CS1002"), courses.map { it.code }.sortedBy { it })
+        assertTrue(courses.all { it.weeks == listOf(2) })
+    }
+
+    @Test
+    fun aTransientGatewayFailureOnlyRetriesTheMissingWeek() {
+        val attempts = java.util.concurrent.atomic.AtomicInteger()
+        apiResponse = { request ->
+            val week = JSONObject(request.body.readUtf8()).getInt("zc")
+            when {
+                week == 2 && attempts.incrementAndGet() == 1 -> json("{}", 503)
+                week == 2 -> json(matrix(listOf(row(1, 2))))
+                else -> json(matrix(emptyList()))
+            }
+        }
+        val courses = success { source.getTimetableOfTerm(term, apiToken()) }
+        assertEquals(listOf(2), courses.single().weeks)
+        assertEquals(26, apiRequests.size)
+        assertTrue(webRequests.isEmpty())
+    }
+
+    @Test
+    fun incompleteApiTimetableCanOnlyBeReplacedByANonemptyWebTimetable() {
+        weekFallback { week ->
+            if (week == 2) """{"code":500}""" else matrix(listOf(row(1, 2)))
+        }
+        val token = apiToken().apply { webCookies["SESSION"] = "local-web-session" }
+        for (body in listOf(fixture("web-timetable.json"), "[]")) {
+            webResponse = { request -> when (request.path) {
+                "/xszykb/queryxszykbzong" -> json(body)
+                SELECTED_PATH -> json(fixture("selected.json"))
+                else -> unexpected("Web", request)
+            } }
+            val state = awaitState { source.getTimetableOfTerm(term, token) }
+            if (body == "[]") {
+                assertEquals(DataState.STATE.FETCH_FAILED, state.state)
+                assertEquals(null, state.data)
+            } else {
+                assertEquals(DataState.STATE.SUCCESS, state.state)
+                assertEquals(listOf(1, 2, 4), state.data!!.single().weeks)
+                assertEquals(5, state.data!!.single().begin)
+            }
+        }
+    }
+
+    @Test
+    fun failedWeekIsNotReturnedAsACompleteTimetable() {
+        weekFallback { week ->
+            if (week == 2) """{"code":500,"content":[]}""" else matrix(listOf(row(1, 2)))
+        }
+        val state = awaitState { source.getTimetableOfTerm(term, apiToken()) }
+        assertEquals(DataState.STATE.FETCH_FAILED, state.state)
+        assertEquals(null, state.data)
+        assertTrue(webRequests.isEmpty())
+    }
+
+    @Test
+    fun missingTeachingDatesNeverDefaultToToday() {
+        apiResponse = { json(matrix(emptyList())) }
+        val state = awaitState { source.getStartDate(apiToken(), term) }
+        assertEquals(DataState.STATE.FETCH_FAILED, state.state)
+        assertEquals(null, state.data)
+    }
+
+    @Test
+    fun sparseFirstWeekResolvesTheMondayEvenWhenOnlyWednesdayIsReturned() {
+        apiResponse = { json(matrix(emptyList(), listOf("bad-date", "2026-09-09 00:00:00"))) }
+        assertEquals(listOf(2026, 9, 7), dateParts(success { source.getStartDate(apiToken(), term) }))
+    }
+
+    @Test
+    fun missingMatrixDateCanUseTheWebCalendarWithoutChangingSessionPreference() {
+        apiResponse = { json(matrix(emptyList())) }
+        webResponse = { json("""{"content":[{"RQ":"2026-09-07"}]}""") }
+        val token = apiToken().apply { webCookies["SESSION"] = "local-web" }
+        assertEquals(listOf(2026, 9, 7), dateParts(success { source.getStartDate(token, term) }))
+        assertEquals("/component/queryRlZcSj", webRequests.single().path)
+        assertTrue(!token.shenzhenApiRejected)
+    }
+
+    @Test
+    fun unavailableFirstWeekMayUseWebCalendarWithoutRejectingApiSession() {
+        apiResponse = { json("{}", 503) }
+        webResponse = { json("""{"content":[{"RQ":"2026-09-07"}]}""") }
+        val token = apiToken().apply { webCookies["SESSION"] = "local-web" }
+        assertEquals(listOf(2026, 9, 7), dateParts(success { source.getStartDate(token, term) }))
+        assertEquals(2, apiRequests.size)
+        assertEquals("/component/queryRlZcSj", webRequests.single().path)
+        assertTrue(!token.shenzhenApiRejected)
+    }
+
+    @Test
+    fun invalidFirstWeekStopsBeforeRemainingRequests() {
+        apiResponse = { json("""{"code":401}""", 401) }
+        val state = awaitState { source.getTimetableOfTerm(term, apiToken()) }
+        assertEquals(DataState.STATE.NOT_LOGGED_IN, state.state)
+        assertEquals(1, apiRequests.size)
+        assertTrue(webRequests.isEmpty())
+    }
+
+    @Test
+    fun forbiddenApiUsesOnlyVerifiedWebRouteOrOffersManualRecovery() {
+        apiResponse = { json("""{"code":403}""", 403) }
+        val rejected = awaitState { source.getTimetableOfTerm(term, apiToken()) }
+        assertEquals(DataState.STATE.NOT_AVAILABLE, rejected.state)
+        assertEquals(1, apiRequests.size)
+        assertTrue(webRequests.isEmpty())
+        webResponse = { request ->
+            when (request.path) {
+                "/xszykb/queryxszykbzong" -> json(
+                    """[{"KEY":"xq3_jc3","SKSJ":"课程<br>[2,4周]<br>第5-6节"}]"""
+                )
+                SELECTED_PATH -> json("[]")
+                else -> unexpected("Web", request)
+            }
+        }
+        val token = apiToken().apply { webCookies["SESSION"] = "local-web-session" }
+        val course = success { source.getTimetableOfTerm(term, token) }.single()
+        assertEquals(listOf(2, 4), course.weeks)
+        assertEquals(5, course.begin)
+        assertEquals(2, apiRequests.size)
+        assertTrue(webRequests.none { it.getHeader("authorization") != null })
+    }
+
+    @Test
+    fun forbiddenApiFollowedByWebRowsWithoutAnyTimeKeepsScheduledRowsAndProtectsExistingTable() {
+        apiResponse = { json("""{"code":403}""", 403) }
+        val untimed = JSONObject("""{"RWH":"T48","SKSJ":"实践课程","KSJC":null,"JSJC":null}""")
+        var body = JSONArray(fixture("web-timetable.json")).put(untimed).toString()
+        webResponse = { request ->
+            when (request.path) {
+                "/xszykb/queryxszykbzong" -> json(body)
+                SELECTED_PATH -> json(fixture("selected.json"))
+                else -> unexpected("Web", request)
+            }
+        }
+        val token = apiToken().apply { webCookies["SESSION"] = "local-web-session" }
+        val imported = awaitState { source.getTimetableOfTerm(term, token) }
+        assertEquals(DataState.STATE.SUCCESS, imported.state)
+        assertEquals(listOf(1, 2, 4), imported.data?.single()?.weeks)
+        assertTrue(imported.message.orEmpty().contains("1 条记录未排时间"))
+        body = JSONArray().put(untimed).toString()
+        val refused = awaitState { source.getTimetableOfTerm(term, token) }
+        assertEquals(DataState.STATE.FETCH_FAILED, refused.state)
+        assertEquals(null, refused.data)
+    }
+
+    @Test
+    fun expiredAppSessionUsesAvailableWebSessionThroughoutImport() {
+        apiResponse = { json("""{"code":401}""", 401) }
+        webResponse = { request ->
+            when (request.path) {
+                "/component/queryRlZcSj" -> json("""{"content":[{"RQ":"2026-09-07"}]}""")
+                "/xszykb/queryxszykbzong" -> json(fixture("web-timetable.json"))
+                SELECTED_PATH -> json(fixture("selected.json"))
+                else -> unexpected("Web", request)
+            }
+        }
+        val token = apiToken().apply { webCookies["SESSION"] = "local-web-session" }
+        assertEquals(listOf(2026, 9, 7), dateParts(success { source.getStartDate(token, term) }))
+        assertEquals("数据结构", success { source.getSubjectsOfTerm(token, term) }.single().name)
+        val courses = success { source.getTimetableOfTerm(term, token) }
+        assertEquals(listOf(1, 2, 4), courses.single().weeks)
+        assertEquals(1, apiRequests.size)
+    }
+
+    @Test
+    fun deniedSubjectsDoNotScanParametersOrExpireAnUnrelatedSession() {
+        for (code in listOf(200, 403)) {
+            apiResponse = { json("""{"code":403}""", code) }
+            val token = apiToken()
+            assertEquals(DataState.STATE.NOT_AVAILABLE, awaitState { source.getSubjectsOfTerm(token, term) }.state)
+            assertTrue(!token.shenzhenApiRejected)
+        }
+        assertEquals(2, apiRequests.size)
+        assertTrue(webRequests.isEmpty())
+    }
+
+    @Test
+    fun automaticImportCannotRetryExpiredWeekWithCredentialsOrMoreWeekRequests() {
+        apiResponse = { json("{}", 401) }
+        val token = apiToken().apply { username = "test-user"; allowShenzhenApiRelogin = false }
+        assertEquals(DataState.STATE.NOT_LOGGED_IN, awaitState { source.getTimetableOfTerm(term, token) }.state)
+        assertEquals(1, apiRequests.size)
+        assertTrue(webRequests.isEmpty())
+    }
+
+    @Test
+    fun rejectedSubjectRequestDoesNotLoopOverAllCandidateParameters() {
+        apiResponse = { json("""{"code":401}""", 401) }
+        val state = awaitState { source.getSubjectsOfTerm(apiToken(), term) }
+        assertEquals(DataState.STATE.NOT_LOGGED_IN, state.state)
+        assertEquals(1, apiRequests.size)
     }
 
     @Test
@@ -181,15 +394,55 @@ class ShenzhenTimetableContractTest {
             courses.map(::courseView).sortedBy { it.weeks.first() },
         )
         assertEquals(25, apiRequests.count { it.path == "/app/Kbcx/query" })
-        assertEquals(27, apiRequests.size)
+        assertEquals(25, apiRequests.size)
         assertTrue(webRequests.isEmpty())
+    }
+
+    @Test
+    fun emptyWeeksAreAllowedButTeacherChangesAndLabProjectsStaySeparate() {
+        weekFallback { week ->
+            when (week) {
+                1 -> matrix(listOf(
+                    row(1, 2),
+                    row(3, 4).put("JSXM", "测试教师乙"),
+                    row(5, 6, "【实验】查找\n[B101]").put("KCMC", "数据结构").put("JSXM", "测试教师乙"),
+                    row(7, 8, "数据结构 [排序]\n[B101]").put("JSXM", "测试教师乙"),
+                ))
+                2 -> matrix(listOf(row(1, 2)))
+                else -> """{"code":200,"content":[]}"""
+            }
+        }
+        val courses = success { source.getTimetableOfTerm(term, apiToken()) }
+        assertEquals(
+            listOf(
+                CourseView("数据结构", "CS1001", "测试教师甲", "B101", 1, 1, 2, listOf(1, 2)),
+                CourseView("数据结构", "CS1001", "测试教师乙", "B101", 1, 3, 2, listOf(1)),
+                CourseView("【实验】查找", "CS1001", "测试教师乙", "B101", 1, 5, 2, listOf(1)),
+                CourseView("数据结构 [排序]", "CS1001", "测试教师乙", "B101", 1, 7, 2, listOf(1)),
+            ),
+            courses.map(::courseView),
+        )
+    }
+
+    @Test
+    fun anErrorAfterEmptyWeeksStillRejectsTheImport() {
+        weekFallback { week ->
+            when (week) {
+                1 -> matrix(listOf(row(1, 2)))
+                25 -> """{"code":500,"content":[]}"""
+                else -> """{"code":200,"content":[]}"""
+            }
+        }
+        val state = awaitState { source.getTimetableOfTerm(term, apiToken()) }
+        assertEquals(DataState.STATE.FETCH_FAILED, state.state)
+        assertEquals(null, state.data)
     }
 
     @Test
     fun weekFallbackEnrichesTruncatedNamesFromTheMatchingDaySchedule() {
         weekFallback { week ->
             if (week == 1) {
-                matrix(listOf(row(1, 2, "数据结...\n[B101]")), listOf("2026-09-07"))
+                matrix(listOf(row(1, 2, "数据结...\n[B101]")), listOf("2026-09-09"))
             } else {
                 matrix(emptyList())
             }
@@ -209,6 +462,24 @@ class ShenzhenTimetableContractTest {
         assertEquals("B101", courses.single().classroom)
         val request = apiRequests.single { it.path == "/app/kbrcbyapp/querykbrcbyday" }
         assertEquals("2026-09-07", JSONObject(request.body.readUtf8()).getString("nyr"))
+    }
+
+    @Test
+    fun ambiguousDailyDetailsCannotReplaceTruncatedNameWithAnUnrelatedLesson() {
+        weekFallback { week ->
+            if (week == 1) matrix(listOf(row(1, 2, "数据结...\n[B101]")), listOf("2026-09-07"))
+            else matrix(emptyList())
+        }
+        val weekly = apiResponse
+        apiResponse = { request ->
+            if (request.path == "/app/kbrcbyapp/querykbrcbyday") {
+                json("""{"content":[
+                    {"KCMC":"操作系统","CDMC":"B101","KSJC":1,"JSJC":2,"XQJ":1},
+                    {"KCMC":"数据结构","CDMC":"B101","KSJC":1,"JSJC":2,"XQJ":1}
+                ]}""")
+            } else weekly(request)
+        }
+        assertEquals("数据结...", success { source.getTimetableOfTerm(term, apiToken()) }.single().name)
     }
 
     @Test
@@ -244,6 +515,24 @@ class ShenzhenTimetableContractTest {
         assertEquals(mapOf("xn" to "2026-2027", "xq" to "1"), form(request))
         assertSelectedRequest(webRequests.last())
         assertTrue(apiRequests.isEmpty())
+    }
+
+    @Test
+    fun aPartialWebTimetableNeverReturnsTheValidSubsetAsSuccess() {
+        webResponse = { request ->
+            when (request.path) {
+                "/xszykb/queryxszykbzong" -> json(
+                    JSONArray(fixture("web-timetable.json"))
+                        .put(row(3, 4).put("SKSJ", "另一门课").put("ZC", ""))
+                        .toString(),
+                )
+                SELECTED_PATH -> json(fixture("selected.json"))
+                else -> unexpected("Web", request)
+            }
+        }
+        val state = awaitState { source.getTimetableOfTerm(term, webToken()) }
+        assertEquals(DataState.STATE.FETCH_FAILED, state.state)
+        assertEquals(null, state.data)
     }
 
     @Test
@@ -409,8 +698,6 @@ class ShenzhenTimetableContractTest {
     private fun weekFallback(week: (Int) -> String) {
         apiResponse = { request ->
             when (request.path) {
-                "/app/kbrcbyapp/querykbrczong" -> json("""{"content":[]}""")
-                "/app/Xsxk/queryYxkc?_lang=zh_CN" -> json(fixture("selected.json"))
                 "/app/Kbcx/query" -> json(week(JSONObject(request.body.readUtf8()).getInt("zc")))
                 else -> unexpected("API", request)
             }

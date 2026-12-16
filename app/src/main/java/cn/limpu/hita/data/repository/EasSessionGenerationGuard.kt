@@ -38,6 +38,13 @@ internal object EasSessionGenerationGuard {
             stored.campus == EASToken.Campus.WEIHAI && stored.stutype != incoming.stutype) return true
         // A login alias (or the old literal "value") may be shared by two student records.
         if (stored.stuId.conflictsWith(incoming.stuId) || stored.id.conflictsWith(incoming.id)) return true
+        // 深圳网页用学号作用户名，本研允许别名。两端必须有相同学号，且内部 ID 不冲突。
+        val student = stored.stuId?.trim()
+        if (stored.campus == EASToken.Campus.SHENZHEN && !student.isNullOrEmpty() &&
+            student == incoming.stuId?.trim() &&
+            ((stored.username?.trim() == student && stored.hasShenzhenWebSession() && !incoming.accessToken.isNullOrBlank()) ||
+                (incoming.username?.trim() == student && incoming.hasShenzhenWebSession() && !stored.accessToken.isNullOrBlank()))
+        ) return false
         val storedAccount = stored.accountIdentity()
         val incomingAccount = incoming.accountIdentity()
         return storedAccount != null &&

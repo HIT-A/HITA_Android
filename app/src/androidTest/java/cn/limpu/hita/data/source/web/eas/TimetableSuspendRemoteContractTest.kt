@@ -111,9 +111,13 @@ class TimetableSuspendRemoteContractTest : TimetableRemoteContractHarness() {
     fun shenzhenOnceKeepsApiPriorityAndExplicitWebPlanning() = runBlocking {
         val source = shenzhenSource()
         response = { request -> when (request.requestUrl?.encodedPath) {
-            "/app/Kbcx/query" -> json(asset("first-week.json"))
+            "/app/Kbcx/query" -> if (JSONObject(request.body.readUtf8()).getInt("zc") == 1) {
+                val matrix = JSONObject(asset("first-week.json"))
+                val rows = JSONObject(asset("overview.json")).getJSONArray("content")
+                matrix.getJSONArray("content").getJSONObject(0).put("kcxxList", rows)
+                json(matrix.toString())
+            } else json("""{"code":200,"content":[{"kcxxList":[]}]}""")
             "/app/Xsxk/queryYxkc" -> json(asset("selected.json"))
-            "/app/kbrcbyapp/querykbrczong" -> json(asset("overview.json"))
             "/component/queryRlZcSj" -> json("""{"content":[{"RQ":"2026-09-07"}]}""")
             "/Xsxk/queryYxkc" -> json(asset("selected.json"))
             "/component/queryKbjg" -> json(asset("periods.json"))
@@ -127,7 +131,7 @@ class TimetableSuspendRemoteContractTest : TimetableRemoteContractHarness() {
         assertEquals(3f, subject.credit, 0f)
         val course = success(source.getTimetableOfTermOnce(term, account)).single()
         assertEquals("数据结构", course.name)
-        assertTrue(course.weeks.isEmpty())
+        assertEquals(listOf(1), course.weeks)
         assertTrue(requests.all { it.requestUrl?.encodedPath?.startsWith("/app/") == true })
 
         assertEquals(listOf(2026, 9, 7), dateParts(success(source.getShenzhenCoursePlanningStartDateOnce(account, term))))
@@ -160,13 +164,13 @@ class TimetableSuspendRemoteContractTest : TimetableRemoteContractHarness() {
     }
 
     @Test
-    fun cancellingOverviewStopsBeforeSelectedCoursesAndWeekFanout() = runBlocking {
+    fun cancellingFirstWeekStopsBeforeWeekFanout() = runBlocking {
         val source = shenzhenSource()
         val entered = gate()
         val release = gate()
         response = { entered.countDown(); release.await(15, TimeUnit.SECONDS); json("""{"content":[]}""") }
         assertCancelledWithoutDelivery(entered, release) { source.getTimetableOfTermOnce(term, token(EASToken.Campus.SHENZHEN)) }
-        assertEquals(listOf("/app/kbrcbyapp/querykbrczong"), requests.map { it.path })
+        assertEquals(listOf("/app/Kbcx/query"), requests.map { it.path })
     }
 
     @Test
@@ -198,9 +202,9 @@ class TimetableSuspendRemoteContractTest : TimetableRemoteContractHarness() {
         val active = AtomicInteger()
         val maximum = AtomicInteger()
         response = { request -> when (request.requestUrl?.encodedPath) {
-            "/app/kbrcbyapp/querykbrczong" -> json("""{"content":[]}""")
-            "/app/Xsxk/queryYxkc" -> json(asset("selected.json"))
-            "/app/Kbcx/query" -> {
+            "/app/Kbcx/query" -> if (JSONObject(request.body.readUtf8()).getInt("zc") == 1) {
+                json("""{"code":200,"content":[{"kcxxList":[]}]}""")
+            } else {
                 val count = active.incrementAndGet()
                 maximum.updateAndGet { previous -> maxOf(previous, count) }
                 fourEntered.countDown()
@@ -211,8 +215,8 @@ class TimetableSuspendRemoteContractTest : TimetableRemoteContractHarness() {
         } }
         assertCancelledWithoutDelivery(fourEntered, release) { source.getTimetableOfTermOnce(term, token(EASToken.Campus.SHENZHEN)) }
         assertEquals(4, maximum.get())
-        assertEquals(4, requests.count { it.path == "/app/Kbcx/query" })
-        assertEquals(6, requests.size)
+        assertEquals(5, requests.count { it.path == "/app/Kbcx/query" })
+        assertEquals(5, requests.size)
     }
 
     @Test

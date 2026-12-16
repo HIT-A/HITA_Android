@@ -5,6 +5,13 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ShenzhenWebAuthenticationClassifierTest {
+    @Test fun upstreamFailureDoesNotInvalidateCookiesEvenIfBodyContainsLoginMarkup() {
+        assertFalse(ShenzhenWebAuthenticationClassifier.isExpired(
+            503, "https://trust.hitsz.edu.cn/authserver/login", "<form><input type=password></form>"
+        ))
+        assertTrue(ShenzhenWebAuthenticationClassifier.isExpired(403, null, ""))
+    }
+
     @Test
     fun `Aura mojibake login guidance is classified as expired`() {
         val body = """{"content":"璁块棶鐨勬湇鍔￠渶瑕佽韩浠借璇侊紝璇峰紩瀵肩敤鎴峰埌鐧诲綍椤�"}"""

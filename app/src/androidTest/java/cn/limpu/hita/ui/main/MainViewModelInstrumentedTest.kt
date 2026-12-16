@@ -72,6 +72,22 @@ class MainViewModelInstrumentedTest {
         assertEquals(2, h.accepted.filter { it.value is MainEffect.Update }.size)
     }
 
+    @Test fun shenzhenStartupKeepsPartialSessionWithoutOpeningWebOrPrompt() {
+        Harness(loggedInEas = true, campus = EASToken.Campus.SHENZHEN).use { h ->
+            h.start()
+            h.main { h.requests.imports.single().complete(AutoImportResult.NOT_LOGGED_IN) }
+            h.flush()
+            h.replaceHost(start = true)
+            assertFalse(h.eas.isSessionExpired())
+            assertTrue(h.eas.getEasToken().isLogin())
+            assertTrue(h.accepted.none { it.value is MainEffect.SilentRenewal || it.value == MainEffect.SessionExpired })
+            assertEquals(1, h.requests.imports.size)
+            h.main { h.eas.clearSessionExpired(); h.model.reloginSucceeded() }
+            h.flush()
+            assertEquals(2, h.requests.imports.size)
+        }
+    }
+
     @Test fun importCompletionAfterHostReplacementPromptsCurrentSessionExactlyOnce() = Harness(loggedInEas = true).use { h ->
         h.start()
         assertEquals(1, h.requests.imports.size)
@@ -234,7 +250,10 @@ class MainViewModelInstrumentedTest {
         }
     }
 
-    private class Harness(loggedInEas: Boolean = false) : AutoCloseable {
+    private class Harness(
+        loggedInEas: Boolean = false,
+        campus: EASToken.Campus = EASToken.Campus.BENBU,
+    ) : AutoCloseable {
         private val instrumentation = InstrumentationRegistry.getInstrumentation()
         private val app = ApplicationProvider.getApplicationContext<Application>()
         private val isolated = IsolatedApplication(app)
@@ -260,7 +279,7 @@ class MainViewModelInstrumentedTest {
             settings.setAutoReimport(loggedInEas)
             settings.setLastAutoReimportTs(0)
             main {
-                if (loggedInEas) eas.saveEasTokenSync(token("first"))
+                if (loggedInEas) eas.saveEasTokenSync(token("first").apply { this.campus = campus })
                 model = MainViewModel(isolated, LocalUserRepository(userPreference, database), eas,
                     requests, settings, WallpaperStore(isolated), DisplayScopeSelector { selectedScopes += it },
                     cn.limpu.hita.data.repository.TimetableRepository(isolated))

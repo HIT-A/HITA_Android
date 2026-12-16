@@ -96,6 +96,238 @@ class TermRepositoryHttpContractTest : TermRepositoryContractHarness() {
     }
 
     @Test
+    fun shenzhenApiCookieRotationSurvivesNextQueryWithoutRollingBackOtherSessions() = kotlinx.coroutines.runBlocking {
+        val fixture = fixture(accountToken(EASToken.Campus.SHENZHEN).apply {
+            cookies["JSESSIONID"] = "old"
+            webCookies["SESSION"] = "web"
+        }, realHttp = true)
+        val repository = fixture.repository
+        val delayed = repository.captureQuerySession()
+        val first = repository.captureQuerySession()
+        val body = """{"code":200,"content":[{"XN":"2026-2027","XQ":"1","SFDQXQ":"1"}]}"""
+        apiResponse = { json(body).addHeader("Set-Cookie", "JSESSIONID=rotated; Path=/") }
+        assertEquals(DataState.STATE.SUCCESS, first.service.getAllTermsOnce(first.token).state)
+        assertEquals("rotated", fixture.preferences.getEasToken().cookies["JSESSIONID"])
+        apiResponse = { json(body).addHeader("Set-Cookie", "JSESSIONID=late; Path=/") }
+        delayed.service.getAllTermsOnce(delayed.token)
+        val fresh = fixture.newFacade().captureQuerySession()
+        assertEquals("rotated", fresh.token.cookies["JSESSIONID"])
+        assertEquals("web", fresh.token.webCookies["SESSION"])
+        apiResponse = { json(body) }
+        fresh.service.getAllTermsOnce(fresh.token)
+        assertTrue(apiRequests.last().getHeader("Cookie").orEmpty().contains("JSESSIONID=rotated"))
+        assertFalse(apiRequests.last().getHeader("Cookie").orEmpty().contains("SESSION=web"))
+    }
+
+    @Test
+    fun shenzhenFreshLdapTokenMustPassItsOwnTermProbeBeforeReplacingStoredSession() {
+        val fixture = fixture(accountToken(EASToken.Campus.SHENZHEN).apply {
+            webCookies["SESSION"] = "unchanged"
+        }, realHttp = true)
+        fixture.credentials.save(EASToken.Campus.SHENZHEN, "login-name", "only-for-local-mock")
+        var denied = true
+        apiResponse = { request ->
+            when (request.requestUrl?.encodedPath) {
+                "/component/queryApplicationSetting/rsa", "/c_raskey" -> json("{}")
+                "/authentication/ldap" -> json("""{"access_token":"new","info":{"yhdm":"student"}}""")
+                    .addHeader("Set-Cookie", "JSESSIONID=new; Path=/")
+                API_TERMS -> if (denied) json("""{"code":403}""", 403)
+                    else json("""{"content":[{"XN":"2026-2027","XQ":"1"}]}""")
+                else -> json("{}", 500)
+            }
+        }
+        val failure = awaitState { fixture.repository.login("login-name", "only-for-local-mock") }
+        assertEquals(DataState.STATE.FETCH_FAILED, failure.state)
+        assertTrue(failure.message.orEmpty().contains("403"))
+        assertEquals("local-api-token", fixture.preferences.getEasToken().accessToken)
+        assertEquals(1, apiRequests.count { it.path == "/authentication/ldap" })
+        assertEquals("bearer new", apiRequests.last().getHeader("Authorization"))
+        assertTrue(apiRequests.last().getHeader("Cookie").orEmpty().contains("JSESSIONID=new"))
+        assertTrue(webRequests.isEmpty())
+        denied = false
+        assertTrue(success { fixture.repository.login("login-name", "only-for-local-mock") })
+        assertEquals("new", fixture.preferences.getEasToken().accessToken)
+        assertEquals("unchanged", fixture.preferences.getEasToken().webCookies["SESSION"])
+        assertTrue(success { fixture.repository.loginCheck() })
+    }
+
+    @Test
+    fun shenzhenCachedTermsDoNotStartImportWhileLiveApiDeniesAccess() {
+        val fixture = fixture(accountToken(EASToken.Campus.SHENZHEN), realHttp = true)
+        fixture.credentials.save(EASToken.Campus.SHENZHEN, "login-name", "only-for-local-mock")
+        fixture.seed(cachedRow(owner = "SHENZHEN:student"))
+        apiResponse = { json("""{"code":403}""", 403) }
+        val store = androidx.lifecycle.ViewModelStore()
+        lateinit var model: cn.limpu.hita.ui.eas.imp.ImportTimetableViewModel
+        main { model = fixture.importPage(); store.put("import", model) }
+        try {
+            val terms = fixture.observeSource(model.termsLiveData)
+            main { model.startRefreshTerms() }
+            terms.await { it.state == DataState.STATE.NOT_AVAILABLE }
+            main {
+                assertEquals(null, model.selectedTermLiveData.value)
+                assertFalse(model.startImportTimetable())
+            }
+            assertEquals(listOf(API_TERMS), apiRequests.map { it.path })
+            assertEquals(1, fixture.rows("SHENZHEN:student").size)
+            assertEquals(DataState.STATE.FETCH_FAILED, awaitState { fixture.repository.loginCheck() }.state)
+            assertEquals(listOf(API_TERMS, API_TERMS), apiRequests.map { it.path })
+        } finally { main { store.clear() } }
+    }
+
+    @Test
+    fun shenzhenReloginRotatesAppSessionOnceAndNewRepositoryReusesIt() = kotlinx.coroutines.runBlocking {
+        val fixture = fixture(accountToken(EASToken.Campus.SHENZHEN).apply {
+            webCookies["SESSION"] = "web"
+            cookies["JSESSIONID"] = "old"
+        }, realHttp = true)
+        fixture.credentials.save(EASToken.Campus.SHENZHEN, "login-name", "only-for-local-mock")
+        apiResponse = { request ->
+            when (request.requestUrl?.encodedPath) {
+                "/component/queryApplicationSetting/rsa", "/c_raskey" -> json("{}")
+                "/authentication/ldap" -> json(
+                    """{"access_token":"renewed","refresh_token":"new-refresh","info":{"yhdm":"student"}}"""
+                ).addHeader("Set-Cookie", "JSESSIONID=new; Path=/")
+                "/app/commapp/queryxnxqlist" -> if (request.getHeader("authorization") == "bearer renewed") {
+                    json("""{"code":200,"content":[{"XN":"2026-2027","XQ":"1","SFDQXQ":"1"}]}""")
+                } else json("""{"code":401}""", 401)
+                else -> json("{}", 500)
+            }
+        }
+        val session = fixture.repository.captureQuerySession()
+        assertEquals(DataState.STATE.SUCCESS, session.service.getAllTermsOnce(session.token).state)
+        val fresh = fixture.newFacade().captureQuerySession()
+        assertEquals("renewed", fresh.token.accessToken)
+        assertEquals("new-refresh", fresh.token.refreshToken)
+        assertEquals("new", fresh.token.cookies["JSESSIONID"])
+        assertEquals("web", fresh.token.webCookies["SESSION"])
+        assertEquals(DataState.STATE.SUCCESS, fresh.service.getAllTermsOnce(fresh.token).state)
+        assertEquals(1, apiRequests.count { it.path == "/authentication/ldap" })
+        assertTrue(webRequests.isEmpty())
+    }
+
+    @Test
+    fun shenzhenSlowLoginCheckCannotRollBackRenewedSessions() {
+        val fixture = fixture(accountToken(EASToken.Campus.SHENZHEN).apply {
+            cookies["JSESSIONID"] = "old"
+            webCookies["SESSION"] = "web"
+        }, realHttp = true)
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        apiResponse = {
+            hold(entered, release)
+            json("""{"code":200}""")
+        }
+        observe { fixture.repository.loginCheck() }.use { check ->
+            try {
+                assertTrue(entered.await(20, TimeUnit.SECONDS))
+                fixture.preferences.saveEasToken(fixture.preferences.getEasToken().apply {
+                    accessToken = "new"
+                    refreshToken = "new-refresh"
+                    cookies["JSESSIONID"] = "new-cookie"
+                    webCookies["route"] = "current-route"
+                })
+            } finally {
+                release.countDown()
+            }
+            assertEquals(true, check.await { it.state == DataState.STATE.SUCCESS }.data)
+        }
+        val stored = fixture.preferences.getEasToken()
+        assertEquals("new", stored.accessToken)
+        assertEquals("new-refresh", stored.refreshToken)
+        assertEquals("new-cookie", stored.cookies["JSESSIONID"])
+        assertEquals("current-route", stored.webCookies["route"])
+    }
+
+    @Test
+    fun shenzhenWebLoginForSameStudentPreservesApiAliasAndReplacesOldWebJar() {
+        val fixture = fixture(accountToken(EASToken.Campus.SHENZHEN).apply {
+            cookies["JSESSIONID"] = "api"
+            refreshToken = "refresh"
+            webCookies["JSESSIONID"] = "direct"
+            webCookies["route"] = "old"
+        }, realHttp = true)
+        webResponse = { request ->
+            assertEquals("/user/me", request.path)
+            json("""{"yhdm":"student","xm":"Student","pylx":"1"}""")
+        }
+        assertTrue(success {
+            fixture.repository.loginWithWebSession(
+                """{"SESSION":"proxy"}""", "https://jw-hitsz-edu-cn.hitsz.edu.cn",
+                null, EASToken.Campus.SHENZHEN,
+            )
+        })
+        val stored = fixture.preferences.getEasToken()
+        assertEquals("login-name", stored.username)
+        assertEquals("local-api-token", stored.accessToken)
+        assertEquals("refresh", stored.refreshToken)
+        assertEquals(mapOf("JSESSIONID" to "api"), stored.cookies)
+        assertEquals(mapOf("SESSION" to "proxy"), stored.webCookies)
+        assertEquals(1, webRequests.size)
+        assertTrue(apiRequests.isEmpty())
+    }
+
+    @Test
+    fun shenzhenWebLoginRejectsNameOnlyAndDoesNotOverwriteAnApiAccount() {
+        val fixture = fixture(accountToken(EASToken.Campus.SHENZHEN).apply {
+            webCookies["SESSION"] = "previous"
+        }, realHttp = true)
+        for (body in listOf(
+            """{"xm":"Anonymous","yhdm":null,"username":" "}""",
+            """{"code":401,"yhdm":"student"}""",
+        )) {
+            webResponse = { json(body) }
+            val rejected = awaitState {
+                fixture.repository.loginWithWebSession(
+                    """{"SESSION":"unknown"}""", "https://jw-hitsz-edu-cn.hitsz.edu.cn",
+                    null, EASToken.Campus.SHENZHEN,
+                )
+            }
+            assertEquals(DataState.STATE.FETCH_FAILED, rejected.state)
+            assertEquals("previous", fixture.preferences.getEasToken().webCookies["SESSION"])
+            assertEquals("local-api-token", fixture.preferences.getEasToken().accessToken)
+        }
+        assertEquals(2, webRequests.size)
+        assertTrue(apiRequests.isEmpty())
+    }
+
+    @Test
+    fun olderWebQueryCannotReplaceANewerSameAccountWebLogin() = kotlinx.coroutines.runBlocking {
+        val fixture = fixture(accountToken(EASToken.Campus.SHENZHEN).apply {
+            accessToken = null
+            webCookies["SESSION"] = "old"
+        }, realHttp = true)
+        val stale = fixture.repository.captureQuerySession()
+        fixture.preferences.saveEasToken(fixture.preferences.getEasToken().apply { webCookies["SESSION"] = "new" })
+        assertTrue(stale.isCurrent())
+        webResponse = { request -> when (request.path) {
+            WEB_TERMS -> json(WEB_LIST).addHeader("Set-Cookie", "SESSION=late; Path=/")
+            WEB_CURRENT -> json("""{"p_xn":"2026-2027","p_xq":"1"}""")
+            else -> error("Unexpected web path")
+        } }
+        assertEquals(DataState.STATE.SUCCESS, stale.service.getAllTermsOnce(stale.token).state)
+        assertEquals("late", stale.token.webCookies["SESSION"])
+        assertEquals("new", fixture.preferences.getEasToken().webCookies["SESSION"])
+        assertTrue(apiRequests.isEmpty())
+    }
+
+    @Test
+    fun rejectedApiAndWebResponsesDoNotReplaceBusinessCookies() = kotlinx.coroutines.runBlocking {
+        val fixture = fixture(accountToken(EASToken.Campus.SHENZHEN).apply {
+            cookies["JSESSIONID"] = "original"
+            webCookies["SESSION"] = "web"
+        }, realHttp = true)
+        apiResponse = { json("""{"code":401}""", 401).addHeader("Set-Cookie", "JSESSIONID=anonymous; Path=/") }
+        webResponse = { json("""{"code":401}""", 401).addHeader("Set-Cookie", "SESSION=anonymous; Path=/") }
+        val query = fixture.repository.captureQuerySession()
+        assertEquals(DataState.STATE.NOT_LOGGED_IN, query.service.getAllTermsOnce(query.token).state)
+        assertEquals("original", query.token.cookies["JSESSIONID"])
+        assertEquals("web", query.token.webCookies["SESSION"])
+        assertEquals("original", fixture.preferences.getEasToken().cookies["JSESSIONID"])
+        assertEquals("web", fixture.preferences.getEasToken().webCookies["SESSION"])
+    }
+
+    @Test
     fun ordinaryShenzhenWebRouteHasNoInitialStateAndStillUsesOwnerCache() {
         listOf(false, true).forEach { cacheHit ->
             webRequests.clear()

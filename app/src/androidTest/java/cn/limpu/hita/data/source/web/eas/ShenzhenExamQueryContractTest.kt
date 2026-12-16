@@ -1,6 +1,8 @@
 package cn.limpu.hita.data.source.web.eas
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import cn.limpu.hita.data.model.eas.EASToken
+import cn.limpu.hita.data.source.preference.EasCredential
 import com.limpu.component.data.DataState
 import java.util.Calendar
 import java.util.concurrent.CancellationException
@@ -16,7 +18,7 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class ShenzhenExamQueryContractTest : ExamQueryContractHarness() {
     @Test
-    fun apiEagerRequestKeepsBearerPriorityFirstPageFieldsAndIndependentCookieBehavior() {
+    fun apiEagerRequestKeepsBearerPriorityAndRotatesOnlyApiCookies() {
         val entered = CountDownLatch(1)
         val release = CountDownLatch(1)
         val token = apiToken().apply { webCookies["SESSION"] = "local-web-session" }
@@ -52,11 +54,62 @@ class ShenzhenExamQueryContractTest : ExamQueryContractHarness() {
         assertEquals("", body.getString("kcdmorkcmc"))
         assertEquals(1, body.getInt("pageNum"))
         assertEquals(20, body.getInt("pageSize"))
-        assertEquals("local-api-cookie", token.cookies["api-cookie"])
+        assertEquals("replaced", token.cookies["api-cookie"])
+        assertEquals("local-web-session", token.webCookies["SESSION"])
         assertFalse(request.getHeader("Cookie").orEmpty().contains("local-web-session"))
         assertEquals(0, refreshCount.get())
         assertEquals(0, credentialLookups.get())
         assertTrue(webRequests.isEmpty())
+    }
+
+    @Test
+    fun expiredExamSessionRenewsOnceAndKeepsTheSameQuery() {
+        val token = apiToken().apply { username = "sample"; stuId = "sample" }
+        val changes = mutableListOf<String?>()
+        val local = EASWebSource(
+            onTokenRefreshed = { error("unexpected Web renewal") },
+            credentialProvider = { campus, _ -> EasCredential(campus, "sample", "local-test-only") },
+            apiHostOverride = api.url("/").toString(),
+            webHostOverride = web.url("/").toString(),
+            examApiHostOverride = api.url("/").toString(),
+            onApiSessionChanged = { updated, _, _ -> changes.add(updated.accessToken) },
+        )
+        apiResponse = { request ->
+            when (request.path) {
+                "/component/queryApplicationSetting/rsa", "/c_raskey" -> json("{}")
+                "/authentication/ldap" -> json("""{"access_token":"renewed","info":{"yhdm":"sample"}}""")
+                API_EXAM_PATH -> if (request.getHeader("authorization") == "bearer renewed") {
+                    json("""{"code":200,"content":{"list":[{"KCMC":"课程甲"}]}}""")
+                } else json("{}", 401)
+                else -> error("Unexpected path")
+            }
+        }
+        val state = awaitState { local.getExamItems(token, term) }
+        assertEquals(listOf("课程甲"), state.data?.map { it.courseName })
+        val queries = apiRequests.filter { it.path == API_EXAM_PATH }
+        assertEquals(2, queries.size)
+        assertEquals(jsonBody(queries.first()).toString(), jsonBody(queries.last()).toString())
+        assertEquals(1, apiRequests.count { it.path == "/authentication/ldap" })
+        assertEquals(listOf("renewed"), changes)
+        assertTrue(webRequests.isEmpty())
+    }
+
+    @Test
+    fun missingStudentTypeDoesNotForceGraduateTimetable() {
+        for ((profile, expected) in listOf(
+            """{"info":{"yhdm":"sample"}}""" to EASToken.TYPE.UNDERGRAD,
+            """{"info":{"yhdm":"sample","PYLX":"2"}}""" to EASToken.TYPE.GRAD,
+            """{"data":{"pylx":"1"},"info":{"pylx":"2"}}""" to EASToken.TYPE.UNDERGRAD,
+        )) {
+            apiResponse = { request ->
+                if (request.path.orEmpty().endsWith("/authentication/ldap")) {
+                    json(org.json.JSONObject(profile).put("access_token", "local").toString())
+                } else if (request.path.orEmpty().endsWith("/app/commapp/queryxnxqlist")) {
+                    json("""{"code":200,"content":[]}""")
+                } else json("{}")
+            }
+            assertEquals(expected, awaitState { source.login("sample", "local-test-only", null) }.data?.stutype)
+        }
     }
 
     @Test
@@ -85,10 +138,58 @@ class ShenzhenExamQueryContractTest : ExamQueryContractHarness() {
     }
 
     @Test
+    fun refusalIsNotAnExpiredAccountAndBackgroundDoesNotTryCredentials() {
+        val token = apiToken().apply { username = "sample" }
+        for (status in listOf(403, 200)) {
+            apiResponse = { json("""{"code":403}""", status) }
+            val state = awaitState { source.getExamItems(token, term) }
+            assertEquals(DataState.STATE.FETCH_FAILED, state.state)
+            assertEquals(ShenzhenImportApi.DENIED, state.message)
+            assertFalse(token.shenzhenApiRejected)
+        }
+        token.allowShenzhenApiRelogin = false
+        apiResponse = { json("{}", 401) }
+        assertEquals(DataState.STATE.NOT_LOGGED_IN, awaitState { source.getExamItems(token, term) }.state)
+        assertEquals(0, credentialLookups.get())
+        assertEquals(3, apiRequests.size)
+        assertEquals("local-api-token", token.accessToken)
+        assertTrue(webRequests.isEmpty())
+    }
+
+    @Test
+    fun failedRenewalCannotReplaceExistingBearerOrCookies() {
+        val token = apiToken().apply { username = "sample"; stuId = "sample" }
+        val local = EASWebSource(
+            onTokenRefreshed = { error("unexpected Web renewal") },
+            credentialProvider = { campus, _ -> EasCredential(campus, "sample", "local-test-only") },
+            apiHostOverride = api.url("/").toString(),
+            webHostOverride = web.url("/").toString(),
+            examApiHostOverride = api.url("/").toString(),
+            onApiSessionChanged = { _, _, _ -> refreshCount.incrementAndGet() },
+        )
+        apiResponse = { request ->
+            when (request.path) {
+                "/component/queryApplicationSetting/rsa", "/c_raskey" -> json("{}")
+                "/authentication/ldap" -> json("""{"access_token":"rejected","info":{"yhdm":"sample"}}""")
+                API_EXAM_PATH -> if (request.getHeader("authorization") == "bearer rejected") {
+                    json("{}", 403).addHeader("Set-Cookie", "api-cookie=denied")
+                } else json("{}", 401)
+                else -> error("Unexpected path")
+            }
+        }
+        assertEquals(DataState.STATE.FETCH_FAILED, awaitState { local.getExamItems(token, term) }.state)
+        assertEquals(1, apiRequests.count { it.path == "/authentication/ldap" })
+        assertEquals(2, apiRequests.count { it.path == API_EXAM_PATH })
+        assertEquals("local-api-token", token.accessToken)
+        assertEquals("local-api-cookie", token.cookies["api-cookie"])
+        assertEquals(0, refreshCount.get())
+        assertTrue(webRequests.isEmpty())
+    }
+
+    @Test
     fun apiExpiredResponsesWithoutWebSessionReturnNotLoggedIn() {
         val replies = listOf(
             { json("{}", 401) },
-            { json("{}", 403) },
             { json("""{"code":401,"message":"unauthorized"}""") },
             { html("<html><title>登录</title><form action='/login'><input type='password' name='password'></form></html>") },
         )
@@ -99,7 +200,7 @@ class ShenzhenExamQueryContractTest : ExamQueryContractHarness() {
             assertEquals("深圳教务会话已失效", state.message)
             assertNull(state.data)
         }
-        assertEquals(4, apiRequests.size)
+        assertEquals(3, apiRequests.size)
         assertEquals(0, refreshCount.get())
         assertEquals(0, credentialLookups.get())
         assertTrue(webRequests.isEmpty())

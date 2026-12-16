@@ -25,6 +25,7 @@ import com.limpu.component.data.DataState
 import cn.limpu.hita.ui.eas.withAcademicLoading
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
+import cn.limpu.hita.ui.eas.academicRefreshFailure
 
 @HiltViewModel
 class CreditStatsViewModel @Inject constructor(
@@ -99,11 +100,10 @@ class CreditStatsViewModel @Inject constructor(
 
     fun retryOfficial(): Boolean {
         if (!officialSupported) return false
-        if (selectedTermLiveData.value == null) {
+        if (selectedTermLiveData.value == null || academicRefreshFailure(termsLiveData.value) != null) {
             termQueries.refresh()
-            return true
         }
-        officialRefreshTrigger.value = true
+        if (selectedTermLiveData.value != null) officialRefreshTrigger.value = true
         return true
     }
 

@@ -18,6 +18,8 @@ import cn.limpu.hita.data.model.eas.CourseSelectionJobCourse
 import cn.limpu.hita.data.model.eas.CourseItem
 import cn.limpu.hita.data.model.eas.CourseScoreItem
 import cn.limpu.hita.data.model.eas.EASToken
+import cn.limpu.hita.data.model.eas.EasQueryScope
+import cn.limpu.hita.data.model.eas.EasTermKey
 import cn.limpu.hita.data.model.eas.ExamItem
 import cn.limpu.hita.data.model.eas.ScoreQueryResult
 import cn.limpu.hita.data.model.eas.ShenzhenCourseCatalogPage
@@ -54,7 +56,7 @@ import java.security.PublicKey
 import java.security.spec.RSAPublicKeySpec
 import java.security.spec.X509EncodedKeySpec
 import java.util.Calendar
-import java.util.concurrent.ConcurrentHashMap
+import java.util.Collections
 import javax.crypto.Cipher
 
 internal fun interface ShenzhenCourseSelectionTransport {
@@ -80,6 +82,7 @@ class EASWebSource internal constructor(
     private val apiHostOverride: String? = null,
     private val webHostOverride: String? = null,
     private val examApiHostOverride: String? = null,
+    private val onApiSessionChanged: ((EASToken, String?, Map<String, String>) -> Unit)? = null,
 ) : EASShenzhenService, EASScoreSummaryService {
 
     private val hostName = apiHostOverride?.trimEnd('/') ?: "https://mjw.hitsz.edu.cn/incoSpringBoot"
@@ -88,15 +91,20 @@ class EASWebSource internal constructor(
     private val basicAuth = "Basic aW5jb246MTIzNDU="
     private val timeout = 15000
     private val slowQueryTimeout = 60000
-    private val DEBUG_WEEK = 6
-    private val DEBUG_DOW = 1
-    private val overviewTermDatesCache = ConcurrentHashMap<String, List<String>>()
+    private data class OverviewKey(
+        val owner: String, val generation: Long, val studentType: EASToken.TYPE,
+        val termId: String, val term: EasTermKey,
+    )
+
+    private val overviewTermDatesCache = Collections.synchronizedMap(
+        object : LinkedHashMap<OverviewKey, List<String>>(16, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<OverviewKey, List<String>>) = size > 12
+        }
+    )
     private val timetableSource = ShenzhenTimetableWebSource(
         jwFormPost = ::jwFormPost,
         jsonPost = ::jsonPost,
         isJwAuthenticationExpired = ::isJwAuthenticationExpired,
-        debugWeek = DEBUG_WEEK,
-        debugDow = DEBUG_DOW,
     )
     private val academicSource = ShenzhenAcademicWebSource(
         authedFormPost = ::authedFormPost,
@@ -163,72 +171,120 @@ class EASWebSource internal constructor(
         return req.execute()
     }
 
-    /** JSON POST（登录后） */
     private fun jsonPost(
         token: EASToken,
         path: String,
         body: String,
         rolecode: String = "06"
-    ): Connection.Response {
-        fun executeOnce(): Connection.Response {
-            val resp = Jsoup.newSession()
-                .url("$hostName$path")
-                .headers(baseHeaders("bearer ${token.accessToken}", rolecode))
-                .header("Content-Type", "application/json")
-                .cookies(token.cookies)
-                .requestBody(body)
-                .timeout(timeout)
-                .ignoreContentType(true)
-                .ignoreHttpErrors(true)
-                .method(Connection.Method.POST)
-                .execute()
-            token.cookies.putAll(resp.cookies())
-            return resp
-        }
-
-        var resp = executeOnce()
-        if (isAuthExpiredResponse(resp) && tryRelogin(token)) {
-            resp = executeOnce()
-        }
-        return resp
+    ): Connection.Response = apiPost(token, path, rolecode) { request ->
+        request.header("Content-Type", "application/json").requestBody(body)
     }
 
-    /** Form POST（登录后，带已存 cookies） */
     private fun authedFormPost(
         token: EASToken,
         path: String,
         data: Map<String, String> = emptyMap()
+    ): Connection.Response = apiPost(token, path, "06") { request ->
+        data.forEach { (key, value) -> request.data(key, value) }
+    }
+
+    // Several weeks are read in parallel. Only serialize snapshot/renewal, never normal HTTP reads.
+    private fun apiPost(
+        token: EASToken,
+        path: String,
+        rolecode: String,
+        apiBase: String = hostName,
+        omitMissingAuth: Boolean = false,
+        verifyNewLogin: Boolean = false,
+        checkCancelled: () -> Unit = {},
+        configure: (Connection) -> Unit,
     ): Connection.Response {
-        fun executeOnce(): Connection.Response {
-            val req = Jsoup.newSession()
-                .url("$hostName$path")
-                .headers(baseHeaders("bearer ${token.accessToken}"))
-                .cookies(token.cookies)
+        fun execute(bearer: String?, sent: Map<String, String>): Connection.Response {
+            checkCancelled()
+            val headers = baseHeaders("bearer $bearer", rolecode)
+            return Jsoup.newSession()
+                .url("$apiBase$path")
+                .headers(if (omitMissingAuth && bearer.isNullOrBlank()) headers - "authorization" - "rolecode" else headers)
+                .cookies(sent)
                 .timeout(timeout)
                 .ignoreContentType(true)
                 .ignoreHttpErrors(true)
                 .method(Connection.Method.POST)
-            data.forEach { (k, v) -> req.data(k, v) }
-            val resp = req.execute()
-            token.cookies.putAll(resp.cookies())
-            return resp
+                .also(configure)
+                .execute().also { checkCancelled() }
         }
 
-        var resp = executeOnce()
-        if (isAuthExpiredResponse(resp)) {
-            LogUtils.w("authedFormPost: auth expired, path=$path, attempting relogin...")
-            if (tryRelogin(token)) {
-                LogUtils.d("authedFormPost: relogin successful, retrying path=$path")
-                resp = executeOnce()
-            } else {
-                LogUtils.e("authedFormPost: relogin failed, path=$path")
+        fun denied(response: Connection.Response, bearer: String?): Boolean {
+            if (!ShenzhenImportApi.forbidden(response)) return false
+            // 某个业务的 403 不等于账号失效。仅在本次导入中标记本研学期或周课表不可用。
+            if (path == ShenzhenImportApi.TERMS || path == ShenzhenImportApi.WEEK) synchronized(token) {
+                if (token.accessToken == bearer) token.shenzhenApiRejected = true
             }
+            return true
         }
-        return resp
+
+        val (bearer, sent) = synchronized(token) { token.accessToken to HashMap(token.cookies) }
+        val response = execute(bearer, sent)
+        if (denied(response, bearer)) return response
+        if (!isAuthExpiredResponse(response)) {
+            if (response.statusCode() in 200..299 && response.cookies().isNotEmpty()) synchronized(token) {
+                if (token.accessToken == bearer && !token.shenzhenApiRejected) {
+                    val previous = HashMap(token.cookies)
+                    response.cookies().forEach { (key, value) ->
+                        if (previous[key] == sent[key] && value.isNotBlank()) token.cookies[key] = value
+                    }
+                    if (!verifyNewLogin && token.cookies != previous) onApiSessionChanged?.invoke(token, bearer, previous)
+                }
+            }
+            return response
+        }
+        if (verifyNewLogin) return response
+
+        // 只串行化同一份查询快照的续登，多个周次同时过期时只提交一次凭据。
+        return synchronized(token) {
+            checkCancelled()
+            if (token.shenzhenApiRejected) return response
+            val changed = token.accessToken != bearer
+            val candidate = when {
+                changed -> token
+                !token.allowShenzhenApiRelogin || bearer.isNullOrBlank() -> null
+                else -> {
+                    token.allowShenzhenApiRelogin = false
+                    renewApiToken(token)
+                }
+            }
+            if (candidate == null) {
+                token.shenzhenApiRejected = true
+                return response
+            }
+
+            // LDAP 返回票据后仍可能被业务接口拒绝。原请求验证成功前保留原来的凭据。
+            val verified = execute(candidate.accessToken, HashMap(candidate.cookies))
+            if (denied(verified, token.accessToken)) return verified
+            if (isAuthExpiredResponse(verified)) {
+                token.shenzhenApiRejected = true
+                return verified
+            }
+            val accepted = if (path == ShenzhenImportApi.TERMS) ShenzhenImportApi.hasTerms(verified)
+            else verified.statusCode() == 200 && JsonUtils.getJsonObject(verified.body())?.optInt("code") == 200
+            if (accepted) {
+                val previous = HashMap(token.cookies)
+                val previousBearer = token.accessToken
+                if (!changed) {
+                    token.accessToken = candidate.accessToken
+                    token.refreshToken = candidate.refreshToken
+                    token.cookies = HashMap(candidate.cookies)
+                }
+                token.cookies.putAll(verified.cookies().filterValues { it.isNotBlank() })
+                if (!changed || token.cookies != previous) {
+                    if (onApiSessionChanged != null) onApiSessionChanged.invoke(token, previousBearer, previous)
+                    else onTokenRefreshed?.invoke(token)
+                }
+            }
+            verified
+        }
     }
 
-
-    /** 新教务网页接口（xszykb），依赖登录后会话 cookies */
     private fun jwFormPost(
         token: EASToken,
         path: String,
@@ -236,10 +292,8 @@ class EASWebSource internal constructor(
         refererPath: String = "/authentication/main"
     ): Connection.Response {
         val configuredHost = jwHostName(token)
-        val cookieJar = token.webCookies.takeIf { it.isNotEmpty() } ?: token.cookies
-        if (token.webCookies.isEmpty()) {
-            warmupJwSession(token)
-        }
+        require(token.hasShenzhenWebSession()) { "A Shenzhen Web session is required" }
+        val cookieJar = token.webCookies
 
         fun executeAt(host: String): Connection.Response {
             val base = host.trimEnd('/')
@@ -259,16 +313,13 @@ class EASWebSource internal constructor(
                 .ignoreHttpErrors(true)
                 .method(Connection.Method.POST)
             data.forEach { (k, v) -> req.data(k, v) }
-            return req.execute().also { response -> cookieJar.putAll(response.cookies()) }
+            return req.execute().also { response -> if (response.cookies().isNotEmpty() && !isUnusableJwResponse(response)) cookieJar.putAll(response.cookies()) }
         }
 
         var resp = executeAt(configuredHost)
 
-        // jw 会话可能独立过期：检测 401 后尝试静默重登一次并重试同一请求
-        if (token.webCookies.isEmpty() && resp.statusCode() == 401 && tryRelogin(token)) {
-            warmupJwSession(token)
-            resp = executeAt(configuredHost)
-        }
+        // 身份校验只能使用登录落点的票据。校验完成前不把匿名响应或新账号写回旧会话。
+        if (path == "/user/me") return resp
         resp = fallbackToDirectHostIfNeeded(token, configuredHost, resp, ::executeAt)
         onTokenRefreshed?.invoke(token)
         return resp
@@ -347,10 +398,8 @@ class EASWebSource internal constructor(
         refererPath: String = "/authentication/main"
     ): Connection.Response {
         val configuredHost = jwHostName(token)
-        val cookieJar = token.webCookies.takeIf { it.isNotEmpty() } ?: token.cookies
-        if (token.webCookies.isEmpty()) {
-            warmupJwSession(token)
-        }
+        require(token.hasShenzhenWebSession()) { "A Shenzhen Web session is required" }
+        val cookieJar = token.webCookies
 
         fun executeAt(host: String): Connection.Response {
             val base = host.trimEnd('/')
@@ -371,14 +420,10 @@ class EASWebSource internal constructor(
                 .ignoreHttpErrors(true)
                 .method(Connection.Method.POST)
                 .execute()
-                .also { response -> cookieJar.putAll(response.cookies()) }
+                .also { response -> if (response.cookies().isNotEmpty() && !isUnusableJwResponse(response)) cookieJar.putAll(response.cookies()) }
         }
 
         var response = executeAt(configuredHost)
-        if (token.webCookies.isEmpty() && response.statusCode() == 401 && tryRelogin(token)) {
-            warmupJwSession(token)
-            response = executeAt(configuredHost)
-        }
         response = fallbackToDirectHostIfNeeded(token, configuredHost, response, ::executeAt)
         onTokenRefreshed?.invoke(token)
         return response
@@ -413,8 +458,8 @@ class EASWebSource internal constructor(
         )
     }
 
-    private fun tryRelogin(token: EASToken): Boolean {
-        val username = token.username?.trim().orEmpty()
+    private fun renewApiToken(token: EASToken): EASToken? {
+        val username = token.username?.trim()?.takeIf { it.isNotEmpty() && it != "value" } ?: return null
         val password = EasCredentialReloginPolicy.passwordFor(
             tokenCampus = token.campus,
             tokenUsername = username,
@@ -423,44 +468,20 @@ class EASWebSource internal constructor(
             }.getOrNull()
         ).orEmpty()
         LogUtils.d("tryRelogin: hasUsername=${username.isNotBlank()}, hasPassword=${password.isNotBlank()}")
-        if (username.isBlank() || password.isBlank()) {
+        if (password.isBlank()) {
             LogUtils.e("tryRelogin: failed, username or password blank")
-            return false
+            return null
         }
         val refreshed = loginCore(username, password)
         if (refreshed == null) {
             LogUtils.e("tryRelogin: failed, loginCore returned null")
-            return false
+            return null
         }
-        LogUtils.d("tryRelogin: success, newToken=${refreshed.accessToken?.take(8)}, cookies=${refreshed.cookies.size}")
-        token.accessToken = refreshed.accessToken
-        token.refreshToken = refreshed.refreshToken
+        if (!token.stuId.isNullOrBlank() && !refreshed.stuId.isNullOrBlank() &&
+            token.stuId?.trim() != refreshed.stuId?.trim()
+        ) return null
         refreshed.password = null
-        token.cookies.clear()
-        token.cookies.putAll(refreshed.cookies)
-        onTokenRefreshed?.invoke(token)
-        LogUtils.d("tryRelogin: token refreshed callback invoked")
-        return true
-    }
-
-    private fun warmupJwSession(token: EASToken) {
-        val jwHostName = jwHostName(token)
-        val cookieJar = token.webCookies.takeIf { it.isNotEmpty() } ?: token.cookies
-        try {
-            val resp = Jsoup.newSession()
-                .url("$jwHostName/authentication/main")
-                .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
-                .header("Accept-Language", "zh-CN,zh;q=0.9")
-                .userAgent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/146.0.0.0 Safari/537.36")
-                .cookies(cookieJar)
-                .timeout(timeout)
-                .followRedirects(true)
-                .ignoreHttpErrors(true)
-                .method(Connection.Method.GET)
-                .execute()
-            cookieJar.putAll(resp.cookies())
-        } catch (_: Exception) {
-        }
+        return refreshed
     }
 
     private fun buildCookieMap(vararg responses: Connection.Response): HashMap<String, String> {
@@ -471,14 +492,25 @@ class EASWebSource internal constructor(
         return cookies
     }
 
+    private fun shenzhenStudentType(profile: JSONObject?): EASToken.TYPE? {
+        if (profile == null) return null
+        for (field in listOf("pylx", "PYLX", "pyccm")) {
+            when (profile.optString(field).trim()) {
+                "1", "本科", "本科生" -> return EASToken.TYPE.UNDERGRAD
+                "2", "研究生", "硕士", "博士" -> return EASToken.TYPE.GRAD
+            }
+        }
+        return null
+    }
+
     private fun buildTokenFromPayload(
         payload: JSONObject?,
         username: String,
         password: String,
         cookies: Map<String, String>
     ): EASToken? {
-        val accessToken = payload?.optString("access_token")
-        if (accessToken.isNullOrEmpty()) return null
+        val accessToken = payload?.optString("access_token")?.trim()
+        if (accessToken.isNullOrEmpty() || accessToken.equals("null", ignoreCase = true)) return null
         val token = EASToken()
         token.campus = EASToken.Campus.SHENZHEN
         token.accessToken = accessToken
@@ -488,8 +520,9 @@ class EASWebSource internal constructor(
         token.cookies = HashMap(cookies)
         val dataObj = payload.optJSONObject("data")
         val infoObj = payload.optJSONObject("info")
-        token.stutype =
-            if (dataObj?.optString("pylx") == "1") EASToken.TYPE.UNDERGRAD else EASToken.TYPE.GRAD
+        // Some versions of the app service return only info.yhdm. Missing data does
+        // not imply a postgraduate account. A renewal keeps the original account type.
+        token.stutype = shenzhenStudentType(dataObj) ?: shenzhenStudentType(infoObj) ?: token.stutype
         token.phone = dataObj?.optString("lxdh")
         token.name = dataObj?.optString("yhxm") ?: infoObj?.optString("xm")
         token.school = dataObj?.optString("bmmc")
@@ -571,7 +604,9 @@ class EASWebSource internal constructor(
                             it == jwProxyHostName || it == jwDirectHostName
                         }
                     }
-                    val enriched = fetchShenzhenWebPersonalInfo(webToken)
+                    val enriched = if (webToken.hasShenzhenWebSession()) {
+                        fetchShenzhenWebPersonalInfo(webToken, newLogin = true)
+                    } else null
                     if (enriched == null) {
                         res.postValue(DataState(DataState.STATE.FETCH_FAILED, "深圳 Web 会话验证失败"))
                     } else {
@@ -582,6 +617,19 @@ class EASWebSource internal constructor(
                 val token = loginCore(username, password)
                 if (token == null) {
                     res.postValue(DataState(DataState.STATE.FETCH_FAILED, "登录失败"))
+                    return@Thread
+                }
+                // 只验证刚获取的本研凭据，不能用旧密码或已有网页会话代替本次验证。
+                val probe = try {
+                    apiPost(token, ShenzhenImportApi.TERMS, "06", verifyNewLogin = true) {}
+                } catch (_: java.io.IOException) {
+                    res.postValue(DataState(DataState.STATE.FETCH_FAILED, "本研学期验证未完成，请检查网络后重试"))
+                    return@Thread
+                }
+                if (!ShenzhenImportApi.hasTerms(probe) || isAuthExpiredResponse(probe)) {
+                    val message = if (ShenzhenImportApi.forbidden(probe)) ShenzhenImportApi.DENIED
+                        else "未能验证本研学期数据，请稍后重试或使用深圳网页登录"
+                    res.postValue(DataState(DataState.STATE.FETCH_FAILED, message))
                     return@Thread
                 }
                 res.postValue(DataState(token, DataState.STATE.SUCCESS))
@@ -606,10 +654,10 @@ class EASWebSource internal constructor(
             )
 
         val rsaResp = formPost(session, "/component/queryApplicationSetting/rsa", basicAuth, rolecode = "01")
-        LogUtils.d("loginCore: RSA step status=${rsaResp.statusCode()}, body=${rsaResp.body().take(300)}")
+        LogUtils.d("loginCore: RSA step status=${rsaResp.statusCode()}")
 
         val raskeyResp = formPost(session, "/c_raskey", basicAuth, rolecode = "06")
-        LogUtils.d("loginCore: raskey step status=${raskeyResp.statusCode()}, body=${raskeyResp.body().take(300)}")
+        LogUtils.d("loginCore: raskey step status=${raskeyResp.statusCode()}")
 
         val rsaPublicKeys = parseRsaPublicKeysFromRaskey(raskeyResp.body())
         LogUtils.d("loginCore: parsed ${rsaPublicKeys.size} RSA public keys")
@@ -622,7 +670,7 @@ class EASWebSource internal constructor(
                 session, "/authentication/ldap", basicAuth, rolecode = role,
                 data = mapOf("username" to username, "password" to password)
             )
-            LogUtils.d("loginCore: LDAP plain role=$role status=${ldapResp.statusCode()}, body=${ldapResp.body().take(300)}")
+            LogUtils.d("loginCore: LDAP plain role=$role status=${ldapResp.statusCode()}")
             payload = JsonUtils.getJsonObject(ldapResp.body())
             token = buildTokenFromPayload(
                 payload,
@@ -637,14 +685,14 @@ class EASWebSource internal constructor(
         }
         if (rsaPublicKeys.isNotEmpty()) {
             LogUtils.d("loginCore: trying RSA-encrypted login with ${rsaPublicKeys.size} keys")
-            loop@ for (role in rolecodes) {
+            for (role in rolecodes) {
                 for ((keyIdx, publicKey) in rsaPublicKeys.withIndex()) {
                     val encrypted = encryptPasswordWithRsa(password, publicKey) ?: continue
                     val ldapResp = formPost(
                         session, "/authentication/ldap", basicAuth, rolecode = role,
                         data = mapOf("username" to username, "password" to encrypted)
                     )
-                    LogUtils.d("loginCore: LDAP RSA role=$role key=$keyIdx status=${ldapResp.statusCode()}, body=${ldapResp.body().take(300)}")
+                    LogUtils.d("loginCore: LDAP RSA role=$role key=$keyIdx status=${ldapResp.statusCode()}")
                     payload = JsonUtils.getJsonObject(ldapResp.body())
                     token = buildTokenFromPayload(
                         payload,
@@ -654,13 +702,13 @@ class EASWebSource internal constructor(
                     )
                     if (token != null) {
                         LogUtils.d("loginCore: RSA login SUCCESS with role=$role key=$keyIdx")
-                        break@loop
+                        return token
                     }
                 }
             }
         }
         LogUtils.e("loginCore: ALL login attempts failed")
-        return token
+        return null
     }
 
     // ================================================================ 检查登录状态
@@ -668,15 +716,23 @@ class EASWebSource internal constructor(
         val res = MutableLiveData<DataState<Pair<Boolean, EASToken>>>()
         Thread {
             try {
-                if (token.accessToken.isNullOrBlank() && token.hasShenzhenWebSession()) {
-                    val enriched = fetchShenzhenWebPersonalInfo(token)
-                    res.postValue(DataState(Pair(enriched != null, enriched ?: token)))
+                if (ShenzhenCoreDataSourcePolicy.shouldUseWebFallback(token)) {
+                    res.postValue(checkWebLogin(token))
                     return@Thread
                 }
-                val resp = authedFormPost(token, "/app/commapp/queryxnxqlist")
-                val jo = JsonUtils.getJsonObject(resp.body())
-                val valid = jo?.optInt("code", -1) == 200
-                res.postValue(DataState(Pair(valid, token)))
+                val resp = authedFormPost(token, ShenzhenImportApi.TERMS)
+                if (ShenzhenCoreDataSourcePolicy.shouldUseWebFallback(token)) {
+                    res.postValue(checkWebLogin(token))
+                    return@Thread
+                }
+                val result = when {
+                    ShenzhenImportApi.forbidden(resp) ->
+                        DataState<Pair<Boolean, EASToken>>(DataState.STATE.FETCH_FAILED, ShenzhenImportApi.DENIED)
+                    isAuthExpiredResponse(resp) -> DataState(Pair(false, token))
+                    ShenzhenImportApi.hasTerms(resp, allowStatusOnly = true) -> DataState(Pair(true, token))
+                    else -> DataState(DataState.STATE.FETCH_FAILED)
+                }
+                res.postValue(result)
             } catch (e: Exception) {
                 res.postValue(DataState(DataState.STATE.FETCH_FAILED))
             }
@@ -899,7 +955,7 @@ class EASWebSource internal constructor(
 
     // ================================================================ 教学楼列表
     override fun getTeachingBuildings(token: EASToken): LiveData<DataState<List<BuildingItem>>> {
-        val useWebSession = token.accessToken.isNullOrBlank() && token.hasShenzhenWebSession()
+        val useWebSession = ShenzhenCoreDataSourcePolicy.shouldUseWebFallback(token)
         val result = MutableLiveData<DataState<List<BuildingItem>>>()
         Thread {
             val state = try {
@@ -914,10 +970,24 @@ class EASWebSource internal constructor(
     }
 
     override suspend fun getTeachingBuildingsOnce(token: EASToken): DataState<List<BuildingItem>> {
-        val useWebSession = token.accessToken.isNullOrBlank() && token.hasShenzhenWebSession()
+        val useWebSession = ShenzhenCoreDataSourcePolicy.shouldUseWebFallback(token)
         return withContext(Dispatchers.IO) {
             val context = currentCoroutineContext()
             requestTeachingBuildings(token, useWebSession) { context.ensureActive() }
+        }
+    }
+
+    private class ClassroomAccessFailure(val denied: Boolean) : Exception() {
+        fun <T> result(): DataState<T> = if (denied) DataState(DataState.STATE.FETCH_FAILED, ShenzhenImportApi.DENIED)
+        else DataState(DataState.STATE.NOT_LOGGED_IN)
+    }
+
+    private fun classroomPayload(response: Connection.Response): JSONObject {
+        if (ShenzhenImportApi.forbidden(response)) throw ClassroomAccessFailure(denied = true)
+        if (isAuthExpiredResponse(response)) throw ClassroomAccessFailure(denied = false)
+        require(response.statusCode() == 200)
+        return requireNotNull(JsonUtils.getJsonObject(response.body())).also {
+            require(!it.has("code") || it.optInt("code") == 200)
         }
     }
 
@@ -931,17 +1001,18 @@ class EASWebSource internal constructor(
             checkCancelled()
             val resp = authedFormPost(token, "/app/commapp/queryjxllist")
             checkCancelled()
-            val jo = JsonUtils.getJsonObject(resp.body())
-            val content = jo?.optJSONArray("content")
+            val content = requireNotNull(classroomPayload(resp).optJSONArray("content"))
             val buildings = mutableListOf<BuildingItem>()
-            for (i in 0 until (content?.length() ?: 0)) {
-                val item = content?.optJSONObject(i) ?: continue
+            for (i in 0 until content.length()) {
+                val item = content.optJSONObject(i) ?: continue
                 val building = BuildingItem()
                 building.name = item.optString("MC")
                 building.id = item.optString("DM")
                 buildings.add(building)
             }
             DataState(buildings)
+        } catch (access: ClassroomAccessFailure) {
+            access.result()
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
@@ -992,7 +1063,7 @@ class EASWebSource internal constructor(
         building: BuildingItem,
         weeks: List<String>
     ): LiveData<DataState<List<ClassroomItem>>> {
-        val useWebSession = token.accessToken.isNullOrBlank() && token.hasShenzhenWebSession()
+        val useWebSession = ShenzhenCoreDataSourcePolicy.shouldUseWebFallback(token)
         val result = MutableLiveData<DataState<List<ClassroomItem>>>()
         Thread {
             result.postValue(requestEmptyClassroom(token, term, building, weeks, useWebSession))
@@ -1006,7 +1077,7 @@ class EASWebSource internal constructor(
         building: BuildingItem,
         weeks: List<String>,
     ): DataState<List<ClassroomItem>> {
-        val useWebSession = token.accessToken.isNullOrBlank() && token.hasShenzhenWebSession()
+        val useWebSession = ShenzhenCoreDataSourcePolicy.shouldUseWebFallback(token)
         val snapshot = EmptyClassroomQuerySnapshot(term, building, weeks)
         return withContext(Dispatchers.IO) {
             val context = currentCoroutineContext()
@@ -1045,10 +1116,9 @@ class EASWebSource internal constructor(
                     mapOf("nyr" to date, "jxl" to building.id)
                 )
                 checkCancelled?.invoke()
-                val jo = JsonUtils.getJsonObject(resp.body())
-                val content = jo?.optJSONArray("content")
-                for (i in 0 until (content?.length() ?: 0)) {
-                    val item = content?.optJSONObject(i) ?: continue
+                val content = requireNotNull(classroomPayload(resp).optJSONArray("content"))
+                for (i in 0 until content.length()) {
+                    val item = content.optJSONObject(i) ?: continue
                     val name = item.optString("CDMC").trim()
                     if (name.isBlank()) continue
                     val classroom = resMap.getOrPut(name) {
@@ -1075,6 +1145,8 @@ class EASWebSource internal constructor(
             }
             checkCancelled?.invoke()
             DataState(resMap.values.toList())
+        } catch (access: ClassroomAccessFailure) {
+            access.result()
         } catch (error: Exception) {
             if (checkCancelled != null) {
                 checkCancelled()
@@ -1165,8 +1237,7 @@ class EASWebSource internal constructor(
             val kbBody = """{"xn":"${term.yearCode}","xq":"${term.termCode}","zc":"$week","type":"json"}"""
             val kbResp = jsonPost(token, "/app/Kbcx/query", kbBody)
             checkCancelled?.invoke()
-            val kbJo = JsonUtils.getJsonObject(kbResp.body())
-            val contentArr = kbJo?.optJSONArray("content")
+            val contentArr = classroomPayload(kbResp).optJSONArray("content")
             val dates = mutableListOf<String>()
             for (i in 0 until (contentArr?.length() ?: 0)) {
                 val obj = contentArr?.optJSONObject(i) ?: continue
@@ -1179,6 +1250,9 @@ class EASWebSource internal constructor(
             }
             checkCancelled?.invoke()
             dates
+        } catch (access: ClassroomAccessFailure) {
+            // 已明确拒绝或过期时不再轮询学期总览。
+            throw access
         } catch (error: Exception) {
             // Legacy callbacks may throw CE here and still fall back; only the suspend entry propagates it.
             if (checkCancelled != null) {
@@ -1199,10 +1273,13 @@ class EASWebSource internal constructor(
         }
 
         val targetWeek = week.toIntOrNull()?.coerceAtLeast(1) ?: 1
-        val termDates = overviewTermDatesCache[term.id]
+        val key = EasQueryScope.termCacheOwnerKey(token)?.let {
+            OverviewKey(it, token.sessionGeneration, token.stutype, term.id, EasTermKey.of(term))
+        }
+        val termDates = key?.let { overviewTermDatesCache[it] }
             ?: fetchOverviewTermDates(token, term, checkCancelled).also { dates ->
                 checkCancelled?.invoke()
-                if (dates.isNotEmpty()) overviewTermDatesCache[term.id] = dates
+                if (key != null && dates.isNotEmpty()) overviewTermDatesCache[key] = dates
             }
         checkCancelled?.invoke()
         return ShenzhenAcademicWeekResolver.resolveQueryDates(
@@ -1233,7 +1310,7 @@ class EASWebSource internal constructor(
                 mapOf("nyr" to queryDate)
             )
             checkCancelled?.invoke()
-            val content = JsonUtils.getJsonObject(response.body())?.optJSONArray("content")
+            val content = classroomPayload(response).optJSONArray("content")
             val sizeBefore = dates.size
             for (index in 0 until (content?.length() ?: 0)) {
                 val row = content?.optJSONObject(index) ?: continue
@@ -1253,7 +1330,7 @@ class EASWebSource internal constructor(
 
     // ================================================================ 考试信息（深圳校区新接口）
     override fun getExamItems(token: EASToken, term: TermItem?): LiveData<DataState<List<ExamItem>>> {
-        val useWebSession = token.accessToken.isNullOrBlank() && token.hasShenzhenWebSession()
+        val useWebSession = ShenzhenCoreDataSourcePolicy.shouldUseWebFallback(token)
         val result = MutableLiveData<DataState<List<ExamItem>>>()
         Thread {
             val state = try {
@@ -1267,7 +1344,7 @@ class EASWebSource internal constructor(
     }
 
     override suspend fun getExamItemsOnce(token: EASToken, term: TermItem?): DataState<List<ExamItem>> {
-        val useWebSession = token.accessToken.isNullOrBlank() && token.hasShenzhenWebSession()
+        val useWebSession = ShenzhenCoreDataSourcePolicy.shouldUseWebFallback(token)
         return withContext(Dispatchers.IO) {
             val context = currentCoroutineContext()
             requestExamItems(token, term, useWebSession) { context.ensureActive() }
@@ -1282,11 +1359,12 @@ class EASWebSource internal constructor(
     ): DataState<List<ExamItem>> {
         if (useWebSession) return requestShenzhenWebExamItems(token, term, checkCancelled)
         val apiResult = requestShenzhenApiExamItems(token, term, checkCancelled)
-        if (apiResult.state == DataState.STATE.NOT_LOGGED_IN && token.hasShenzhenWebSession()) {
+        val denied = apiResult.state == DataState.STATE.NOT_AVAILABLE
+        if ((apiResult.state == DataState.STATE.NOT_LOGGED_IN || denied) && token.hasShenzhenWebSession()) {
             checkCancelled()
             return requestShenzhenWebExamItems(token, term, checkCancelled)
         }
-        return apiResult
+        return if (denied) DataState(DataState.STATE.FETCH_FAILED, apiResult.message) else apiResult
     }
 
     private fun requestShenzhenApiExamItems(
@@ -1317,37 +1395,24 @@ class EASWebSource internal constructor(
                 put("pageSize", 20)
             }.toString()
 
-
-            // 发送POST请求到深圳校区考试查询接口
-            val examHost = examApiHostOverride?.trimEnd('/') ?: "https://mjw.hitsz.edu.cn"
-            val url = "$examHost/incoSpringBoot/app/kscx/queryKsxxByXs"
-
-
-            val req = Jsoup.newSession()
-                .url(url)
-                .header("User-Agent", "Mozilla/5.0 (Linux; Android 15; V2183A Build/AP3A.240905.015.A2; wv) AppleWebKit/537.36")
-                .header("Accept", "*/*")
-                .header("Content-Type", "application/json")
-                .header("_lang", "cn")
-                .cookies(token.cookies)
-                .requestBody(requestBody)
-                .timeout(timeout)
-                .ignoreContentType(true)
-                .ignoreHttpErrors(true)
-                .method(Connection.Method.POST)
-
-            // 添加Bearer Token认证
-            if (!token.accessToken.isNullOrEmpty()) {
-                req.header("authorization", "bearer ${token.accessToken}")
-                req.header("rolecode", "06")
-            } else {
+            // Keep the exam host override isolated for contract tests, but share API
+            // renewal and cookie rotation with the timetable and score requests.
+            val examHost = examApiHostOverride?.trimEnd('/') ?: hostName.removeSuffix("/incoSpringBoot")
+            val response = apiPost(
+                token, "/incoSpringBoot/app/kscx/queryKsxxByXs", "06",
+                apiBase = examHost,
+                // Only the exam endpoint historically omits both headers without a bearer.
+                omitMissingAuth = true,
+                checkCancelled = checkCancelled,
+            ) { request ->
+                request.header("Content-Type", "application/json").requestBody(requestBody)
             }
-
-            val response = req.execute()
-            checkCancelled()
 
             LogUtils.d("getExamItems: HTTP ${response.statusCode()}, body length=${response.body().length}")
 
+            if (ShenzhenImportApi.forbidden(response)) {
+                return DataState(DataState.STATE.NOT_AVAILABLE, ShenzhenImportApi.DENIED)
+            }
             if (isAuthExpiredResponse(response)) {
                 return DataState(DataState.STATE.NOT_LOGGED_IN, "深圳教务会话已失效")
             }
@@ -1466,27 +1531,48 @@ class EASWebSource internal constructor(
         return result
     }
 
-    private fun fetchShenzhenWebPersonalInfo(token: EASToken): EASToken? {
+    private fun checkWebLogin(token: EASToken): DataState<Pair<Boolean, EASToken>> {
+        var expired = false
+        val user = fetchShenzhenWebPersonalInfo(token, onExpired = { expired = true })
+        return when {
+            user != null -> DataState(true to user)
+            expired -> DataState(false to token)
+            else -> DataState(DataState.STATE.FETCH_FAILED)
+        }
+    }
+
+    private fun fetchShenzhenWebPersonalInfo(
+        token: EASToken,
+        newLogin: Boolean = false,
+        onExpired: () -> Unit = {},
+    ): EASToken? {
         return try {
             val response = jwFormPost(token, "/user/me")
+            if (isJwAuthenticationExpired(response)) {
+                onExpired()
+                return null
+            }
             if (response.statusCode() != 200) return null
             val payload = JsonUtils.getJsonObject(response.body()) ?: return null
-            val studentId = payload.optString("yhdm", payload.optString("username", "")).trim()
+            val studentId = sequenceOf("yhdm", "xh", "XH", "username")
+                .mapNotNull { key -> when (val value = payload.opt(key)) {
+                    is String, is Number -> value.toString().trim()
+                    else -> null
+                } }
+                .firstOrNull { it.isNotEmpty() && !it.equals("null", true) && it != "value" }
+                ?: return null
+            if (!token.stuId.isNullOrBlank() && token.stuId != studentId) return null
             val name = payload.optString("xm", "").trim()
-            if (studentId.isBlank() && name.isBlank()) return null
 
             token.campus = EASToken.Campus.SHENZHEN
-            token.username = studentId.takeIf { it.isNotBlank() } ?: token.username
-            token.stuId = studentId.takeIf { it.isNotBlank() } ?: token.stuId
+            token.username = studentId
+            token.stuId = studentId
             token.name = name.takeIf { it.isNotBlank() } ?: token.name
             token.id = payload.optString("id", "").trim().takeIf { it.isNotBlank() } ?: token.id
             token.school = payload.optString("bmmc", "").trim().takeIf { it.isNotBlank() } ?: token.school
             token.phone = payload.optString("lxdh", "").trim().takeIf { it.isNotBlank() } ?: token.phone
-            val studentType = payload.optString("pylx", payload.optString("pyccm", "")).trim()
-            if (studentType.isNotBlank()) {
-                token.stutype = if (studentType == "1") EASToken.TYPE.UNDERGRAD else EASToken.TYPE.GRAD
-            }
-            onTokenRefreshed?.invoke(token)
+            shenzhenStudentType(payload)?.let { token.stutype = it }
+            if (!newLogin) onTokenRefreshed?.invoke(token)
             token
         } catch (error: Exception) {
             LogUtils.e("fetchShenzhenWebPersonalInfo: failed, error=${error.message}", error)

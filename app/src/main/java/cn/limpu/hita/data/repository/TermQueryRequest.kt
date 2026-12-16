@@ -50,7 +50,11 @@ internal class TermQueryRequest(
                 }
             } else emptyList()
             ensureCurrent()
-            if (cached.isNotEmpty()) emit(DataState(cached).setFromCache(true))
+            if (cached.isNotEmpty()) {
+                val snapshot = DataState(cached).setFromCache(true)
+                if (!session.loggedIn) snapshot.setStale(null).setRetryState(DataState.STATE.NOT_LOGGED_IN)
+                emit(snapshot)
+            }
             if (kind == TermQueryKind.ACADEMIC && !session.loggedIn) {
                 if (cached.isEmpty()) emit(DataState(DataState.STATE.NOT_LOGGED_IN))
                 return@flow
@@ -84,6 +88,11 @@ internal class TermQueryRequest(
             } else if (cached.isEmpty()) {
                 ensureCurrent()
                 emit(remote)
+            } else {
+                // 保留上次可读的列表，同时把本次失败原因交给页面，不能把缓存当作续登成功。
+                ensureCurrent()
+                val reason = if (remote.state == DataState.STATE.SUCCESS) DataState.STATE.FETCH_FAILED else remote.state
+                emit(DataState(cached).setFromCache(true).setStale(null, remote.message).setRetryState(reason))
             }
         })
     }

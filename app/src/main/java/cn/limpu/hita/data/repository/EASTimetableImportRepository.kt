@@ -23,10 +23,11 @@ import cn.limpu.hita.utils.TermNameFormatter
 import com.limpu.component.data.DataState
 import java.sql.Timestamp
 import java.util.*
-import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
@@ -44,6 +45,8 @@ enum class AutoImportResult {
     SKIPPED_IN_PROGRESS,
 }
 
+internal class ActiveTimetableImport(val scope: EasQueryScope, val job: Job)
+
 internal class EASTimetableImportRepository(
     private val easPreferenceSource: EasPreferenceSource,
     private val eventItemDao: EventItemDao,
@@ -56,7 +59,7 @@ internal class EASTimetableImportRepository(
     private val appContext: Context,
     private val authEpoch: AtomicLong,
     private val tokenStateLock: Any,
-    private val autoImportInProgress: AtomicBoolean,
+    private val autoImportInProgress: AtomicReference<ActiveTimetableImport?>,
     private val captureSession: () -> EasQuerySession,
     private val queryTerms: suspend (EasQuerySession) -> DataState<List<TermItem>>,
     private val applicationScope: CoroutineScope,
@@ -65,6 +68,7 @@ internal class EASTimetableImportRepository(
     private val examImportRepository: ExamImportRepository,
     private val autoGroupImportedTimetable: (String) -> Unit,
     private val examReads: ExamReadStateStore? = null,
+    private val manualImports: MutableMap<EasTimetableImportGuard, EasQueryScope> = mutableMapOf(),
 ) {
     private companion object {
         /** 研究生课表链路一次导入要串行访问学期、校历、总课表、已选与作息多个页面。 */
@@ -107,7 +111,9 @@ internal class EASTimetableImportRepository(
         session.ensureCurrent()
         val deadline = SystemClock.elapsedRealtime() + timeoutMillis
         val operation = importOperation ?: synchronized(tokenStateLock) {
-            EasTimetableImportGuard(session.token, authEpoch.get(), deadline)
+            session.ensureCurrent()
+            cancelAutomaticImport()
+            EasTimetableImportGuard(session.token, authEpoch.get(), deadline).also { manualImports[it] = session.scope }
         }
         val graduate = isWeihaiGraduate(session)
         return try {
@@ -150,7 +156,9 @@ internal class EASTimetableImportRepository(
                         }
                         currentCoroutineContext().ensureActive()
                         session.ensureCurrent()
-                        PreparedResult.Ready(courses, meta)
+                        PreparedResult.Ready(courses, meta, timetableState.message.takeIf {
+                            session.campus == EASToken.Campus.SHENZHEN
+                        })
                     } ?: return@withContext DataState(DataState.STATE.FETCH_FAILED, "导入超时，请重试")
                     if (prepared is PreparedResult.Failed) return@withContext prepared.state
                     val remote = prepared as PreparedResult.Ready
@@ -216,7 +224,7 @@ internal class EASTimetableImportRepository(
                                     runCatching { autoGroupImportedTimetable(data.timetable.id) }
                                         .onFailure { LogUtils.e("import: auto-group failed", it) }
                                 }
-                                DataState(true, DataState.STATE.SUCCESS)
+                                DataState(true, DataState.STATE.SUCCESS).apply { message = remote.notice }
                             }
                         }
                     }
@@ -229,11 +237,12 @@ internal class EASTimetableImportRepository(
             DataState(DataState.STATE.FETCH_FAILED, error.message)
         } finally {
             operation.finishProcessing()
+            if (importOperation == null) synchronized(tokenStateLock) { manualImports.remove(operation) }
         }
     }
 
     private sealed interface PreparedResult {
-        data class Ready(val courses: List<CourseItem>, val meta: SelectedSubjectMeta) : PreparedResult
+        data class Ready(val courses: List<CourseItem>, val meta: SelectedSubjectMeta, val notice: String?) : PreparedResult
         data class Failed(val state: DataState<Boolean>) : PreparedResult
     }
 
@@ -295,7 +304,7 @@ internal class EASTimetableImportRepository(
                 subject.name,
             )
         }
-        val generatedClassKeys = mutableSetOf<String>()
+        val generatedClassKeys = EasImportIdentity.Occurrences()
 
         // Count free time courses before processing
         val freeTimeCount = courseItems.count { item ->
@@ -455,7 +464,8 @@ internal class EASTimetableImportRepository(
                 e.teacher = mappedTeacher
                 e.place = item.classroom
                 e.timetableId = timetable.id
-                if (!generatedClassKeys.add(EasImportIdentity.classEventIdentityKey(e))) {
+                val courseCode = subject.code.takeIf { easToken.campus == EASToken.Campus.SHENZHEN }
+                if (!generatedClassKeys.add(EasImportIdentity.classEventIdentityKey(e), courseCode)) {
                     continue
                 }
                 if (e.to.time > maxTs) maxTs = e.to.time
@@ -661,8 +671,7 @@ internal class EASTimetableImportRepository(
         val defaults = timetableDao.getDefaultNamedCustomTimetablesSync("$defaultPrefix%")
         if (defaults.isEmpty()) return
 
-        val importedKeys = eventItemDao.getImportedClassEventsOfTimetableSync(importedTimetableId)
-            .mapTo(mutableSetOf()) { importedClassEventIdentityKey(it) }
+        val importedKeys = eventItemDao.importedClassRows(importedTimetableId).mapTo(mutableSetOf()) { it.cleanupKey() }
         if (importedKeys.isEmpty()) return
 
         val deleteIds = defaults.mapNotNull { timetable ->
@@ -672,8 +681,7 @@ internal class EASTimetableImportRepository(
             val nonImportedClassCount = eventItemDao.countNonImportedClassEventsOfTimetableSync(timetable.id)
             if (nonImportedClassCount > 0) return@mapNotNull null
 
-            val defaultKeys = eventItemDao.getImportedClassEventsOfTimetableSync(timetable.id)
-                .mapTo(mutableSetOf()) { importedClassEventIdentityKey(it) }
+            val defaultKeys = eventItemDao.importedClassRows(timetable.id).mapTo(mutableSetOf()) { it.cleanupKey() }
             if (defaultKeys.isNotEmpty() && importedKeys.containsAll(defaultKeys)) {
                 timetable.id
             } else {
@@ -694,17 +702,6 @@ internal class EASTimetableImportRepository(
         }
     }
 
-    private fun importedClassEventIdentityKey(event: EventItem): String {
-        return listOf(
-            event.name.trim(),
-            event.place.orEmpty().trim(),
-            event.teacher.orEmpty().trim(),
-            event.from.time.toString(),
-            event.to.time.toString(),
-            event.fromNumber.toString(),
-            event.lastNumber.toString(),
-        ).joinToString("|")
-    }
 
     private fun sanitizeImportedTeacher(courseName: String?, teacherRaw: String?): String? {
         val source = teacherRaw?.trim().orEmpty()
@@ -805,16 +802,24 @@ internal class EASTimetableImportRepository(
         return SelectedSubjectMeta(codeMap, teacherMap, creditMap, fieldMap, selectCategoryMap, natureMap)
     }
 
+    fun cancelAutomaticImport() {
+        synchronized(tokenStateLock) {
+            autoImportInProgress.getAndSet(null)?.job?.cancel()
+        }
+    }
+
     fun startAutoImportCurrentTimetable(
         isUndergraduate: Boolean,
         onResult: ((AutoImportResult) -> Unit)? = null,
-    ): Job? {
+    ): Job? = synchronized(tokenStateLock) {
         val session = captureSession()
         val token = session.token
+        // 后台只能使用已取得的票据，不能在用户不知情时提交本研账号密码。
+        token.allowShenzhenApiRelogin = false
         val graduate = isWeihaiGraduate(session)
         val remoteTimeout = if (graduate) GRADUATE_REMOTE_TIMEOUT_MILLIS else DEFAULT_REMOTE_TIMEOUT_MILLIS
         val importBudget = if (graduate) GRADUATE_IMPORT_BUDGET_MILLIS else DEFAULT_IMPORT_BUDGET_MILLIS
-        val expectedEpoch = synchronized(tokenStateLock) { authEpoch.get() }
+        val expectedEpoch = authEpoch.get()
         // 研究生链路串行访问多个教务页，总体墙钟上限必须覆盖各阶段超时之和。
         val guardWindow = if (graduate) 300_000L else 90_000L
         val operation = EasTimetableImportGuard(token, expectedEpoch, SystemClock.elapsedRealtime() + guardWindow)
@@ -822,12 +827,13 @@ internal class EASTimetableImportRepository(
             onResult?.invoke(AutoImportResult.NOT_LOGGED_IN)
             return null
         }
-        if (!autoImportInProgress.compareAndSet(false, true)) {
+        val previous = autoImportInProgress.get()
+        if (previous?.scope == session.scope || session.scope in manualImports.values) {
             onResult?.invoke(AutoImportResult.SKIPPED_IN_PROGRESS)
             return null
         }
         var result = AutoImportResult.FAILED
-        val job = applicationScope.launch {
+        val job = applicationScope.launch(start = CoroutineStart.LAZY) {
             try {
                 session.whileCurrent {
                     val termsState = withTimeoutOrNull(remoteTimeout) { queryTerms(session) }
@@ -880,15 +886,21 @@ internal class EASTimetableImportRepository(
                     // The timetable has already committed; an optional exam request must not
                     // turn that successful write into a generic import failure.
                     if (importState.state == DataState.STATE.SUCCESS) result = AutoImportResult.SUCCESS
-                    val examTicket = examReads?.begin(session.scope, term.id)
+                    val examTicket = examReads?.begin(session.scope, term.id, background = true)
+                    if (examReads != null && examTicket == null) return@whileCurrent
                     try {
                         val examTimeout = if (graduate) remoteTimeout else DEFAULT_EXAM_TIMEOUT_MILLIS
                         val examState = withTimeoutOrNull(examTimeout) { session.service.getExamItemsOnce(token, term) }
                             ?: DataState(DataState.STATE.FETCH_FAILED)
                         session.ensureCurrent()
+                        // 前台可能在后台等待网络期间开始查询，旧结果不能再触发登录或写入考试。
+                        if (examReads?.accepts(examTicket) == false) return@whileCurrent
                         if (examState.state != DataState.STATE.SUCCESS) examReads?.finish(examTicket, examState)
                         if (examState.state in setOf(DataState.STATE.NOT_LOGGED_IN, DataState.STATE.TOKEN_INVALID)) {
-                            result = AutoImportResult.NOT_LOGGED_IN
+                            // 深圳考试可走另一套会话。考试页保留重登录提示，不能否定已提交的课表。
+                            if (session.campus != EASToken.Campus.SHENZHEN || result != AutoImportResult.SUCCESS) {
+                                result = AutoImportResult.NOT_LOGGED_IN
+                            }
                             return@whileCurrent
                         }
                         if (examState.state != DataState.STATE.SUCCESS) return@whileCurrent
@@ -906,7 +918,9 @@ internal class EASTimetableImportRepository(
                                     // Once this guard passes, the complete exam batch commits atomically.
                                     coroutine.ensureActive()
                                     session.ensureCurrent()
-                                    if (!operation.isCurrentSession(authEpoch.get(), easPreferenceSource.getEasToken())) {
+                                    if (examReads?.accepts(examTicket) == false ||
+                                        !operation.isCurrentSession(authEpoch.get(), easPreferenceSource.getEasToken())
+                                    ) {
                                         return@runInTransaction 0
                                     }
                                     val timetable = timetableDao.getTimetableByEASCodeCandidatesSync(
@@ -943,13 +957,17 @@ internal class EASTimetableImportRepository(
                 LogUtils.e("autoImport: failed", error)
             }
         }
-        // Completion also runs if the application scope was cancelled before launch entered.
+        // 与提交课表共用同一把锁。先换占位再取消旧任务，旧任务结束时不能放开新任务的占位。
+        val active = ActiveTimetableImport(session.scope, job)
+        autoImportInProgress.set(active)
+        previous?.job?.cancel()
         job.invokeOnCompletion { failure ->
             operation.finishWaiting()
-            autoImportInProgress.set(false)
-            onResult?.invoke(if (failure == null && session.isCurrent()) result else AutoImportResult.FAILED)
+            val ownsSlot = autoImportInProgress.compareAndSet(active, null)
+            onResult?.invoke(if (ownsSlot && failure == null && session.isCurrent()) result else AutoImportResult.FAILED)
         }
-        return job
+        job.start()
+        job
     }
 
     /** 显式登出或切换账号后调用：清空「记住忽略」指纹，让上游现状重新提示一次。同一账号续期不清。 */

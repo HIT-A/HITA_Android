@@ -174,12 +174,6 @@ internal class MainViewModel @Inject constructor(
         }
     )
 
-    fun refreshAutomaticTimetable() {
-        startup.nextImport()?.let { execute(listOf(it)) }
-    }
-
-    fun nextAutomaticTimetableCheckDelay(): Long = startup.nextImportCheckDelay()
-
     private fun execute(actions: List<MainStartupAction>) {
         actions.forEach { action ->
             when (action) {
@@ -187,12 +181,17 @@ internal class MainViewModel @Inject constructor(
                     viewModelScope.launch {
                         val result = requests.importTimetable(action.session.undergraduate)
                         // Re-read account identity even while the Activity is stopped and observes no token.
-                        if (action.session != MainSession.from(eas.getEasToken())) return@launch
+                        val token = eas.getEasToken()
+                        if (action.session != MainSession.from(token)) return@launch
+                        // 深圳两个来源可以各自失效，后台同步无权触发网页验证或标记整个账号。
+                        if (token.campus == EASToken.Campus.SHENZHEN) {
+                            startup.importFinished(action, result)
+                            return@launch
+                        }
                         // Silent WebView renewal first: it reuses still-valid identity cookies so the
                         // user is not asked to log in again on every cold start. The prompt stays as
                         // the fallback for a genuinely expired login.
                         if (startup.silentRenewalNeeded(action, result)) {
-                            val token = eas.getEasToken()
                             val effect = MainEffect.SilentRenewal(token.campus, token.stutype)
                             pendingSilentRenewal = PendingSilentRenewal(action, effect)
                             // 没有 Activity 承接就发不出续期：此时不消耗续期预算，

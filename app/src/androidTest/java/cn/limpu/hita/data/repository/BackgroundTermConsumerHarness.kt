@@ -135,8 +135,8 @@ internal class BackgroundTermConsumerHarness(
         TimetableMutationLock(), database,
         EasRepositoryServiceFactories(
             benbu = { service }, weihai = { service },
-            shenzhen = { refreshed, credentials ->
-                shenzhenService ?: LegacyEasRepositorySourceFactory.shenzhen(refreshed, credentials)
+            shenzhen = { refreshed, credentials, apiSessionChanged ->
+                shenzhenService ?: LegacyEasRepositorySourceFactory.shenzhen(refreshed, credentials, apiSessionChanged)
             },
         ),
     )

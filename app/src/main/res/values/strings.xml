@@ -44,6 +44,11 @@
     <string name="pick_import_term">选择导入学期</string>
     <string name="timetable_tab_title">第%d周</string>
     <string name="import_success">导入成功</string>
+    <string name="import_with_notice">导入成功，%1$s</string>
+    <string name="import_incomplete">未能取得完整课表，原课表已保留。</string>
+    <string name="import_shenzhen_api_unavailable">深圳本研接口暂不可用，请尝试网页登录</string>
+    <string name="import_shenzhen_login_required">深圳教务登录已失效，请重新登录后确认导入</string>
+    <string name="import_shenzhen_web">深圳网页登录</string>
     <string name="import_failed">导入失败</string>
     <string name="button_import">导入</string>
     <string name="no_valid_date">请设置开始日期</string>
@@ -589,6 +594,8 @@
     <string name="eas_relogin_now">重新登录</string>
     <string name="eas_relogin_later">稍后</string>
     <string name="eas_relogin_entry">重新登录教务</string>
+    <string name="shenzhen_course_catalog_title">深圳课程浏览</string>
+    <string name="shenzhen_course_catalog_subtitle">教务选课池 · 全校课表（需 Web 登录）</string>
     <string name="eas_session_expired">教务登录已过期，登录后可继续查询。</string>
     <string name="eas_session_expired_cached">教务登录已过期，正在显示 %1$s 的数据。</string>
     <string name="eas_session_expired_cached_no_time">教务登录已过期，正在显示上次的数据。</string>
@@ -1653,6 +1660,8 @@
     <string name="campus_notice_empty">暂无校园通知</string>
     <string name="campus_notice_reader_title">校园通知</string>
     <string name="campus_notice_reader_back">返回资讯</string>
+    <string name="article_reload">阅读页面已中断，点击重新加载</string>
+    <string name="blog_article_missing">本地没有这篇文章的正文，请打开原文阅读</string>
     <string name="campus_notice_reader_unavailable">暂时无法读取正文，你可以重试或查看原文</string>
     <string name="campus_notice_reader_open_original">浏览器打开原文</string>
     <string name="campus_notice_link_failed">无法打开此链接</string>
@@ -2195,6 +2204,8 @@
     <string name="today_retained">本地记录</string>
     <string name="today_retry">重新读取</string>
     <string name="today_collapse">收起</string>
+    <string name="today_summary_collapse">收起%1$s</string>
+    <string name="today_summary_expand">展开%1$s</string>
     <string name="today_empty">今天暂无安排</string>
     <string name="today_finished_count">已结束 %1$d 项安排</string>
     <string name="today_source_status">%1$s：%2$s</string>
@@ -2276,4 +2287,5 @@
     <string name="atrust_login_error_timeout">认证超时，请重试。</string>
     <string name="atrust_login_error_failed">通道认证失败，请重试或检查网络。</string>
     <string name="atrust_login_error_retry">重试</string>
+    <string name="eas_return_to_academic">返回教务</string>
 </resources>

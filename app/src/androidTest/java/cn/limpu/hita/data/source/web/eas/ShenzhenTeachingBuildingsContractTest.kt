@@ -43,31 +43,24 @@ class ShenzhenTeachingBuildingsContractTest : TeachingBuildingsContractHarness()
     }
 
     @Test
-    fun apiMalformedBodyKeepsHistoricalSuccessfulEmptyMapping() {
-        apiResponse = { json("not-json") }
-
+    fun apiSeparatesEmptyListFromAuthDenialServerAndParseErrors() {
+        val cases = listOf(
+            Triple(200, "not-json", DataState.STATE.FETCH_FAILED),
+            Triple(401, """{"code":401}""", DataState.STATE.NOT_LOGGED_IN),
+            Triple(403, "{}", DataState.STATE.FETCH_FAILED),
+            Triple(503, """{"content":[{"DM":"A","MC":"教学楼甲"}]}""", DataState.STATE.FETCH_FAILED),
+        )
+        for ((status, body, expected) in cases) {
+            apiResponse = { json(body, status) }
+            val state = awaitState { source.getTeachingBuildings(apiToken()) }
+            assertEquals(expected, state.state)
+            assertNull(state.data)
+        }
+        apiResponse = { json("""{"content":[]}""") }
         assertBuildings(awaitState { source.getTeachingBuildings(apiToken()) })
-
-        assertEquals(listOf(API_PATH), apiRequests.map { it.path })
-        assertEquals(0, refreshCount.get())
-    }
-
-    @Test
-    fun apiExpiredSessionWithoutCredentialsKeepsSuccessfulEmptyMapping() {
-        apiResponse = { json("""{"code":401,"message":"unauthorized"}""", 401) }
-
-        assertBuildings(awaitState { source.getTeachingBuildings(apiToken()) })
-
-        assertEquals(listOf(API_PATH), apiRequests.map { it.path })
+        assertEquals(List(cases.size + 1) { API_PATH }, apiRequests.map { it.path })
         assertEquals(0, refreshCount.get())
         assertTrue(webRequests.isEmpty())
-    }
-
-    @Test
-    fun apiNon200StillParsesContent() {
-        apiResponse = { json("""{"content":[{"DM":"A","MC":"教学楼甲"}]}""", 503) }
-
-        assertBuildings(awaitState { source.getTeachingBuildings(apiToken()) }, "A" to "教学楼甲")
     }
 
     @Test

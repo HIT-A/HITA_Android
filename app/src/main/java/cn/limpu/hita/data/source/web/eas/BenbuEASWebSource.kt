@@ -172,11 +172,15 @@ class BenbuEASWebSource internal constructor(
                     val valid = response.statusCode() == 200 && runCatching {
                         JSONObject(response.body()).optBoolean("isSuccess", false)
                     }.getOrDefault(false)
+                    if (!valid && !isAuthExpiredResponse(response, response.body())) {
+                        result.postValue(DataState(DataState.STATE.FETCH_FAILED))
+                        return@execute
+                    }
                     if (valid) onCookiesUpdated?.invoke(token)
                     result.postValue(DataState(Pair(valid, token), DataState.STATE.SUCCESS))
                     return@execute
                 }
-                val response = Jsoup.connect("$hostName/xswhxx/queryXswhxx")
+                val response = Jsoup.connect("${loginHostOverride?.trimEnd('/') ?: hostName}/xswhxx/queryXswhxx")
                     .cookies(token.cookies)
                     .header("User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15")
                     .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
@@ -185,8 +189,12 @@ class BenbuEASWebSource internal constructor(
                     .ignoreHttpErrors(true)
                     .method(Connection.Method.GET)
                     .execute()
-                val valid = response.statusCode() == 200 &&
-                    !isAuthExpiredResponse(response, response.body())
+                val expired = isAuthExpiredResponse(response, response.body())
+                if (!expired && (response.statusCode() != 200 || response.body().isBlank())) {
+                    result.postValue(DataState(DataState.STATE.FETCH_FAILED))
+                    return@execute
+                }
+                val valid = !expired
                 if (valid) {
                     token.cookies.putAll(response.cookies())
                     onCookiesUpdated?.invoke(token)
@@ -915,6 +923,7 @@ class BenbuEASWebSource internal constructor(
 
     override fun isAuthExpiredResponse(response: Connection.Response, body: String): Boolean {
         val status = response.statusCode()
+        if (status >= 500) return false
         if (status == 401 || status == 403) return true
         if (status == 200) {
             // The teaching gateway can redirect an expired session to a portal shell with no visible form.

@@ -86,10 +86,12 @@ import cn.limpu.hita.utils.TermUtils
 import com.limpu.style.widgets.PopUpCheckableList
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import dagger.hilt.android.AndroidEntryPoint
+import cn.limpu.hita.ui.eas.AcademicReloginButton
 
 @AndroidEntryPoint
 class ExamActivity : EASActivity<ExamViewModel, ComposeViewBinding>() {
 
+    override val supportsShenzhenApiLogin = true
     override val viewModel: ExamViewModel by viewModels()
     private var isRefreshing by mutableStateOf(false)
     private var importInProgress by mutableStateOf(false)
@@ -163,7 +165,7 @@ class ExamActivity : EASActivity<ExamViewModel, ComposeViewBinding>() {
                     getDisplayTermName = ::getDisplayTermName,
                     onBack = { onBackPressedDispatcher.onBackPressed() },
                     onRefresh = { refresh() },
-                    onRelogin = ::launchCurrentWebLogin,
+                    onRelogin = ::launchQueryLogin,
                     onPickTerm = { pickTerm() },
                     onPickExamType = { pickExamType() },
                     onImportAll = { pickExamImportTarget { importAllExams(it) } },
@@ -612,9 +614,7 @@ private fun ExamHeader(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalArrangement = Arrangement.spacedBy(tokens.spacing.xs),
         ) {
-            TextButton(onClick = onRelogin) {
-                Text(stringResource(R.string.eas_relogin_entry))
-            }
+            AcademicReloginButton(onRelogin)
             if (hasData) {
                 val bgColor by animateColorAsState(
                     targetValue = if (importInProgress)

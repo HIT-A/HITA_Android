@@ -132,7 +132,7 @@ internal class ShenzhenAcademicWebSource(
 
     // ================================================================ 学年学期列表
     fun getAllTerms(token: EASToken): LiveData<DataState<List<TermItem>>> {
-        if (token.accessToken.isNullOrBlank() && token.hasShenzhenWebSession()) {
+        if (ShenzhenCoreDataSourcePolicy.shouldUseWebFallback(token)) {
             return getShenzhenWebTerms(token)
         }
         val result = MutableLiveData<DataState<List<TermItem>>>()
@@ -142,7 +142,7 @@ internal class ShenzhenAcademicWebSource(
 
     suspend fun getAllTermsOnce(token: EASToken): DataState<List<TermItem>> {
         val hasWebSession = token.hasShenzhenWebSession()
-        val useWebSession = token.accessToken.isNullOrBlank() && hasWebSession
+        val useWebSession = ShenzhenCoreDataSourcePolicy.shouldUseWebFallback(token)
         val studentType = token.getStudentType()
         return withContext(Dispatchers.IO) {
             val context = currentCoroutineContext()
@@ -166,14 +166,24 @@ internal class ShenzhenAcademicWebSource(
         val studentType = token.getStudentType()
         return try {
             checkCancelled?.invoke()
-            val resp = authedFormPost(token, "/app/commapp/queryxnxqlist", emptyMap())
+            val resp = authedFormPost(token, ShenzhenImportApi.TERMS, emptyMap())
             checkCancelled?.invoke()
+            if (ShenzhenImportApi.forbidden(resp)) {
+                if (canUseWeb) return requestShenzhenWebTerms(token, true, studentType, checkCancelled)
+                return DataState(DataState.STATE.NOT_AVAILABLE, ShenzhenImportApi.DENIED)
+            }
             if (isAuthExpiredResponse(resp)) {
                 // A successful Web login can coexist with an expired API bearer.
                 if (canUseWeb) return requestShenzhenWebTerms(token, true, studentType, checkCancelled)
                 return DataState(DataState.STATE.NOT_LOGGED_IN)
             }
-            val content = JsonUtils.getJsonObject(resp.body())?.optJSONArray("content")
+            // 错误响应即使带有列表，也不能覆盖已验证的学期缓存。
+            if (resp.statusCode() != 200) return DataState(DataState.STATE.FETCH_FAILED)
+            val payload = JsonUtils.getJsonObject(resp.body())
+            if (payload != null && payload.has("code") && payload.optInt("code") != 200) {
+                return DataState(DataState.STATE.FETCH_FAILED)
+            }
+            val content = payload?.optJSONArray("content")
                 ?: return DataState(if (token.isLogin()) DataState.STATE.FETCH_FAILED else DataState.STATE.NOT_LOGGED_IN)
             for (i in 0 until content.length()) {
                 val item = content.optJSONObject(i) ?: continue
@@ -1332,7 +1342,9 @@ internal class ShenzhenAcademicWebSource(
                     val body = response?.takeIf { it.statusCode() == 200 }?.body()
                     val root = body?.let { JsonUtils.getJsonObject(it) }
                     if (root == null || (paged && root.optJSONObject("content")?.optJSONArray("list") == null)) {
-                        detailFailure = DataState.STATE.FETCH_FAILED
+                        if (detailFailure != DataState.STATE.NOT_LOGGED_IN) {
+                            detailFailure = DataState.STATE.FETCH_FAILED
+                        }
                         return null
                     }
                     return body
@@ -1639,7 +1651,7 @@ internal class ShenzhenAcademicWebSource(
         token: EASToken,
         testType: EASService.TestType
     ): LiveData<DataState<List<CourseScoreItem>>> {
-        if (token.accessToken.isNullOrBlank() && token.hasShenzhenWebSession()) {
+        if (ShenzhenCoreDataSourcePolicy.shouldUseWebFallback(token)) {
             return getShenzhenWebPersonalScores(term, token, testType)
         }
         val res = MutableLiveData<DataState<List<CourseScoreItem>>>()
@@ -1654,7 +1666,11 @@ internal class ShenzhenAcademicWebSource(
                 val body = """{"xn":"${term.yearCode}","xq":"${term.termCode}","qzqmFlag":"$qzqmFlag","type":"json"}"""
                 val resp = jsonPost(token, "/app/cjgl/xscjList?_lang=zh_CN", body, "06")
                 val jo = JsonUtils.getJsonObject(resp.body())
-                if (isAuthExpiredResponse(resp) || isAuthExpiredJson(jo)) {
+                if (ShenzhenImportApi.forbidden(resp)) {
+                    res.postValue(DataState(DataState.STATE.FETCH_FAILED, ShenzhenImportApi.DENIED))
+                    return@Thread
+                }
+                if (isAuthExpiredResponse(resp) || (resp.statusCode() == 200 && isAuthExpiredJson(jo))) {
                     res.postValue(DataState(DataState.STATE.NOT_LOGGED_IN))
                     return@Thread
                 }
@@ -1693,7 +1709,7 @@ internal class ShenzhenAcademicWebSource(
     ): DataState<List<CourseScoreItem>> = withContext(Dispatchers.IO) {
         try {
             currentCoroutineContext().ensureActive()
-            if (token.accessToken.isNullOrBlank() && token.hasShenzhenWebSession()) {
+            if (ShenzhenCoreDataSourcePolicy.shouldUseWebFallback(token)) {
                 val fetched = fetchShenzhenWebScoreItems(term, token, testType)
                 if (fetched.authExpired) {
                     DataState(DataState.STATE.NOT_LOGGED_IN, "深圳 Web 会话已失效")
@@ -1709,7 +1725,9 @@ internal class ShenzhenAcademicWebSource(
                 val body = """{"xn":"${term.yearCode}","xq":"${term.termCode}","qzqmFlag":"$qzqmFlag","type":"json"}"""
                 val response = jsonPost(token, "/app/cjgl/xscjList?_lang=zh_CN", body, "06")
                 val json = JsonUtils.getJsonObject(response.body())
-                if (isAuthExpiredResponse(response) || isAuthExpiredJson(json)) {
+                if (ShenzhenImportApi.forbidden(response)) {
+                    DataState(DataState.STATE.FETCH_FAILED, ShenzhenImportApi.DENIED)
+                } else if (isAuthExpiredResponse(response) || (response.statusCode() == 200 && isAuthExpiredJson(json))) {
                     DataState(DataState.STATE.NOT_LOGGED_IN)
                 } else if (response.statusCode() != 200) {
                     DataState(DataState.STATE.FETCH_FAILED, "HTTP ${response.statusCode()}")
@@ -1752,7 +1770,7 @@ internal class ShenzhenAcademicWebSource(
         testType: EASService.TestType,
     ): Flow<DataState<ScoreQueryResult>> = flow {
         try {
-            if (token.accessToken.isNullOrBlank() && token.hasShenzhenWebSession()) {
+            if (ShenzhenCoreDataSourcePolicy.shouldUseWebFallback(token)) {
                 emitAll(webScoreStates(term, token, testType))
                 return@flow
             }
@@ -1768,9 +1786,12 @@ internal class ShenzhenAcademicWebSource(
             jsonPost(token, "/app/cjgl/xscjList?_lang=zh_CN", body, "06")
         }
         val json = JsonUtils.getJsonObject(response.body())
-        if (isAuthExpiredResponse(response) || isAuthExpiredJson(json)) {
+        val denied = ShenzhenImportApi.forbidden(response)
+        if (denied || isAuthExpiredResponse(response) || (response.statusCode() == 200 && isAuthExpiredJson(json))) {
             if (token.hasShenzhenWebSession()) {
                 emitAll(webScoreStates(term, token, testType))
+            } else if (denied) {
+                emit(DataState(DataState.STATE.FETCH_FAILED, ShenzhenImportApi.DENIED))
             } else {
                 emit(DataState(DataState.STATE.NOT_LOGGED_IN))
             }
@@ -1852,7 +1873,7 @@ internal class ShenzhenAcademicWebSource(
         token: EASToken,
         testType: EASService.TestType
     ): LiveData<DataState<ScoreQueryResult>> {
-        if (token.accessToken.isNullOrBlank() && token.hasShenzhenWebSession()) {
+        if (ShenzhenCoreDataSourcePolicy.shouldUseWebFallback(token)) {
             return getShenzhenWebPersonalScoresWithSummary(term, token, testType)
         }
         val res = MutableLiveData<DataState<ScoreQueryResult>>()
@@ -1867,7 +1888,11 @@ internal class ShenzhenAcademicWebSource(
                 val body = """{"xn":"${term.yearCode}","xq":"${term.termCode}","qzqmFlag":"$qzqmFlag","type":"json"}"""
                 val resp = jsonPost(token, "/app/cjgl/xscjList?_lang=zh_CN", body, "06")
                 val jo = JsonUtils.getJsonObject(resp.body())
-                if (isAuthExpiredResponse(resp) || isAuthExpiredJson(jo)) {
+                if (ShenzhenImportApi.forbidden(resp)) {
+                    res.postValue(DataState(DataState.STATE.FETCH_FAILED, ShenzhenImportApi.DENIED))
+                    return@Thread
+                }
+                if (isAuthExpiredResponse(resp) || (resp.statusCode() == 200 && isAuthExpiredJson(jo))) {
                     res.postValue(DataState(DataState.STATE.NOT_LOGGED_IN))
                     return@Thread
                 }
@@ -2036,6 +2061,7 @@ internal class ShenzhenAcademicWebSource(
         term: TermItem,
         token: EASToken
     ): OfficialWebScoreSummaryResult {
+        if (!token.hasShenzhenWebSession()) return OfficialWebScoreSummaryResult.Unavailable
         return try {
             val body = JSONObject()
                 .put("xn", term.yearCode)

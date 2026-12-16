@@ -87,7 +87,7 @@ import cn.limpu.hita.ui.design.hitaGlassCardColors
 import cn.limpu.hita.ui.design.hitaGlassCardModifier
 import cn.limpu.hita.ui.design.hitaStyleCardShape
 import cn.limpu.hita.ui.design.hitaUsesMainBackdrop
-import cn.limpu.hita.ui.notice.CampusNoticeReaderActivity
+import cn.limpu.hita.ui.notice.rememberNoticeOpener
 import cn.limpu.hita.ui.notice.InfoPortalLoginActivity
 import cn.limpu.hita.utils.LogUtils
 import dagger.hilt.android.AndroidEntryPoint
@@ -102,6 +102,13 @@ import java.util.TimeZone
 class BlogFragment : androidx.fragment.app.Fragment() {
     @Inject lateinit var easRepository: EASRepository
     @Inject lateinit var credentialStore: EasCredentialStore
+
+    private var showingNotices = false
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putBoolean("info.showingNotices", showingNotices)
+        super.onSaveInstanceState(outState)
+    }
 
     private val viewModel: BlogViewModel by viewModels()
     private val noticeViewModel: CampusNoticeViewModel by viewModels()
@@ -138,6 +145,8 @@ class BlogFragment : androidx.fragment.app.Fragment() {
         container: ViewGroup?,
         savedInstanceState: Bundle?,
     ): View {
+        showingNotices = savedInstanceState?.getBoolean("info.showingNotices")
+            ?: (requireActivity().intent.articleSection() == ArticleSection.NOTICES)
         return ComposeView(requireContext()).apply {
             setContent {
                 HitaComposeTheme {
@@ -145,25 +154,23 @@ class BlogFragment : androidx.fragment.app.Fragment() {
                         .observeAsState(easRepository.getEasToken())
                     if (MainTab.showsInfo(easToken)) {
                         if (easToken.campus == EASToken.Campus.SHENZHEN) {
+                            val launch = rememberArticleLauncher()
                             InfoTabScreen(
+                                startOnNotices = showingNotices,
+                                onSectionChanged = { showingNotices = it },
                                 campus = EASToken.Campus.SHENZHEN,
                                 blogViewModel = viewModel,
                                 noticeViewModel = noticeViewModel,
                                 onOpenArticle = { article ->
-                                    startActivity(
-                                        Intent(requireContext(), BlogReaderActivity::class.java)
-                                            .putExtra(BlogReaderActivity.EXTRA_GUID, article.guid)
-                                    )
+                                    launch(BlogReaderActivity.intentFor(requireContext(), article))
                                 },
                                 onLoginPortal = { launchPortalLogin(silent = false) },
                                 onSilentLoginPortal = {
-                                    // 没有已保存凭据时静默重登必然失败：CAS 表单页无人填充，
-                                    // 只会「打开→勾选免登录→自动退出」。这时直接走交互登录，
-                                    // 把页面留在前台等用户输入。
-                                    if (credentialStore.get(EASToken.Campus.SHENZHEN) != null) {
+                                    // 通知页可被预加载。只有用户点登录按钮时才允许交互验证。
+                                    if (isResumed && !isHidden &&
+                                        credentialStore.get(EASToken.Campus.SHENZHEN) != null
+                                    ) {
                                         launchPortalLogin(silent = true)
-                                    } else {
-                                        launchPortalLogin(silent = false)
                                     }
                                 },
                             )
@@ -194,6 +201,8 @@ class BlogFragment : androidx.fragment.app.Fragment() {
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun InfoTabScreen(
+    startOnNotices: Boolean,
+    onSectionChanged: (Boolean) -> Unit,
     campus: EASToken.Campus,
     blogViewModel: BlogViewModel,
     noticeViewModel: CampusNoticeViewModel,
@@ -201,10 +210,11 @@ private fun InfoTabScreen(
     onLoginPortal: () -> Unit,
     onSilentLoginPortal: () -> Unit,
 ) {
-    val pagerState = rememberPagerState(pageCount = { 2 })
+    val pagerState = rememberPagerState(initialPage = if (startOnNotices) 1 else 0, pageCount = { 2 })
     val scope = rememberCoroutineScope()
     val transparentBackdrop = hitaUsesMainBackdrop()
     LaunchedEffect(pagerState.currentPage) {
+        onSectionChanged(pagerState.currentPage == 1)
         if (pagerState.currentPage == 1) {
             noticeViewModel.syncOnPageOpen(campus)
         }
@@ -244,7 +254,7 @@ private fun InfoTabScreen(
                     viewModel = noticeViewModel,
                     campus = campus,
                     onLogin = onLoginPortal,
-                    onSilentLogin = onSilentLoginPortal,
+                    onSilentLogin = onSilentLoginPortal.takeIf { pagerState.currentPage == 1 },
                 )
             }
         }
@@ -260,6 +270,7 @@ private fun CampusNoticeScreen(
     refreshOnEnter: Boolean = false,
     onSilentLogin: (() -> Unit)? = null,
 ) {
+    val openNotice = rememberNoticeOpener()
     val notices by remember(campus) { viewModel.noticesFor(campus) }.observeAsState(emptyList())
     val feed by remember(campus) { viewModel.feedFor(campus) }.collectAsState()
     val refreshing = feed.refreshing
@@ -345,7 +356,7 @@ private fun CampusNoticeScreen(
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         items(notices, key = { "${it.campus}:${it.id}" }) { notice ->
-                            CampusNoticeRow(notice, lxgw)
+                            CampusNoticeRow(notice, lxgw, openNotice)
                         }
                     }
                 }
@@ -392,6 +403,7 @@ private fun SyncFailureCaption(
 internal fun CampusNoticeRow(
     notice: CampusNotice,
     fontFamily: FontFamily,
+    openNotice: (String, String) -> Unit,
 ) {
     val context = LocalContext.current
     val shape = hitaStyleCardShape(roundedRadius = 12.dp, cyberCut = 8.dp)
@@ -400,7 +412,7 @@ internal fun CampusNoticeRow(
             .fillMaxWidth()
             .hitaGlassCardModifier(shape, elevation = 6.dp)
             .combinedClickable(
-                onClick = { CampusNoticeReaderActivity.open(context, notice) },
+                onClick = { openNotice(notice.url, notice.title) },
                 onLongClick = { copyNoticeLink(context, notice.title, notice.url) },
             ),
         shape = shape,

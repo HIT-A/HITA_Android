@@ -73,6 +73,8 @@ class TermQueryFlowInstrumentedTest : TermRepositoryContractHarness() {
         observed.awaitCompletion()
         assertEquals(listOf(DataState.STATE.SUCCESS), observed.states.map { it.state })
         assertTrue(observed.states.single().fromCache)
+        assertEquals(DataState.STATE.NOT_LOGGED_IN, observed.states.single().stateRetried)
+        assertTrue(observed.states.single().refreshFailed)
         assertTrue(fixture.scripted.calls.isEmpty())
     }
 
@@ -83,15 +85,19 @@ class TermQueryFlowInstrumentedTest : TermRepositoryContractHarness() {
         assertEquals(listOf(DataState.STATE.NOT_LOGGED_IN), observed.states.map { it.state })
     }
 
-    @Test fun cacheSuppressesRemoteAuthenticationAndNullSuccessWithoutDeletingRows() {
+    @Test fun cacheRetainsRowsAndReportsRemoteFailureEvenForNullSuccess() {
         for (state in listOf(DataState.STATE.NOT_LOGGED_IN, DataState.STATE.FETCH_FAILED, DataState.STATE.SUCCESS)) {
             val fixture = fixture()
             fixture.seed(cachedRow())
             val observed = fixture.queryFlow()
-            fixture.scripted.complete(fixture.scripted.awaitCall(), DataState(state, "preserve old suppression"))
+            fixture.scripted.complete(fixture.scripted.awaitCall(), DataState(state, "local test failure"))
             observed.awaitCompletion()
-            assertEquals(1, observed.states.size)
-            assertTrue(observed.states.single().fromCache)
+            assertEquals(2, observed.states.size)
+            assertTrue(observed.states.all { it.fromCache && it.data?.single()?.termName == "cached" })
+            assertFalse(observed.states.first().refreshFailed)
+            val stale = observed.states.last()
+            assertTrue(stale.refreshFailed)
+            assertEquals(if (state == DataState.STATE.SUCCESS) DataState.STATE.FETCH_FAILED else state, stale.stateRetried)
             assertEquals("cached", fixture.rows().single().termName)
         }
     }

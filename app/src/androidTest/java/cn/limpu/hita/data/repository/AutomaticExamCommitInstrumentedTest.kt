@@ -24,6 +24,29 @@ class AutomaticExamCommitInstrumentedTest {
         courseName = name; examDate = "2026-03-30"; examTime = "09:00-11:00"; examLocation = "A101"
     }
 
+    @Test fun foregroundReadSupersedesDelayedAutomaticExamWrite() = runBlocking {
+        TimetableImportFlowHarness().use { fixture ->
+            val started = CompletableDeferred<Unit>()
+            val release = CompletableDeferred<Unit>()
+            fixture.fetchExams = {
+                started.complete(Unit)
+                release.await()
+                DataState(listOf(exam("older")))
+            }
+            val result = CompletableDeferred<AutoImportResult>()
+            val task = fixture.importer.startAutoImportCurrentTimetable(true) { result.complete(it) }!!
+            withTimeout(10_000) { started.await() }
+            val ticket = fixture.examReads.begin(fixture.state.current(), TimetableImportFlowHarness.term().id)
+            assertTrue(fixture.examReads.finish(ticket, DataState(listOf(exam("newer")))))
+            release.complete(Unit)
+            withTimeout(10_000) { task.join() }
+            assertEquals(AutoImportResult.SUCCESS, result.await())
+            assertTrue(fixture.database.eventItemDao().getExamEventsSync().isEmpty())
+            val read = fixture.examReads.state.value.terms[TimetableImportFlowHarness.term().id] as TodayReadState.Ready
+            assertEquals("newer", read.value.items.single().courseName)
+        }
+    }
+
     @Test fun cancellationWhileWaitingForSQLiteDoesNotInsertExams() = runBlocking {
         TimetableImportFlowHarness().use { fixture ->
             val examReached = CompletableDeferred<Unit>(); val releaseExam = CompletableDeferred<Unit>()

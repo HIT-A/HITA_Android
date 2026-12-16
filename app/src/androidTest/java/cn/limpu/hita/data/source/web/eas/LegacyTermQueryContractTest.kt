@@ -20,6 +20,26 @@ abstract class LegacyTermQueryContractCases : TermQueryContractHarness() {
     protected abstract val campus: EASToken.Campus
 
     @Test
+    fun loginCheckDistinguishesUpstreamFaultsFromExpiredIdentity() {
+        val client = legacySource(campus)
+        val token = legacyToken(campus)
+        apiResponse = { html("<form action='/login'><input name='password'></form>", 503) }
+        assertEquals(DataState.STATE.FETCH_FAILED, awaitState { client.loginCheck(token) }.state)
+        apiResponse = { html("") }
+        assertEquals(DataState.STATE.FETCH_FAILED, awaitState { client.loginCheck(token) }.state)
+        apiResponse = { html("expired", 401) }
+        assertEquals(false, success { client.loginCheck(token) }.first)
+        assertEquals(0, legacyCookieCallbacks.get())
+        apiResponse = {
+            if (campus == EASToken.Campus.WEIHAI) json("""{"code":"reAuth_success"}""")
+            else html("<html><body>学生信息</body></html>")
+        }
+        assertTrue(success { client.loginCheck(token) }.first)
+        assertEquals(1, legacyCookieCallbacks.get())
+        assertTrue(webRequests.isEmpty())
+    }
+
+    @Test
     fun bothPagesMergeDeduplicateAndSortWithScoreLabelsTakingPriority() {
         apiResponse = { request -> when (request.path) {
             SCORE_TERMS -> html(termPage("pageXnxq", """

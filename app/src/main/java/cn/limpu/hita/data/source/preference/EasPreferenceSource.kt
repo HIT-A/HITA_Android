@@ -76,6 +76,7 @@ private fun EASToken.sessionCopy() = EASToken().also { copy ->
     copy.stutype = stutype
     copy.sessionGeneration = sessionGeneration
     copy.cookies = HashMap(cookies)
+    copy.shenzhenWebRevision = shenzhenWebRevision
     copy.webCookies = HashMap(webCookies)
 }
 
@@ -247,7 +248,14 @@ class EasPreferenceSource(context: Context) {
     /** False means a service callback returned the exact same persisted session. */
     fun saveEasToken(token: EASToken): Boolean = synchronized(querySessionState.lock) {
         val next = token.sessionCopy()
-        val changed = preference.writeChanges(store.snapshot, next)
+        val previous = store.snapshot
+        if (next.campus == EASToken.Campus.SHENZHEN) {
+            next.shenzhenWebRevision = if (previous.webCookies == next.webCookies && previous.webBaseUrl == next.webBaseUrl) {
+                previous.shenzhenWebRevision
+            } else previous.shenzhenWebRevision + 1L
+        }
+        val changed = preference.writeChanges(previous, next)
+        token.shenzhenWebRevision = next.shenzhenWebRevision
         if (changed && preference is InMemorySharedPreferences) invalidateUnavailableSession()
         store.snapshot = next
         querySessionState.publish(next)

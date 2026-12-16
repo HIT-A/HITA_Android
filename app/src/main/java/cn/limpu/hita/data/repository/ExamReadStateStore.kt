@@ -67,10 +67,11 @@ internal class ExamReadStateStore(private val currentSession: () -> EasQueryScop
         mutable.value = ExamReadSnapshot(next.ownerKey, next.sessionGeneration)
     }
 
-    @Synchronized fun begin(captured: EasQueryScope, termId: String?): Ticket? {
+    @Synchronized fun begin(captured: EasQueryScope, termId: String?, background: Boolean = false): Ticket? {
         selectSession(currentSession())
         if (captured != scope || !captured.loggedIn || captured.ownerKey == null) return null
         val key = termId ?: "*"
+        if (background && latest[key]?.let { it in active } == true) return null
         val previous = mutable.value.terms[key].let { if (it == TodayReadState.Loading) pendingBefore[key] else it }
         val ticket = Ticket(captured, termId, ++sequence, previous)
         pendingBefore[key] = previous
@@ -117,7 +118,7 @@ internal class ExamReadStateStore(private val currentSession: () -> EasQueryScop
         mutable.value = mutable.value.copy(terms = terms)
     }
 
-    private fun accepts(ticket: Ticket?): Boolean {
+    @Synchronized fun accepts(ticket: Ticket?): Boolean {
         selectSession(currentSession())
         return ticket != null && ticket.scope == scope && latest[ticket.key] == ticket.sequence && ticket.sequence in active
     }

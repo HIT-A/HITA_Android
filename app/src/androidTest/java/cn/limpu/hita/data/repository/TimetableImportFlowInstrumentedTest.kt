@@ -110,6 +110,27 @@ class TimetableImportFlowInstrumentedTest {
         }
     }
 
+    @Test fun shenzhenParallelCoursesStaySeparateOnReplaceAndMerge() = runBlocking {
+        for (firstMode in listOf(TimetableImportMode.REPLACE, TimetableImportMode.MERGE)) {
+            TimetableImportFlowHarness(EASToken.Campus.SHENZHEN).use { fixture ->
+                var codes = listOf("CS1001", "CS1002", "CS1001")
+                fixture.fetchCourses = { DataState(codes.map { value -> course().apply { code = value } }) }
+                assertEquals(DataState.STATE.SUCCESS, fixture.import(firstMode).state)
+                val table = fixture.tables().single()
+                fun checkCourses() {
+                    val subjects = fixture.database.subjectDao().getSubjectsSync(table.id).associateBy { it.id }
+                    val codesByEvent = fixture.events().map { subjects.getValue(it.subjectId).code }
+                    assertEquals(mapOf("CS1001" to 2, "CS1002" to 2), codesByEvent.groupingBy { it }.eachCount())
+                }
+                checkCourses()
+                codes = listOf("CS1002", "CS1001", "CS1002")
+                assertEquals(DataState.STATE.SUCCESS, fixture.import(TimetableImportMode.MERGE).state)
+                assertTrue(fixture.changes.currentState().pendingUpdates.isEmpty())
+                checkCourses()
+            }
+        }
+    }
+
     @Test fun shenzhenMetadataAndFreeTimeExperimentsUseTheSameImportCommit() = runBlocking {
         TimetableImportFlowHarness(EASToken.Campus.SHENZHEN).use { fixture ->
             fixture.fetchCourses = { DataState(listOf(course().apply { teacher = null }, course("Experiment").apply {
@@ -128,6 +149,21 @@ class TimetableImportFlowInstrumentedTest {
             val calendar = Calendar.getInstance().apply { timeInMillis = experiment.from.time }
             assertEquals(15, calendar.get(Calendar.HOUR_OF_DAY)); assertEquals(40, calendar.get(Calendar.MINUTE))
             assertEquals(0, experiment.fromNumber)
+        }
+    }
+
+    @Test fun shenzhenFailedRefreshCannotOverwriteExistingWeeksWithPartialRows() = runBlocking {
+        TimetableImportFlowHarness(EASToken.Campus.SHENZHEN).use { fixture ->
+            assertEquals(DataState.STATE.SUCCESS, fixture.import().state)
+            val before = fixture.events().map { it.id to it.from.time }.sortedBy { it.second }
+            assertEquals(2, before.size)
+            fixture.fetchCourses = {
+                DataState(listOf(course().apply { weeks = mutableListOf(1) }), DataState.STATE.FETCH_FAILED)
+            }
+            for (mode in listOf(TimetableImportMode.MERGE, TimetableImportMode.REPLACE)) {
+                assertEquals(DataState.STATE.FETCH_FAILED, fixture.import(mode).state)
+                assertEquals(before, fixture.events().map { it.id to it.from.time }.sortedBy { it.second })
+            }
         }
     }
 
@@ -256,7 +292,7 @@ class TimetableImportFlowInstrumentedTest {
             monday.set(Calendar.HOUR_OF_DAY, 0); monday.set(Calendar.MINUTE, 0); monday.set(Calendar.SECOND, 0); monday.set(Calendar.MILLISECOND, 0)
             assertEquals(monday.timeInMillis, table.startTime.time)
             assertEquals(9, table.scheduleStructure.first().from.hour)
-            assertFalse(fixture.inProgress.get())
+            assertNull(fixture.inProgress.get())
         }
     }
 
@@ -272,8 +308,84 @@ class TimetableImportFlowInstrumentedTest {
             assertEquals(AutoImportResult.SKIPPED_IN_PROGRESS, second)
             running.cancelAndJoin()
             assertEquals(AutoImportResult.FAILED, completed.await())
-            assertFalse(fixture.inProgress.get())
+            assertNull(fixture.inProgress.get())
             assertTrue(fixture.tables().isEmpty())
+        }
+    }
+
+    @Test fun manualImportCancelsBackgroundAndKeepsPriorityUntilItFinishes() = runBlocking {
+        TimetableImportFlowHarness().use { fixture ->
+            val started = CompletableDeferred<Unit>()
+            val entered = CompletableDeferred<Unit>()
+            val release = CompletableDeferred<Unit>()
+            fixture.fetchTerms = { started.complete(Unit); kotlinx.coroutines.awaitCancellation() }
+            val automatic = fixture.importer.startAutoImportCurrentTimetable(true)!!
+            withTimeout(10_000) { started.await() }
+            fixture.fetchCourses = {
+                entered.complete(Unit)
+                release.await()
+                DataState(listOf(course()))
+            }
+            val manual = async { fixture.import() }
+            try {
+                withTimeout(10_000) { entered.await() }
+                assertTrue(automatic.isCancelled)
+                assertNull(fixture.importer.startAutoImportCurrentTimetable(true))
+            } finally {
+                release.complete(Unit)
+            }
+            assertEquals(DataState.STATE.SUCCESS, withTimeout(10_000) { manual.await() }.state)
+            automatic.join()
+            assertEquals(1, fixture.calls.count { it == "timetable" })
+        }
+    }
+
+    @Test fun shenzhenReloginReplacesStalledImportWithoutReleasingItsSuccessor() = runBlocking {
+        for (webOnly in listOf(true, false)) TimetableImportFlowHarness(EASToken.Campus.SHENZHEN).use { fixture ->
+            val initial = fixture.preferences.getEasToken().apply {
+                webCookies["SESSION"] = "web"
+                if (webOnly) accessToken = null
+            }
+            fixture.preferences.saveEasToken(initial)
+            val started = CompletableDeferred<Unit>()
+            val release = CountDownLatch(1)
+            fixture.fetchTerms = {
+                started.complete(Unit)
+                check(release.await(15, TimeUnit.SECONDS))
+                DataState(listOf(term()))
+            }
+            val old = fixture.importer.startAutoImportCurrentTimetable(true)!!
+            val freshStarted = CompletableDeferred<Unit>()
+            val finish = CompletableDeferred<Unit>()
+            val completed = CompletableDeferred<AutoImportResult>()
+            try {
+                withTimeout(10_000) { started.await() }
+                fixture.importer.cancelAutomaticImport()
+                fixture.preferences.saveEasToken(fixture.preferences.getEasToken().apply { accessToken = "renewed" })
+                fixture.fetchTerms = {
+                    freshStarted.complete(Unit)
+                    finish.await()
+                    DataState(listOf(term()))
+                }
+                val fresh = fixture.importer.startAutoImportCurrentTimetable(true) {
+                    completed.complete(it)
+                }!!
+                withTimeout(10_000) { freshStarted.await() }
+                release.countDown()
+                withTimeout(10_000) { old.join() }
+                assertTrue(old.isCancelled)
+                assertNull(fixture.importer.startAutoImportCurrentTimetable(true))
+                assertSame(fresh, fixture.inProgress.get()?.job)
+                finish.complete(Unit)
+                withTimeout(10_000) { fresh.join() }
+                assertEquals(AutoImportResult.SUCCESS, completed.await())
+                assertEquals(1, fixture.calls.count { it == "timetable" })
+                assertTrue(fixture.events().isNotEmpty())
+                assertNull(fixture.inProgress.get())
+            } finally {
+                release.countDown()
+                finish.complete(Unit)
+            }
         }
     }
 
@@ -305,7 +417,18 @@ class TimetableImportFlowInstrumentedTest {
             assertEquals(AutoImportResult.SUCCESS, completed.await())
             assertEquals(1, fixture.tables().size)
             assertEquals(2, fixture.events().size)
-            assertFalse(fixture.inProgress.get())
+            assertNull(fixture.inProgress.get())
+        }
+    }
+
+    @Test fun shenzhenOptionalExamExpiryDoesNotInvalidateTheImportedTimetable() = runBlocking {
+        TimetableImportFlowHarness(EASToken.Campus.SHENZHEN).use { fixture ->
+            fixture.fetchExams = { DataState(DataState.STATE.NOT_LOGGED_IN) }
+            val completed = CompletableDeferred<AutoImportResult>()
+            fixture.importer.startAutoImportCurrentTimetable(true) { completed.complete(it) }!!.join()
+            assertEquals(AutoImportResult.SUCCESS, completed.await())
+            assertEquals(2, fixture.events().size)
+            assertNull(fixture.inProgress.get())
         }
     }
 
@@ -323,7 +446,7 @@ class TimetableImportFlowInstrumentedTest {
                 fixture.importer.startAutoImportCurrentTimetable(true) { completed.complete(it) }!!.join()
                 assertEquals(stage, AutoImportResult.NOT_LOGGED_IN, completed.await())
                 assertEquals(stage, if (stage == "exams") 1 else 0, fixture.tables().size)
-                assertFalse(fixture.inProgress.get())
+                assertNull(fixture.inProgress.get())
             }
         }
     }
