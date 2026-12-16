@@ -9,6 +9,12 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class EmptyClassroomStatusTest {
+    @Test fun benbuNumericOrderKeepsRepeatedRoomsAndTheirDetails() {
+        val rooms = listOf("正心603", "正心1008", "正心103", "正心11", "正心205", "正心103")
+            .mapIndexed { index, label -> ClassroomItem().apply { name = label; capacity = index } }
+        assertEquals(listOf(3, 2, 5, 4, 0, 1), sortBenbuClassrooms(rooms).map { it.capacity })
+    }
+
     @Test fun sameNamesDoNotShareOccupancyAndCurrentTakesPriority() {
         val free = ClassroomItem().apply { name = "正心101" }
         val busy = ClassroomItem().apply {

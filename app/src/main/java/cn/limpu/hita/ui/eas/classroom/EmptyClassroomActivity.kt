@@ -287,7 +287,21 @@ private fun EmptyClassroomScreen(
             onPickTerm = onPickTerm,
             onPickWeek = onPickWeek
         )
-        val classrooms = classroomState?.data.orEmpty()
+        val token by viewModel.easRepo.observeEasToken().observeAsState()
+        val benbu = token?.isBenbuCampus() == true
+        // Apply the same order to cached and fresh data. Keep each room's own occupancy details.
+        val classrooms = remember(classroomState, benbu) {
+            val rooms = classroomState?.data.orEmpty()
+            if (benbu) sortBenbuClassrooms(rooms) else rooms
+        }
+        if (benbu && classrooms.isNotEmpty()) {
+            Text(
+                text = stringResource(R.string.empty_classroom_count, classrooms.size),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.padding(horizontal = 16.dp)
+            )
+        }
         academicRefreshFailure(classroomState, termState, buildingsState)?.let {
             AcademicRefreshFeedback(it, onRefresh, onRelogin = null)
         }
@@ -464,6 +478,13 @@ private fun EmptyClassroomCard(
         }
     }
 }
+
+private val roomDigits = Regex("[0-9]+")
+
+internal fun sortBenbuClassrooms(rooms: List<ClassroomItem>): List<ClassroomItem> =
+    rooms.map { room -> roomDigits.replace(room.name) { it.value.padStart(10, '0') } to room }
+        .sortedBy { it.first }
+        .map { it.second }
 
 internal fun getClassroomState(data: ClassroomItem, current: Int?, currentDow: Int): String {
     if (current == null) return "未知"

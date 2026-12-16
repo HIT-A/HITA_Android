@@ -50,6 +50,90 @@ class LegacyEmptyClassroomSuspendContractTest : LegacyEmptyClassroomContractHarn
     }
 
     @Test
+    fun benbuReadsPastTwentyRoomsForEachSupportedPagerWithoutForwardingOtherFields() = runBlocking {
+        val first = classroomHtml(*(1..20).map { roomRow("正心$it") }.toTypedArray())
+        val second = classroomHtml(*(21..32).map { roomRow("正心$it") }.toTypedArray())
+        for ((key, control) in listOf(
+            "pageNum" to "<a href='?pageNum=2&amp;pageLhdm=999'>2</a><a href='?pageNum=3'>3</a>",
+            "pageNum" to "<a href='#' onclick='goPage(2)'>下一页</a>",
+            "pageNo" to """<input type="hidden" name="pageNo" value="1"><a href="javascript:gotoPage('2');">2</a>""",
+            "currentPage" to "<form method=post><button name=currentPage value=2>Next</button></form>",
+            "pageIndex" to "<form><input type=hidden name=pageIndex value=2><input type=submit value=下一页></form>",
+            "page.pageNo" to "<input type=hidden name=page.pageNo value=1><span>共 32 条记录</span>",
+        )) {
+            apiRequests.clear()
+            classroomResponse = { request ->
+                if (form(request)[key] == "2") {
+                    html(second + "<a href='?$key=1'>1</a><li class=disabled><a href='?$key=3'>下一页</a></li>")
+                } else html(first + control)
+            }
+            val state = benbuClassroomSource().queryEmptyClassroomOnce(
+                legacyToken(EASToken.Campus.BENBU), term, building(), listOf("16")
+            )
+            assertEquals(control, DataState.STATE.SUCCESS, state.state)
+            assertEquals((1..32).map { "正心$it" }, state.data?.map { it.name })
+            assertEquals(2, apiRequests.size)
+            assertClassroomRequest(apiRequests.first(), weihai = false, firstWeek = "16")
+            assertEquals(form(apiRequests.first()) + (key to "2"), form(apiRequests.last()))
+            assertEquals(apiRequests.first().path, apiRequests.last().path)
+            assertLegacyCookies(apiRequests.last())
+        }
+    }
+
+    @Test
+    fun benbuCarriesTheDeclaredTotalAcrossPagesAndIgnoresPreviousNumbers() = runBlocking {
+        classroomResponse = { request ->
+            when (form(request)["pageNo"]) {
+                null -> html(classroomHtml(roomRow("101")) + "共 3 条，共 3 页 <a href='?pageNo=2'>2</a>")
+                "2" -> html(classroomHtml(roomRow("102")) + "<a href='?pageNo=1'>1</a>")
+                else -> html(classroomHtml(roomRow("103")))
+            }
+        }
+        val state = benbuClassroomSource().queryEmptyClassroomOnce(
+            legacyToken(EASToken.Campus.BENBU), term, building(), listOf("16")
+        )
+        assertEquals(listOf("101", "102", "103"), state.data?.map { it.name })
+        assertEquals(listOf(null, "2", "3"), apiRequests.map { form(it)["pageNo"] })
+    }
+
+    @Test
+    fun benbuLegitimateTwentyRoomsDoNotTriggerSpeculativePaging() = runBlocking {
+        classroomResponse = {
+            html(classroomHtml(*(1..20).map { roomRow("正心$it") }.toTypedArray()) +
+                "<a href='https://example.org/?pageNum=2'>2</a>" +
+                "<form action='https://example.org/'><button name=pageNo value=2>下一页</button></form>" +
+                "<button disabled data-page=2>下页</button>")
+        }
+        val state = benbuClassroomSource().queryEmptyClassroomOnce(
+            legacyToken(EASToken.Campus.BENBU), term, building(), listOf("16")
+        )
+        assertEquals(20, state.data?.size)
+        assertEquals(1, apiRequests.size)
+    }
+
+    @Test
+    fun benbuNeverPublishesPartialPagesWhenCountsDisagreeOrRoomsOverlap() = runBlocking {
+        for (last in listOf(
+            classroomHtml(roomRow("103")) + "共 2 页",
+            classroomHtml(roomRow("103"), roomRow("104")) + "共5条",
+            classroomHtml(roomRow("102"), roomRow("103")),
+            "<title>登录</title>",
+        )) {
+            apiRequests.clear()
+            classroomResponse = { request ->
+                if (form(request)["pageNum"] == "2") html(last)
+                else html(classroomHtml(roomRow("101"), roomRow("102")) + "共4条，共2页")
+            }
+            val state = benbuClassroomSource().queryEmptyClassroomOnce(
+                legacyToken(EASToken.Campus.BENBU), term, building(), listOf("16")
+            )
+            assertEquals(DataState.STATE.FETCH_FAILED, state.state)
+            assertNull(state.data)
+            assertEquals(2, apiRequests.size)
+        }
+    }
+
+    @Test
     fun benbuOnceKeepsRawBuildingAndFirstLastWeekDefaults() = runBlocking {
         classroomResponse = { html(standardClassroomHtml()) }
         val scenarios = listOf(

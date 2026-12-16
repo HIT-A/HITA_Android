@@ -6,11 +6,9 @@ import org.json.JSONObject
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
-import java.net.URI
 
 object BenbuClassroomParser {
     private const val SCHEDULE_CELL_COUNT = 42
-    private val pageKeys = setOf("pageNo", "pageNum", "pageIndex", "pageNumber", "currentPage", "page", "page.pageNo")
 
     fun parseEmptyClassroomHtml(html: String): List<ClassroomItem> = parse(Jsoup.parse(html))
 
@@ -68,28 +66,5 @@ object BenbuClassroomParser {
                 }
             }
         }
-    }
-
-    // Only reuse a numeric page field. Never send cookies or follow links to an HTML-supplied URL.
-    internal fun nextPage(doc: Document, endpoint: String): Pair<String, Int>? {
-        val base = URI(endpoint)
-        for (link in doc.select("a[href]")) {
-            if (link.hasClass("disabled") || link.parent()?.hasClass("disabled") == true ||
-                link.attr("aria-disabled") == "true") continue
-            if (link.attr("rel") != "next" && !link.hasClass("next") &&
-                link.text().trim() !in listOf("下一页", "下页", "Next")) continue
-            val href = link.attr("href").trim()
-            val target = runCatching {
-                if (href.startsWith("?")) URI(endpoint + href) else base.resolve(href)
-            }.getOrNull() ?: continue
-            if (target.scheme != base.scheme || target.rawAuthority != base.rawAuthority || target.path != base.path) continue
-            for (field in target.rawQuery.orEmpty().split('&')) {
-                val key = field.substringBefore('=')
-                if (key !in pageKeys) continue
-                val number = field.substringAfter('=').toIntOrNull() ?: continue
-                return key to number
-            }
-        }
-        return null
     }
 }
