@@ -28,6 +28,12 @@ class EASToken {
     // Only for this detached query. Do not persist a rejection or erase the separate Web session.
     @Transient @Volatile internal var shenzhenApiRejected = false
 
+    // 仅作用于本次查询快照，绝不写入保存的登录态。
+    @Transient internal var allowShenzhenApiRelogin = true
+
+    // 仅在进程内比较网页 Cookie 快照。网页换票不改变本研请求和缓存的账号归属。
+    @Transient internal var shenzhenWebRevision = 0L
+
     // route / JSESSIONID 由 Jsoup session 自动管理，同时存一份供跨请求复用
     var cookies = HashMap<String, String>()
 

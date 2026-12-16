@@ -117,9 +117,7 @@ class ShenzhenEmptyClassroomSuspendContractTest : ShenzhenEmptyClassroomContract
                 else -> error("Unexpected ${request.path}")
             } }
             val state = matchingLegacy(token = ::apiToken)
-            if (index < 2) assertRooms(state) else assertRooms(state,
-                Room("A101", schedule = (1..7).flatMap { listOf(Slot(it, 1), Slot(it, 2)) }),
-            )
+            assertFailure(state, if (index == 1) DataState.STATE.NOT_LOGGED_IN else DataState.STATE.FETCH_FAILED)
         }
         apiRequests.clear()
         apiResponse = { request -> when (request.path) {
@@ -165,9 +163,9 @@ class ShenzhenEmptyClassroomSuspendContractTest : ShenzhenEmptyClassroomContract
         val onceSource = classroomSource()
         suspend fun compare(queryTerm: TermItem = term, expectedOverview: Int) {
             apiRequests.clear()
-            val legacy = awaitState { query(querySource = legacySource, queryTerm = queryTerm) }
+            val legacy = awaitState { query(apiToken().apply { username = "student" }, querySource = legacySource, queryTerm = queryTerm) }
             val split = apiRequests.size
-            val once = withContext(Dispatchers.Main) { onceSource.queryEmptyClassroomOnce(apiToken(), queryTerm, building, listOf("2")) }
+            val once = withContext(Dispatchers.Main) { onceSource.queryEmptyClassroomOnce(apiToken().apply { username = "student" }, queryTerm, building, listOf("2")) }
             assertEquivalent(legacy, once)
             assertRooms(once)
             assertEquals(apiRequests.take(split).map(::requestFields), apiRequests.drop(split).map(::requestFields))
@@ -176,7 +174,7 @@ class ShenzhenEmptyClassroomSuspendContractTest : ShenzhenEmptyClassroomContract
         }
         compare(expectedOverview = 5)
         compare(expectedOverview = 0)
-        compare(TermItem("2030-2031", "other", "3", "summer").apply { id = term.id }, expectedOverview = 0)
+        compare(TermItem(term.yearCode, "other", term.termCode, "alias").apply { id = term.id }, expectedOverview = 0)
         assertEquals(OVERVIEW_WEEK_TWO_DATES + OVERVIEW_WEEK_TWO_DATES, apiRequests.filter { it.path == DAILY_PATH }.map { form(it)["nyr"] })
         compare(TermItem(term.yearCode, term.yearName, term.termCode, term.termName).apply { id = "other-id" }, expectedOverview = 5)
         apiResponse = { request -> when (request.path) {
@@ -428,7 +426,9 @@ class ShenzhenEmptyClassroomSuspendContractTest : ShenzhenEmptyClassroomContract
             webHostOverride = web.url("/").toString(),
         )
         apiResponse = { request -> when (request.path) {
-            MATRIX_PATH -> json("{}", 401)
+            MATRIX_PATH -> if (request.getHeader("authorization") == "bearer local-refreshed") {
+                json("""{"code":200,"content":[]}""")
+            } else json("{}", 401)
             "/component/queryApplicationSetting/rsa", "/c_raskey" -> json("{}")
             "/authentication/ldap" -> {
                 assertEquals(mapOf("username" to "local-user", "password" to "local-password"), form(request))
@@ -449,7 +449,7 @@ class ShenzhenEmptyClassroomSuspendContractTest : ShenzhenEmptyClassroomContract
         assertEquals(1, callbackCount.get())
         assertEquals("local-refreshed", token.accessToken)
         assertEquals("session", token.cookies["renewed"])
-        assertEquals(listOf(MATRIX_PATH, "/component/queryApplicationSetting/rsa", "/c_raskey", "/authentication/ldap"), apiRequests.map { it.path })
+        assertEquals(listOf(MATRIX_PATH, "/component/queryApplicationSetting/rsa", "/c_raskey", "/authentication/ldap", MATRIX_PATH), apiRequests.map { it.path })
         assertTrue(webRequests.isEmpty())
     }
 
@@ -460,7 +460,7 @@ class ShenzhenEmptyClassroomSuspendContractTest : ShenzhenEmptyClassroomContract
         val originalTerm = TermItem(term.yearCode, term.yearName, term.termCode, term.termName).apply { id = term.id }
         val originalBuildingId = building.id
         val weeks = mutableListOf("2", "8")
-        val token = apiToken()
+        val token = apiToken().apply { username = "student" }
         val originalOverview = """{"content":[{"XN":"${originalTerm.yearCode}","XQ":"${originalTerm.termCode}","RQ":"2026-09-09"}]}"""
         apiResponse = { request -> when (request.path) {
             MATRIX_PATH -> { hold(entered, release); json("{}") }
@@ -507,7 +507,7 @@ class ShenzhenEmptyClassroomSuspendContractTest : ShenzhenEmptyClassroomContract
             DAILY_PATH -> emptyDaily(request)
             else -> error("Original term id should already be cached: ${request.path}")
         } }
-        assertRooms(source.queryEmptyClassroomOnce(apiToken(), originalTerm, building, listOf("2")))
+        assertRooms(source.queryEmptyClassroomOnce(apiToken().apply { username = "student" }, originalTerm, building, listOf("2")))
         assertEquals(listOf(MATRIX_PATH) + List(7) { DAILY_PATH }, apiRequests.map { it.path })
     }
 

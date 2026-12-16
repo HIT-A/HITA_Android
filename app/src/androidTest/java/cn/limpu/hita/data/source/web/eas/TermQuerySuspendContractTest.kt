@@ -66,10 +66,10 @@ class TermQuerySuspendContractTest : TermQueryOnceContractHarness() {
     }
 
     @Test
-    fun apiHttpErrorWithValidContentStillReturnsItsTerms() = runBlocking {
+    fun apiHttpErrorWithPartialContentDoesNotReplaceCachedTerms() = runBlocking {
         apiResponse = { json("""{"content":[{"XN":"2025-2026","XQ":"2","XNXQMC":"春季","SFDQXQ":"1"}]}""", 500) }
         val result = matchingLegacy(token = ::apiToken)
-        assertTrue(assertTermSuccess(result, "2025-2026-2").single().isCurrent)
+        assertTermFailure(result, DataState.STATE.FETCH_FAILED)
         assertTrace(result, apiPaths = listOf(API_TERMS))
     }
 

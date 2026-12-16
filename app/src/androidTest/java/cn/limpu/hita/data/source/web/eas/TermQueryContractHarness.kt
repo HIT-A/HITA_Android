@@ -27,12 +27,14 @@ abstract class TermQueryContractHarness : ShenzhenAcademicContractHarness() {
             EASToken.Campus.BENBU -> BenbuEASWebSource(
                 teachingBuildingsHostOverride = null,
                 onCookiesUpdated = callback,
+                loginHostOverride = api.url("/").toString(),
                 termsHostOverride = api.url("/").toString(),
                 graduateTermsHostOverride = api.url("/").toString(),
             )
             EASToken.Campus.WEIHAI -> WeihaiEASWebSource(
                 teachingBuildingsHostOverride = null,
                 onCookiesUpdated = callback,
+                loginHostOverride = api.url("/").toString(),
                 termsHostOverride = api.url("/").toString(),
             )
             else -> error("Use the Shenzhen source for Shenzhen terms")

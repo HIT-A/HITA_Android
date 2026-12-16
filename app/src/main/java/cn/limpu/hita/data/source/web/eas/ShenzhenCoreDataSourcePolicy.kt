@@ -10,7 +10,7 @@ internal object ShenzhenCoreDataSourcePolicy {
         (token.accessToken.isNullOrBlank() || token.shenzhenApiRejected) && token.hasShenzhenWebSession()
 }
 
-/** 只约束本研学期和按周课表。网页网关的 403 仍按原有的网页登录流程处理。 */
+/** 本研接口的拒绝访问与导入校验。网页网关的 403 仍按原有的网页登录流程处理。 */
 internal object ShenzhenImportApi {
     const val TERMS = "/app/commapp/queryxnxqlist"
     const val WEEK = "/app/Kbcx/query"

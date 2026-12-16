@@ -79,6 +79,29 @@ class ShenzhenAcademicScoreContractTest : ShenzhenAcademicContractHarness() {
     }
 
     @Test
+    fun apiScoresNeverSendApiCookiesToWebOrTreatMissingWebSummaryAsExpired() = runBlocking {
+        apiResponse = { request ->
+            if (request.path == API_SCORES_PATH) json(API_SCORES) else json("{}")
+        }
+        val states = source.getPersonalScoresWithSummaryFlow(term, apiToken(), EASService.TestType.NORMAL)
+            .toList()
+        assertApiScore(requireNotNull(states.last().data).items.single())
+        assertFalse(states.last().refreshFailed)
+        assertTrue(webRequests.isEmpty())
+    }
+
+    @Test
+    fun apiScoreDenialAndMaintenanceDoNotRequireAnotherLogin() = runBlocking {
+        for (status in listOf(403, 503)) {
+            apiResponse = { json("""{"code":401,"message":"unauthorized"}""", status) }
+            val state = source.getPersonalScoresWithSummaryFlow(term, apiToken(), EASService.TestType.NORMAL)
+                .toList().single()
+            assertEquals(DataState.STATE.FETCH_FAILED, state.state)
+        }
+        assertTrue(webRequests.isEmpty())
+    }
+
+    @Test
     fun scorePageReusesWebSessionWhenApiTokenExpires() = runBlocking {
         apiResponse = { json("{}", 401) }
         webResponse = { request ->

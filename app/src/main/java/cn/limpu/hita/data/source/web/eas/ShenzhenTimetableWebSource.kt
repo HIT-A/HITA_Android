@@ -221,10 +221,13 @@ internal class ShenzhenTimetableWebSource(
                             val body =
                                 """{"RoleCode":"$roleHeader","p_pylx":"$pylx","p_xn":"${term.yearCode}","p_xq":"${term.termCode}","p_xnxq":"$xnxq","p_gjz":"","p_kc_gjz":"","p_xkfsdm":"$xkfs"}"""
                             val resp = checkedJsonPost(token, "/app/Xsxk/queryYxkc?_lang=zh_CN", body, roleHeader)
-                            if (token.shenzhenApiRejected) {
-                                return if (token.hasShenzhenWebSession()) requestWebSubjects(token, term, studentType)
+                            val denied = ShenzhenImportApi.forbidden(resp)
+                            if (denied || isJwAuthenticationExpired(resp)) {
+                                if (token.hasShenzhenWebSession()) return requestWebSubjects(token, term, studentType)
+                                return if (denied) DataState(DataState.STATE.NOT_AVAILABLE, ShenzhenImportApi.DENIED)
                                 else DataState(DataState.STATE.NOT_LOGGED_IN)
                             }
+                            if (resp.statusCode() >= 500) return DataState(DataState.STATE.FETCH_FAILED)
                             val jo = JsonUtils.getJsonObject(resp.body())
                             val list = extractYxkcList(jo)
                             if (list != null && list.length() > 0) {
@@ -417,7 +420,7 @@ internal class ShenzhenTimetableWebSource(
         val body = """{"xn":"${term.yearCode}","xq":"${term.termCode}","zc":"$week","type":"json"}"""
         suspend fun fetch(): Connection.Response {
             val response = checkedJsonPost(token, ShenzhenImportApi.WEEK, body, "06")
-            if (token.shenzhenApiRejected && isJwAuthenticationExpired(response)) {
+            if (isJwAuthenticationExpired(response)) {
                 throw ApiSessionExpired(forbidden = ShenzhenImportApi.forbidden(response))
             }
             return response

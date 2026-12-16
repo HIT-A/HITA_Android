@@ -33,6 +33,7 @@ class WeihaiEASWebSource internal constructor(
     private val classroomHostOverride: String? = null,
     private val termsHostOverride: String? = null,
     private val timetableHostOverride: String? = null,
+    private val loginHostOverride: String? = null,
 ) : AbstractEASWebSource(onCookiesUpdated) {
     constructor(onCookiesUpdated: ((EASToken) -> Unit)? = null) : this(null, onCookiesUpdated)
 
@@ -144,7 +145,7 @@ class WeihaiEASWebSource internal constructor(
 
         executor.execute {
             try {
-                val response = Jsoup.connect("${hostFor(token)}/reAuth")
+                val response = Jsoup.connect("${loginHostOverride?.trimEnd('/') ?: hostFor(token)}/reAuth")
                     .cookies(token.cookies)
                     .header("User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15")
                     .header("Accept", "application/json, text/javascript, */*; q=0.01")
@@ -155,6 +156,10 @@ class WeihaiEASWebSource internal constructor(
                     .execute()
                 val body = response.body()
                 val valid = response.statusCode() == 200 && body.contains("reAuth_success")
+                if (!valid && !isAuthExpiredResponse(response, body)) {
+                    result.postValue(DataState(DataState.STATE.FETCH_FAILED))
+                    return@execute
+                }
 
                 if (valid) {
                     token.cookies.putAll(response.cookies())
@@ -525,7 +530,11 @@ class WeihaiEASWebSource internal constructor(
 
                         checkCancelled?.invoke()
                         val body = response.body()
-                        if (isAuthExpiredResponse(response, body)) {
+                        // 威海空教室网关可能用 503 返回真实登录表单。普通维护页和 reAuth 探测仍按服务故障处理。
+                        val loginChallenge = response.statusCode() == 503 && Jsoup.parse(body).selectFirst(
+                            "form[action*=login] input[name=password], form[action*=authentication] input[name=mm]"
+                        ) != null
+                        if (loginChallenge || isAuthExpiredResponse(response, body)) {
                             LogUtils.w(
                                 "queryEmptyClassroom: auth expired, term=${term.getCode()} building=${building.id} weeks=$weekStart-$weekEnd status=${response.statusCode()}"
                             )
@@ -807,6 +816,7 @@ class WeihaiEASWebSource internal constructor(
 
 
     override fun isAuthExpiredResponse(response: Connection.Response, body: String): Boolean {
+        if (response.statusCode() >= 500) return false
         if (response.statusCode() == 401 || response.statusCode() == 403) return true
 
         if (body.contains("\"code\":\"reAuth_success\"", ignoreCase = true)

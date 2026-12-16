@@ -346,6 +346,27 @@ class ShenzhenTimetableContractTest {
     }
 
     @Test
+    fun deniedSubjectsDoNotScanParametersOrExpireAnUnrelatedSession() {
+        for (code in listOf(200, 403)) {
+            apiResponse = { json("""{"code":403}""", code) }
+            val token = apiToken()
+            assertEquals(DataState.STATE.NOT_AVAILABLE, awaitState { source.getSubjectsOfTerm(token, term) }.state)
+            assertTrue(!token.shenzhenApiRejected)
+        }
+        assertEquals(2, apiRequests.size)
+        assertTrue(webRequests.isEmpty())
+    }
+
+    @Test
+    fun automaticImportCannotRetryExpiredWeekWithCredentialsOrMoreWeekRequests() {
+        apiResponse = { json("{}", 401) }
+        val token = apiToken().apply { username = "test-user"; allowShenzhenApiRelogin = false }
+        assertEquals(DataState.STATE.NOT_LOGGED_IN, awaitState { source.getTimetableOfTerm(term, token) }.state)
+        assertEquals(1, apiRequests.size)
+        assertTrue(webRequests.isEmpty())
+    }
+
+    @Test
     fun rejectedSubjectRequestDoesNotLoopOverAllCandidateParameters() {
         apiResponse = { json("""{"code":401}""", 401) }
         val state = awaitState { source.getSubjectsOfTerm(apiToken(), term) }
