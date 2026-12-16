@@ -158,7 +158,8 @@ internal object WebLoginSuccessPolicy {
 
     private val challengeSegments = setOf(
         "auth", "authenticate", "captcha", "mfa", "reauth", "reauthcheck",
-        "secondauth", "sms", "verify", "verification", "otp",
+        "secondauth", "sms", "verify", "verification", "otp", "challenge",
+        "verify_code", "sms_code", "waiting_for_verification", "two_factor", "second_auth",
     )
 
     private fun hasChallengeSegment(value: String, includeLogin: Boolean = true): Boolean =

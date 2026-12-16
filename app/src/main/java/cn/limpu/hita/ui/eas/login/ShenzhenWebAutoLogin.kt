@@ -44,6 +44,8 @@ internal object ShenzhenWebAutoLogin {
         val normalizedType = normalizeStudentType(studentType)
         return """
             (function() {
+              ${ShenzhenWebHandoff.interactionVisible}
+              if (interactionVisible()) return JSON.stringify({clicked:false,requiresInteraction:true});
               function normalized(value) {
                 return String(value || '').replace(/\s+/g, '');
               }

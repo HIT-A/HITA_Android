@@ -2282,4 +2282,5 @@
     <string name="atrust_login_error_timeout">认证超时，请重试。</string>
     <string name="atrust_login_error_failed">通道认证失败，请重试或检查网络。</string>
     <string name="atrust_login_error_retry">重试</string>
+    <string name="eas_return_to_academic">返回教务</string>
 </resources>

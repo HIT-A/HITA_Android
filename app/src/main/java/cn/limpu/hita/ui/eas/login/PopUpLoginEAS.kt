@@ -185,9 +185,9 @@ class PopUpLoginEAS : BottomSheetDialogFragment() {
                                 ) && isUserAgreementAccepted()
                             ) {
                                 autoLaunchTriggered = true
-                                silentWebLoginTried = true
-                                LogUtils.d("auto launch silent web login for session recovery campus=$campus")
-                                launchCampusWebLogin(campus, silentMode = true, webViewLauncher)
+                                // 深圳直接显示同一个登录窗口，避免静默窗口超时销毁正在进行的验证。
+                                silentWebLoginTried = campus != EASToken.Campus.SHENZHEN
+                                launchCampusWebLogin(campus, silentMode = silentWebLoginTried, webViewLauncher)
                             }
                         },
                         onSuccess = {
@@ -258,7 +258,6 @@ class PopUpLoginEAS : BottomSheetDialogFragment() {
             if (autoLaunchWebLogin && silentWebLoginTried && campus in setOf(
                     EASToken.Campus.BENBU,
                     EASToken.Campus.WEIHAI,
-                    EASToken.Campus.SHENZHEN
                 )
             ) {
                 LogUtils.i("silent session recovery needs interaction; opening visible login")

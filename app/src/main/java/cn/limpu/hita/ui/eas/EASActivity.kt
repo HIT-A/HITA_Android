@@ -134,8 +134,8 @@ abstract class EASActivity<T : EASViewModel, V : ViewBinding> : HiltBaseActivity
     protected fun recoverAcademicSession(state: DataState<*>) {
         if (!state.requiresAcademicLogin()) return
         easRepository.markSessionExpired()
-        // Shenzhen API requests own their renewal. An expired API must not start a portal challenge.
-        if (supportsShenzhenApiLogin && easRepository.getEasToken().campus == EASToken.Campus.SHENZHEN) return
+        // 深圳 API 自行续期。网页验证码需要用户交互，只由页面的重登录入口打开。
+        if (easRepository.getEasToken().campus == EASToken.Campus.SHENZHEN) return
         if (silentLoginAttempted || waitingForWebLogin || verifyingWebSession ||
             easRepository.cacheOwnerKey() == null ||
             !getSharedPreferences("user_agreement", MODE_PRIVATE).getBoolean("accepted", false)
