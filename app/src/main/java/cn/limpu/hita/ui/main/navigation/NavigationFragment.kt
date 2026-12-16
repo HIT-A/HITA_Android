@@ -103,6 +103,8 @@ import com.limpu.hitauser.data.repository.LocalUserRepository
 import com.limpu.hitauser.util.ImageUtils
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
+import cn.limpu.hita.ui.eas.catalog.CourseCatalogMode
+import cn.limpu.hita.ui.eas.catalog.courseCatalogMode
 
 @AndroidEntryPoint
 class NavigationFragment : androidx.fragment.app.Fragment() {
@@ -653,17 +655,15 @@ private fun NavigationScreen(
                 } else "",
                 onClick = onCreditStats
             )
-            NavigationRow(
-                icon = R.drawable.ic_baseline_search_24,
-                title = if (easToken.campus == EASToken.Campus.WEIHAI &&
-                    easToken.stutype == EASToken.TYPE.GRAD
-                ) stringResource(R.string.graduate_catalog_entry_title) else "深圳课程浏览",
-                subtitle = if (easToken.campus == EASToken.Campus.WEIHAI &&
-                    easToken.stutype == EASToken.TYPE.GRAD
-                ) stringResource(R.string.graduate_catalog_entry_subtitle)
-                else "教务选课池 · 全校课表（需 Web 登录）",
-                onClick = onCourseCatalog
-            )
+            easToken.courseCatalogMode()?.let { mode ->
+                val graduate = mode == CourseCatalogMode.WEIHAI_GRADUATE
+                NavigationRow(
+                    icon = R.drawable.ic_baseline_search_24,
+                    title = stringResource(if (graduate) R.string.graduate_catalog_entry_title else R.string.shenzhen_course_catalog_title),
+                    subtitle = stringResource(if (graduate) R.string.graduate_catalog_entry_subtitle else R.string.shenzhen_course_catalog_subtitle),
+                    onClick = onCourseCatalog
+                )
+            }
         }
         NavigationGroup(title = stringResource(R.string.navi_course_resource_title)) {
             NavigationRow(icon = R.drawable.ic_baseline_search_24, title = stringResource(R.string.navi_course_lookup), subtitle = stringResource(R.string.navi_course_lookup_sub), onClick = onCourseLookup)

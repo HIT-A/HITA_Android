@@ -8,10 +8,8 @@ import android.os.Bundle
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
-import android.webkit.WebViewClient
 import android.webkit.WebResourceResponse
 import java.io.ByteArrayInputStream
-import androidx.activity.compose.setContent
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.app.AppCompatDelegate
 import android.graphics.Typeface
@@ -38,7 +36,6 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.viewinterop.AndroidView
 import cn.limpu.hita.R
 import cn.limpu.hita.data.repository.EASRepository
 import cn.limpu.hita.ui.main.MainTab
@@ -49,6 +46,19 @@ import cn.limpu.hita.ui.design.HitaTheme
 import com.limpu.style.ThemeTools
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
+import android.content.Context
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
+import cn.limpu.hita.data.source.web.notice.CampusNoticeArticleParser
+import cn.limpu.hita.ui.main.blog.ArticleSection
+import cn.limpu.hita.ui.main.blog.installArticleBack
+import cn.limpu.hita.ui.main.blog.openArticleInBrowser
+import cn.limpu.hita.ui.main.blog.rememberArticleLauncher
+import cn.limpu.hita.ui.main.blog.ArticleWebView
+import cn.limpu.hita.ui.main.blog.ArticleWebViewClient
+import androidx.compose.ui.platform.ComposeView
+import cn.limpu.hita.ui.main.blog.returnFromArticle
 
 @AndroidEntryPoint
 class BlogReaderActivity : AppCompatActivity() {
@@ -64,47 +74,43 @@ class BlogReaderActivity : AppCompatActivity() {
         }
         AppCompatDelegate.setDefaultNightMode(mode)
         super.onCreate(savedInstanceState)
+        installArticleBack(ArticleSection.BLOG)
         if (!MainTab.showsBlog(easRepository.getEasToken())) {
-            finish()
+            returnFromArticle(ArticleSection.BLOG)
             return
         }
 
         val guid = intent.getStringExtra(EXTRA_GUID).orEmpty()
         if (guid.isBlank()) {
-            finish()
+            returnFromArticle(ArticleSection.BLOG)
             return
         }
 
-        setContent {
+        // A restored AppCompat window may have no android.R.id.content yet.
+        // Install our own view without probing the previous window's content.
+        val reader = ComposeView(this)
+        reader.setContent {
             HitaComposeTheme {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator()
                 }
             }
         }
+        setContentView(reader)
 
         blogRepository.loadArticle(guid) { article ->
             runOnUiThread {
                 if (isFinishing || isDestroyed) return@runOnUiThread
-                if (article == null) {
-                    finish()
-                    return@runOnUiThread
-                }
-                blogRepository.markArticleRead(article.guid)
-                setContent {
+                if (article != null) blogRepository.markArticleRead(article.guid)
+                reader.setContent {
                     HitaComposeTheme {
+                        val launch = rememberArticleLauncher()
                         BlogReaderScreen(
                             article = article,
+                            originalUrl = intent.getStringExtra(EXTRA_URL).orEmpty(),
                             onBack = { onBackPressedDispatcher.onBackPressed() },
-                            onOpenInternal = { next ->
-                                startActivity(
-                                    Intent(this, BlogReaderActivity::class.java)
-                                        .putExtra(EXTRA_GUID, next.guid)
-                                )
-                            },
-                            onOpenExternal = { url ->
-                                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-                            },
+                            onOpenInternal = { next -> launch(intentFor(this@BlogReaderActivity, next)) },
+                            onOpenExternal = { openArticleInBrowser(it) },
                             findInternal = { url -> blogRepository.findByLink(url) },
                         )
                     }
@@ -115,13 +121,20 @@ class BlogReaderActivity : AppCompatActivity() {
 
     companion object {
         const val EXTRA_GUID = "guid"
+        private const val EXTRA_URL = "blog.original.url"
+
+        internal fun intentFor(context: Context, article: BlogArticle) =
+            Intent(context, BlogReaderActivity::class.java)
+                .putExtra(EXTRA_GUID, article.guid)
+                .putExtra(EXTRA_URL, article.link)
     }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun BlogReaderScreen(
-    article: BlogArticle,
+internal fun BlogReaderScreen(
+    article: BlogArticle?,
+    originalUrl: String,
     onBack: () -> Unit,
     onOpenInternal: (BlogArticle) -> Unit,
     onOpenExternal: (String) -> Unit,
@@ -134,17 +147,11 @@ private fun BlogReaderScreen(
     val muted = MaterialTheme.colorScheme.onSurfaceVariant.toArgb()
     val codeBackground = MaterialTheme.colorScheme.surfaceVariant.toArgb()
     val tableBorder = MaterialTheme.colorScheme.outline.toArgb()
-    val html = remember(article.guid, isDark, background, onBackground, link, muted, codeBackground, tableBorder) {
-        BlogHtmlRenderer.wrap(
-            article = article,
-            isDark = isDark,
-            background = background,
-            onBackground = onBackground,
-            link = link,
-            muted = muted,
-            codeBackground = codeBackground,
-            tableBorder = tableBorder,
-        )
+    val original = article?.link ?: originalUrl
+    val html = remember(article, isDark, background, onBackground, link, muted, codeBackground, tableBorder) {
+        article?.takeIf { it.htmlContent.isNotBlank() }?.let {
+            BlogHtmlRenderer.wrap(it, isDark, background, onBackground, link, muted, codeBackground, tableBorder)
+        }
     }
 
     Column(
@@ -155,7 +162,8 @@ private fun BlogReaderScreen(
         TopAppBar(
             title = {
                 Text(
-                    text = article.title,
+                    text = article?.title ?: stringResource(R.string.title_blog),
+                    overflow = TextOverflow.Ellipsis,
                     color = MaterialTheme.colorScheme.onSurface,
                     fontFamily = rememberLxgwFontFamily(),
                     maxLines = 1,
@@ -165,10 +173,17 @@ private fun BlogReaderScreen(
                 IconButton(onClick = onBack) {
                     Icon(
                         painter = painterResource(R.drawable.ic_baseline_keyboard_arrow_right_24),
-                        contentDescription = null,
+                        contentDescription = stringResource(R.string.campus_notice_reader_back),
                         tint = MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier.rotate(180f),
                     )
+                }
+            },
+            actions = {
+                if (CampusNoticeArticleParser.isWebLink(original)) {
+                    TextButton(onClick = { onOpenExternal(original) }) {
+                        Text(stringResource(R.string.campus_notice_reader_open_original))
+                    }
                 }
             },
             colors = TopAppBarDefaults.topAppBarColors(
@@ -176,7 +191,12 @@ private fun BlogReaderScreen(
             ),
         )
         Box(modifier = Modifier.fillMaxSize()) {
-            BlogContentWebView(
+            if (html == null) {
+                Text(
+                    text = stringResource(R.string.blog_article_missing),
+                    modifier = Modifier.align(Alignment.Center),
+                )
+            } else BlogContentWebView(
                 html = html,
                 findInternal = findInternal,
                 onOpenInternal = onOpenInternal,
@@ -194,9 +214,9 @@ private fun BlogContentWebView(
     onOpenInternal: (BlogArticle) -> Unit,
     onOpenExternal: (String) -> Unit,
 ) {
-    AndroidView(
+    ArticleWebView(
         modifier = Modifier.fillMaxSize(),
-        factory = { context ->
+        factory = { context, onGone ->
             WebView(context).apply {
                 setBackgroundColor(AndroidColor.TRANSPARENT)
                 settings.apply {
@@ -212,7 +232,7 @@ private fun BlogContentWebView(
                     allowUniversalAccessFromFileURLs = false
                     defaultTextEncodingName = "utf-8"
                 }
-                webViewClient = object : WebViewClient() {
+                webViewClient = object : ArticleWebViewClient(onGone) {
                     override fun shouldInterceptRequest(
                         view: WebView?,
                         request: WebResourceRequest?,
@@ -229,7 +249,8 @@ private fun BlogContentWebView(
                         view: WebView?,
                         request: WebResourceRequest?,
                     ): Boolean {
-                        return handleUrl(request?.url?.toString().orEmpty())
+                        if (request?.isForMainFrame != true || !request.hasGesture()) return true
+                        return handleUrl(request.url.toString())
                     }
 
                     @Deprecated("Deprecated in Java")

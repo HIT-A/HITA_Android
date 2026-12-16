@@ -17,6 +17,7 @@ import javax.inject.Inject
 
 import androidx.activity.viewModels
 import dagger.hilt.android.AndroidEntryPoint
+import androidx.lifecycle.Lifecycle
 
 abstract class EASActivity<T : EASViewModel, V : ViewBinding> : HiltBaseActivity<V>() {
 
@@ -34,6 +35,7 @@ abstract class EASActivity<T : EASViewModel, V : ViewBinding> : HiltBaseActivity
     protected abstract val viewModel: T
     private val sessionRecovery = EasSessionRecoveryState()
     private var waitingForWebLogin = false
+    private var returningFromWebLogin = false
     private val verifyingWebSession get() = viewModel.verifyingWebSession
     private var silentLoginAttempted = false
 
@@ -65,7 +67,8 @@ abstract class EASActivity<T : EASViewModel, V : ViewBinding> : HiltBaseActivity
     protected open val autoLaunchWebLoginForSessionRecovery: Boolean = true
 
     override fun onStart() {
-        val recoveringOnEntry = sessionRecovery.isRecovering || verifyingWebSession
+        val recoveringOnEntry = sessionRecovery.isRecovering || verifyingWebSession || returningFromWebLogin
+        returningFromWebLogin = false
         super.onStart()
         // The login result owns the retry when returning from the authentication WebView.
         if (recoveringOnEntry || sessionRecovery.isRecovering ||
@@ -158,6 +161,8 @@ abstract class EASActivity<T : EASViewModel, V : ViewBinding> : HiltBaseActivity
         silent: Boolean = false,
     ) {
         if (waitingForWebLogin || verifyingWebSession || sessionRecovery.isRecovering) return
+        // A manual login also spends the silent attempt. Cancel must never open a second WebView.
+        silentLoginAttempted = true
         waitingForWebLogin = true
         val intent = Intent(this, WebViewLoginActivity::class.java).apply {
             putExtra(WebViewLoginActivity.EXTRA_SILENT_MODE, silent)
@@ -230,6 +235,8 @@ abstract class EASActivity<T : EASViewModel, V : ViewBinding> : HiltBaseActivity
 
         if (requestCode == REQUEST_CODE_DIRECT_WEB_LOGIN) {
             waitingForWebLogin = false
+            // A result can arrive before onStart. Only a verified session should retry the query.
+            returningFromWebLogin = !lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
             if (resultCode != Activity.RESULT_OK || data == null) return
             if (verifyingWebSession) return
             val cookiesJson = data.getStringExtra("cookies") ?: return

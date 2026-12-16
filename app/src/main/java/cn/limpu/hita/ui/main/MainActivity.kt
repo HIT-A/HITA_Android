@@ -64,6 +64,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import javax.inject.Inject
+import cn.limpu.hita.ui.main.blog.articleSection
 
 @AndroidEntryPoint
 class MainActivity : HiltBaseActivity<MainViewBinding>(),
@@ -167,7 +168,10 @@ class MainActivity : HiltBaseActivity<MainViewBinding>(),
     }
 
     override fun initViews() {
-        viewModel.initialize(savedState?.getString(STATE_SELECTED_TAB_NAME), savedState?.getInt(STATE_SELECTED_TAB) ?: 0)
+        // The restoration hint only selects an already visible tab. Never override saved navigation.
+        val requestedTab = savedState?.getString(STATE_SELECTED_TAB_NAME)
+            ?: if (savedState == null && intent.articleSection() != null) MainTab.BLOG.name else null
+        viewModel.initialize(requestedTab, savedState?.getInt(STATE_SELECTED_TAB) ?: 0)
         hostId = viewModel.attachHost()
         tabHost = MainTabHost(supportFragmentManager, savedState, factory = { tab ->
             when (tab) {

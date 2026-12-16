@@ -90,6 +90,8 @@ import com.limpu.style.widgets.PopUpCheckableList
 import com.limpu.style.widgets.PopUpFloatPicker
 import dagger.hilt.android.AndroidEntryPoint
 import java.util.Locale
+import cn.limpu.hita.ui.eas.AcademicReloginButton
+import androidx.compose.ui.text.style.TextOverflow
 
 @AndroidEntryPoint
 class CreditStatsActivity : EASActivity<CreditStatsViewModel, ComposeViewBinding>() {
@@ -111,9 +113,7 @@ class CreditStatsActivity : EASActivity<CreditStatsViewModel, ComposeViewBinding
     override fun initViews() {
         super.initViews()
         UsageAnalyticsClient.record(UsageAnalyticsEvent.CREDIT_SUMMARY_VIEWED)
-        viewModel.termsLiveData.observe(this) {
-            if (viewModel.selectedTermLiveData.value == null) recoverAcademicSession(it)
-        }
+        viewModel.termsLiveData.observe(this, ::recoverAcademicSession)
         viewModel.shenzhenProgress.observe(this) { recoverAcademicSession(it) }
         (binding.root as ComposeView).setContent {
             val session by easRepository.querySessions.collectAsState()
@@ -293,7 +293,7 @@ private fun ShenzhenCreditProgressScreen(
         TopAppBar(
             title = {
                 Column {
-                    Text("培养方案完成度")
+                    Text("培养方案完成度", maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Row(
                         modifier = Modifier.clickable(enabled = !termsState?.data.isNullOrEmpty(), onClick = onPickTerm),
                         verticalAlignment = Alignment.CenterVertically
@@ -302,6 +302,8 @@ private fun ShenzhenCreditProgressScreen(
                             selectedTerm?.let(TermNameFormatter::fullTermName)
                                 ?: progress?.currentTerm?.takeIf(String::isNotBlank)?.let(::formatOfficialTerm)
                                 ?: "选择学期",
+                            maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Normal
@@ -326,6 +328,7 @@ private fun ShenzhenCreditProgressScreen(
                 }
             },
             actions = {
+                AcademicReloginButton(onLogin)
                 IconButton(onClick = onRetry) {
                     Icon(
                         painterResource(R.drawable.ic_baseline_settings_backup_restore_24),
@@ -339,14 +342,14 @@ private fun ShenzhenCreditProgressScreen(
         )
 
         val activeState = if (selectedTerm == null) termsState else state
-        val refreshFailure = academicRefreshFailure(activeState)
-        if (refreshFailure != null) AcademicRefreshFeedback(refreshFailure, onRetry, onLogin)
+        val refreshFailure = academicRefreshFailure(state, termsState)
+        if (refreshFailure != null) AcademicRefreshFeedback(refreshFailure, onRetry, onRelogin = null)
 
         when {
+            refreshFailure != null && progress == null -> Unit
             activeState.isAcademicLoading() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 CircularProgressIndicator()
             }
-            refreshFailure != null && progress == null -> Unit
             activeState?.state != DataState.STATE.SUCCESS -> AcademicLoadFeedback(
                 activeState?.message ?: stringResource(
                     if (selectedTerm == null) R.string.academic_terms_failed else R.string.academic_credit_failed

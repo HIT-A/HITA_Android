@@ -11,6 +11,7 @@ import com.limpu.component.data.DataState
 import com.limpu.component.data.Trigger
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
+import cn.limpu.hita.ui.eas.withAcademicLoading
 
 @HiltViewModel
 class ShenzhenTrainingPlanViewModel @Inject constructor(
@@ -18,12 +19,13 @@ class ShenzhenTrainingPlanViewModel @Inject constructor(
 ) : EASViewModel(easRepo) {
     private val planRefresh = MutableLiveData<Trigger>()
     val plans: LiveData<DataState<List<ShenzhenTrainingPlan>>> = planRefresh.switchMap {
-        easRepo.getShenzhenTrainingPlans()
+        easRepo.getShenzhenTrainingPlans().withAcademicLoading()
     }
 
-    val selectedPlan = MutableLiveData<ShenzhenTrainingPlan>()
+    val selectedPlan = MutableLiveData<ShenzhenTrainingPlan?>()
     val detail: LiveData<DataState<ShenzhenTrainingPlanDetail>> = selectedPlan.switchMap {
-        easRepo.getShenzhenTrainingPlanCourses(it)
+        if (it == null) MutableLiveData(DataState(DataState.STATE.NOTHING))
+        else easRepo.getShenzhenTrainingPlanCourses(it).withAcademicLoading()
     }
 
     fun refreshPlans() {
@@ -32,16 +34,12 @@ class ShenzhenTrainingPlanViewModel @Inject constructor(
 
     fun reconcilePlans(values: List<ShenzhenTrainingPlan>) {
         val selected = selectedPlan.value
-        selectPlan(values.firstOrNull { it.id == selected?.id } ?: values.firstOrNull() ?: return)
+        val next = values.firstOrNull { it.id == selected?.id } ?: values.firstOrNull()
+        selectedPlan.value = next
     }
 
     fun selectPlan(plan: ShenzhenTrainingPlan) {
         selectedPlan.value = plan
-    }
-
-    fun retryPlans(): Boolean {
-        planRefresh.value = Trigger.actioning
-        return true
     }
 
     fun retryDetail(): Boolean {

@@ -80,6 +80,7 @@ import cn.limpu.hita.utils.formatCredits
 import com.limpu.style.widgets.PopUpCheckableList
 import dagger.hilt.android.AndroidEntryPoint
 import java.util.Locale
+import cn.limpu.hita.ui.eas.AcademicReloginButton
 
 @AndroidEntryPoint
 class ScoreInquiryActivity :
@@ -296,6 +297,7 @@ private fun ScoreInquiryScreen(
                 }
             },
             actions = {
+                AcademicReloginButton(onRelogin)
                 IconButton(onClick = onRefresh) {
                     if (isRefreshing) {
                         CircularProgressIndicator(
@@ -330,7 +332,7 @@ private fun ScoreInquiryScreen(
                 contentPadding = PaddingValues(bottom = tokens.spacing.xl)
             ) {
                 if (refreshFailure != null && !isRefreshing) {
-                    item { AcademicRefreshFeedback(refreshFailure, onRefresh, onRelogin) }
+                    item { AcademicRefreshFeedback(refreshFailure, onRefresh, onRelogin = null) }
                 }
                 item {
                     ScoreSummaryCard(summary = summary, localEstimate = localEstimate)

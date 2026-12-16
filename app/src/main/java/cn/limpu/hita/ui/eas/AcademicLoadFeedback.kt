@@ -32,6 +32,14 @@ internal fun <T> LiveData<DataState<T>>.withAcademicLoading(): LiveData<DataStat
         result.addSource(this) { result.value = it }
     }
 
+/** Always reachable, including when a server reports a generic error instead of an expiry. */
+@Composable
+internal fun AcademicReloginButton(onRelogin: () -> Unit) {
+    TextButton(onClick = onRelogin) {
+        Text(stringResource(R.string.eas_relogin_entry), maxLines = 1)
+    }
+}
+
 @Composable
 internal fun AcademicLoadFeedback(
     message: String,

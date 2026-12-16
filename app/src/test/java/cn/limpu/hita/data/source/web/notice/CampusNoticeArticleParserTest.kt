@@ -1,5 +1,6 @@
 package cn.limpu.hita.data.source.web.notice
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -78,7 +79,7 @@ class CampusNoticeArticleParserTest {
         val file = "https://today.hitwh.edu.cn/_upload/article/files/abc.pdf"
         assertTrue(file in html && "附件名单.pdf" in html)
         assertFalse("icon_pdf" in html)
-        org.junit.Assert.assertEquals("附件名单.pdf", CampusNoticeArticleParser.fileName(file, "附件名单.pdf"))
+        assertEquals("附件名单.pdf", CampusNoticeArticleParser.fileName(file, "附件名单.pdf"))
     }
 
     @Test fun unsafeOrUnrelatedLinksCannotReceiveSchoolFileRequests() {
@@ -91,7 +92,35 @@ class CampusNoticeArticleParserTest {
         assertNull(CampusNoticeArticleParser.fileName("$school/help", "首页"))
         val name = checkNotNull(CampusNoticeArticleParser.fileName("$school/name.pdf", "../路径/简章.pdf"))
         assertFalse(name.contains('/') || name.startsWith('.'))
-        org.junit.Assert.assertEquals("说明.docx", CampusNoticeArticleParser.fileName("$school/说明.docx?t=1", "点击下载"))
+        assertEquals("说明.docx", CampusNoticeArticleParser.fileName("$school/说明.docx?t=1", "点击下载"))
+    }
+
+    @Test fun preservesTableHeadersSpansAndAttachmentsAcrossCampusTemplates() {
+        val table = """
+            <table style="width:1200px" onclick="bad()"><caption>参赛公示</caption>
+              <thead><tr><th scope="col">学部</th><th>姓名</th><th>参赛课程名称</th><th>赛道</th></tr></thead>
+              <tbody><tr><td rowspan="2">信息学部</td><td>张同学</td><td><p>操作系统</p></td><td>1-9赛道</td></tr>
+              <tr><td>李同学</td><td colspan="2"><a href="/files/list.xlsx">名单.xlsx</a></td></tr></tbody>
+              <tfoot><tr><td colspan="4"><script>bad()</script>共两项</td></tr></tfoot>
+            </table>
+        """.trimIndent()
+        for ((domain, wrapper) in listOf(
+            "info.hitsz.edu.cn" to "id=vsb_content_2",
+            "today.hit.edu.cn" to "class=field--name-body",
+            "today.hitwh.edu.cn" to "class=wp_articlecontent",
+        )) {
+            val html = checkNotNull(CampusNoticeArticleParser.parse(
+                "<div $wrapper>通知正文$table<p>备注</p></div>", "https://$domain/",
+            ))
+            assertFalse("bad()" in html || "1200px" in html)
+            val doc = org.jsoup.Jsoup.parseBodyFragment(html)
+            assertEquals("参赛公示", doc.select("table > caption").text())
+            assertEquals(listOf("学部", "姓名", "参赛课程名称", "赛道"), doc.select("thead th").eachText())
+            assertEquals("2", doc.select("tbody td").attr("rowspan"))
+            assertEquals("4", doc.select("tfoot td").attr("colspan"))
+            assertEquals("https://$domain/files/list.xlsx", doc.select("td a").attr("href"))
+            assertTrue(doc.text().endsWith("共两项 备注"))
+        }
     }
 
     @Test fun refusesLoginAndSiteShellPagesWithoutArticleBody() {
