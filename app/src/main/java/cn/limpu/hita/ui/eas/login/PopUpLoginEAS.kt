@@ -55,7 +55,6 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.lifecycle.Observer
 import androidx.fragment.app.viewModels
 import com.google.android.material.bottomsheet.BottomSheetDialogFragment
 import com.limpu.component.data.DataState
@@ -211,6 +210,12 @@ class PopUpLoginEAS : BottomSheetDialogFragment() {
         }
     }
 
+    override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
+        super.onViewCreated(view, savedInstanceState)
+        loginInProgress = pendingWebViewCampus != null || viewModel.verifyingWebSession
+        observePendingWebSession()
+    }
+
     private fun performLogin(
         campus: EASToken.Campus,
         username: String,
@@ -230,7 +235,7 @@ class PopUpLoginEAS : BottomSheetDialogFragment() {
         silentMode: Boolean,
         launcher: androidx.activity.result.ActivityResultLauncher<Intent>
     ) {
-        if (pendingWebViewCampus != null) return
+        if (pendingWebViewCampus != null || viewModel.verifyingWebSession) return
         pendingWebViewCampus = campus
         loginInProgress = true
         launcher.launch(
@@ -316,30 +321,31 @@ class PopUpLoginEAS : BottomSheetDialogFragment() {
         webBaseUrl: String?,
     ) {
         val cookiesJson = JSONObject(cookiesMap as Map<*, *>).toString()
-        val loginSource = viewModel.easRepo.loginWithWebSession(
-            cookiesJson, webBaseUrl, electronicExpToken, campus, selectedStudentType,
-        )
-        val observer = object : Observer<DataState<Boolean>> {
-            override fun onChanged(value: DataState<Boolean>) {
-                val state = value
-                if (state.state == DataState.STATE.NOTHING) return
-                loginSource.removeObserver(this)
-                loginInProgress = false
-                if (state.state == DataState.STATE.SUCCESS && state.data == true) {
-                    deliverSuccess()
-                } else {
-                    LogUtils.e("WebView cookie login failed: state=${state.state} message=${state.message}")
-                    Toast.makeText(
-                        requireContext(),
-                        state.message ?: "登录验证失败",
-                        Toast.LENGTH_SHORT
-                    ).show()
-                    deliverFailure()
+        val studentType = selectedStudentType
+        viewModel.verifyWebSession {
+            viewModel.easRepo.loginWithWebSession(
+                cookiesJson, webBaseUrl, electronicExpToken, campus, studentType,
+            )
+        }
+    }
+
+    private fun observePendingWebSession() {
+        viewModel.observeWebSession(viewLifecycleOwner) { state ->
+            loginInProgress = false
+            if (state.state == DataState.STATE.SUCCESS && state.data == true) {
+                deliverSuccess()
+                // 重建后的 Fragment 可能已没有原宿主的回调。
+                if (onResponseListener == null) {
+                    viewModel.easRepo.onEasReloginSuccess()
                     dismissAllowingStateLoss()
                 }
+            } else {
+                LogUtils.e("WebView cookie login failed: state=${state.state}")
+                Toast.makeText(requireContext(), state.message ?: "登录验证失败", Toast.LENGTH_SHORT).show()
+                deliverFailure()
+                dismissAllowingStateLoss()
             }
         }
-        loginSource.observe(this, observer)
     }
 
     private fun deliverSuccess() {
@@ -358,7 +364,7 @@ class PopUpLoginEAS : BottomSheetDialogFragment() {
      */
     override fun onDismiss(dialog: DialogInterface) {
         super.onDismiss(dialog)
-        if (!resultDelivered) {
+        if (!resultDelivered && activity?.isChangingConfigurations != true) {
             LogUtils.d("session expired sheet dismissed without result; treat as postpone")
             onResponseListener?.onCancelled(this)
         }

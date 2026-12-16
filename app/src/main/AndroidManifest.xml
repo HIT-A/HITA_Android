@@ -233,6 +233,7 @@
         <activity android:name=".ui.eas.training.ShenzhenTrainingPlanActivity" />
         <activity
             android:name=".ui.eas.login.WebViewLoginActivity"
+            android:configChanges="keyboardHidden|orientation|screenLayout|screenSize|smallestScreenSize"
             android:theme="@style/Theme.HITA.WebViewLogin" />
         <activity
             android:name=".ui.notice.InfoPortalLoginActivity"
