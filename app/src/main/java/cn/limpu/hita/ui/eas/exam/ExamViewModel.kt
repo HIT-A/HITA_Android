@@ -242,8 +242,10 @@ class ExamViewModel internal constructor(
 
     /** 先显示这个学期的快照；没有落盘快照时保留同一学期的内存结果。 */
     private fun seedFromCache(term: TermItem) {
-        val ownerKey = easRepo.cacheOwnerKey() ?: return
+        if (!termSession.isCurrent()) return
+        val ownerKey = termSession.ownerKey ?: return
         val cached = examCacheStore.read(ownerKey, term.id) ?: return
+        if (!termSession.isCurrent()) return
         lastRemoteExams = cached.exams
         lastRemoteFetchedAtMillis = cached.cachedAtMillis
     }
