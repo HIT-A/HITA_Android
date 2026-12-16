@@ -39,7 +39,10 @@ import cn.limpu.hita.data.model.timetable.share.FriendTimetableEntity
 import cn.limpu.hita.feature.timetableshare.protocol.*
 import cn.limpu.hita.ui.design.HitaComposeTheme
 import cn.limpu.hita.ui.eas.catalog.CoursePlanPreviewContent
+import cn.limpu.hita.ui.main.timetable.panel.FragmentTimetablePanel
 import cn.limpu.hita.ui.subject.SubjectActivity
+import com.google.android.material.bottomsheet.BottomSheetBehavior
+import com.google.android.material.bottomsheet.BottomSheetDialog
 import cn.limpu.hita.ui.timetable.friend.FriendDetailState
 import cn.limpu.hita.ui.timetable.friend.FriendTimetableDetailScreen
 import com.limpu.component.data.DataState
@@ -64,6 +67,46 @@ class TimetableComponentInstrumentedTest {
     private val zone = ZoneId.of("Asia/Shanghai")
     private val monday = ZonedDateTime.of(2026, 10, 12, 0, 0, 0, 0, zone).toInstant().toEpochMilli()
     private val schedule = listOf(period(8, 0, 8, 45), period(9, 0, 9, 45), period(10, 0, 10, 45))
+
+    @Test fun settingsSheetScrollsItsContentBeforeCollapsing() = host { scenario ->
+        val panel = FragmentTimetablePanel()
+        lateinit var sheet: View
+        lateinit var behavior: BottomSheetBehavior<*>
+        scenario.onActivity { activity ->
+            panel.showNow(activity.supportFragmentManager, "display-settings")
+            val dialog = panel.requireDialog() as BottomSheetDialog
+            sheet = requireNotNull(dialog.findViewById(com.google.android.material.R.id.design_bottom_sheet))
+            // Bound the viewport so the settings scroll on tall devices as well.
+            sheet.layoutParams = sheet.layoutParams.apply {
+                height = (activity.resources.displayMetrics.heightPixels * .68f).toInt()
+            }
+            behavior = dialog.behavior
+            behavior.state = BottomSheetBehavior.STATE_EXPANDED
+        }
+        val bounds = Rect()
+        waitUntil {
+            behavior.state == BottomSheetBehavior.STATE_EXPANDED &&
+                sheet.getGlobalVisibleRect(bounds) && findText("显示设置") != null
+        }
+        val top = sheet.top
+        val x = bounds.left + bounds.width() * .07f
+        val upper = bounds.top + bounds.height() * .26f
+        val lower = bounds.top + bounds.height() * .76f
+        drag(x, lower, x, upper)
+        waitUntil({ "Settings content did not scroll" }) { findText("显示设置") == null }
+        // A short downward pull away from the top must scroll the list, not the sheet.
+        drag(x, upper, x, upper + bounds.height() * .06f)
+        scenario.onActivity {
+            assertEquals(BottomSheetBehavior.STATE_EXPANDED, behavior.state)
+            assertEquals(top, sheet.top)
+        }
+        if (findText("显示设置") == null) drag(x, upper, x, lower)
+        waitUntil { findText("显示设置") != null }
+        drag(x, upper, x, lower)
+        waitUntil({ "Sheet did not move down after the list returned to the top" }) {
+            !sheet.isAttachedToWindow || sheet.top > top
+        }
+    }
 
     @Test fun cachedWeekRendersLateCardsAfterScrolling() = host { scenario ->
         val events = listOf(event("early", "Morning class", 8), event("late", "Late class", 22))
