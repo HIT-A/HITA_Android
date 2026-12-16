@@ -39,6 +39,8 @@ import cn.limpu.hita.data.model.timetable.share.FriendTimetableEntity
 import cn.limpu.hita.feature.timetableshare.protocol.*
 import cn.limpu.hita.ui.design.HitaComposeTheme
 import cn.limpu.hita.ui.eas.catalog.CoursePlanPreviewContent
+import cn.limpu.hita.ui.event.add.AddEventViewModel
+import cn.limpu.hita.ui.event.add.PopupAddEvent
 import cn.limpu.hita.ui.main.timetable.panel.FragmentTimetablePanel
 import cn.limpu.hita.ui.subject.SubjectActivity
 import com.google.android.material.bottomsheet.BottomSheetBehavior
@@ -67,6 +69,58 @@ class TimetableComponentInstrumentedTest {
     private val zone = ZoneId.of("Asia/Shanghai")
     private val monday = ZonedDateTime.of(2026, 10, 12, 0, 0, 0, 0, zone).toInstant().toEpochMilli()
     private val schedule = listOf(period(8, 0, 8, 45), period(9, 0, 9, 45), period(10, 0, 10, 45))
+
+    @Test fun outsideTapOnAddEventRespectsUnsavedChangesAndSaving() = host { scenario ->
+        fun openEditor(): PopupAddEvent {
+            val editor = PopupAddEvent().setInitTimetable(Timetable()).setInitTime(1, 1, schedule.first())
+            scenario.onActivity { activity ->
+                editor.showNow(activity.supportFragmentManager, "add-event")
+                val dialog = editor.requireDialog() as BottomSheetDialog
+                dialog.behavior.peekHeight = activity.resources.displayMetrics.heightPixels / 2
+                dialog.behavior.state = BottomSheetBehavior.STATE_COLLAPSED
+            }
+            return editor
+        }
+
+        fun tapOutside(editor: PopupAddEvent) {
+            val bounds = Rect()
+            waitUntil {
+                scenario.onActivity {
+                    val sheet = editor.requireDialog().findViewById<View>(com.google.android.material.R.id.design_bottom_sheet)
+                    sheet?.getGlobalVisibleRect(bounds)
+                }
+                bounds.top > 100
+            }
+            val now = SystemClock.uptimeMillis()
+            touch(now, now, MotionEvent.ACTION_DOWN, bounds.exactCenterX(), bounds.top * .6f)
+            touch(now, now + 30, MotionEvent.ACTION_UP, bounds.exactCenterX(), bounds.top * .6f)
+            instrumentation.waitForIdleSync()
+        }
+
+        val blank = openEditor()
+        tapOutside(blank)
+        waitUntil({ "Blank editor did not dismiss on an outside tap" }) { !blank.isAdded }
+
+        val edited = openEditor()
+        scenario.onActivity {
+            ViewModelProvider(edited)[AddEventViewModel::class.java].apply {
+                markEdited()
+                saveState.value = AddEventViewModel.SaveState.SAVING
+            }
+        }
+        tapOutside(edited)
+        val title = app.getString(cn.limpu.hita.R.string.ade_discard_title)
+        assertNull(findText(title))
+        scenario.onActivity {
+            assertTrue(edited.isAdded)
+            ViewModelProvider(edited)[AddEventViewModel::class.java].saveState.value = AddEventViewModel.SaveState.EDITING
+        }
+        tapOutside(edited)
+        waitUntil { findText(title) != null }
+        tapText(app.getString(cn.limpu.hita.R.string.ade_keep_editing))
+        waitUntil { findText(title) == null }
+        scenario.onActivity { assertTrue(edited.isAdded) }
+    }
 
     @Test fun settingsSheetScrollsItsContentBeforeCollapsing() = host { scenario ->
         val panel = FragmentTimetablePanel()

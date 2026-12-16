@@ -104,7 +104,10 @@ class PopupAddEvent(private val addSubjectMode: Boolean = false) :
 
     override fun onStart() {
         super.onStart()
+        // 外部点击也必须经过未保存确认和保存中保护，不能让 Dialog 直接取消。
         isCancelable = false
+        dialog?.findViewById<View>(com.google.android.material.R.id.touch_outside)
+            ?.setOnClickListener { requestClose() }
         (dialog as? OnBackPressedDispatcherOwner)?.onBackPressedDispatcher?.addCallback(
             viewLifecycleOwner,
             object : OnBackPressedCallback(true) {
