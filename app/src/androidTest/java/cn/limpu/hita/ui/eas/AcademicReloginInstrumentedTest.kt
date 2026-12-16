@@ -36,6 +36,8 @@ class AcademicReloginInstrumentedTest {
     @Test fun recommendations() = checkEntry(ShenzhenCourseRecommendationActivity::class.java)
     @Test fun analysis() = checkEntry(ShenzhenGradeAnalysisActivity::class.java)
     @Test fun classrooms() = checkEntry(EmptyClassroomActivity::class.java)
+    @Test fun classroomsBenbu() = checkEntry(EmptyClassroomActivity::class.java, EASToken.Campus.BENBU)
+    @Test fun classroomsWeihai() = checkEntry(EmptyClassroomActivity::class.java, EASToken.Campus.WEIHAI)
     @Test fun scoresBenbu() = checkEntry(ScoreInquiryActivity::class.java, EASToken.Campus.BENBU)
     @Test fun scoresWeihai() = checkEntry(ScoreInquiryActivity::class.java, EASToken.Campus.WEIHAI)
     @Test fun scoresShenzhen() = checkEntry(ScoreInquiryActivity::class.java)
@@ -47,7 +49,8 @@ class AcademicReloginInstrumentedTest {
         val entry = By.text(app.getString(R.string.eas_relogin_entry))
         val preferences = EasPreferenceSource(app)
         val original = preferences.getEasToken()
-        val hasLoginChoice = target == ScoreInquiryActivity::class.java && campus == EASToken.Campus.SHENZHEN
+        val hasLoginChoice = campus == EASToken.Campus.SHENZHEN &&
+            (target == ScoreInquiryActivity::class.java || target == EmptyClassroomActivity::class.java)
         val agreement = app.getSharedPreferences("user_agreement", Application.MODE_PRIVATE)
         val previousChoice = agreement.all["accepted"] as? Boolean
         val api = By.text(app.getString(R.string.eas_login_app_api))
@@ -66,7 +69,7 @@ class AcademicReloginInstrumentedTest {
                     assertEquals(target.name, 1, device.findObjects(entry).size)
                     button.click()
                     if (hasLoginChoice) {
-                        // 深圳成绩页保留 API 与网页两种入口，不能替用户直接打开 WebView。
+                        // 深圳成绩和空教室先选登录方式，主动选择网页前不能打开 WebView。
                         assertTrue(device.wait(Until.hasObject(api), 8_000))
                         val option = requireNotNull(device.wait(Until.findObject(web), 8_000))
                         assertEquals(attempt, monitor.hits)

@@ -7,6 +7,7 @@ import android.os.SystemClock
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
@@ -16,6 +17,9 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.uiautomator.By
+import androidx.test.uiautomator.UiDevice
+import androidx.test.uiautomator.Until
 import cn.limpu.hita.R
 import cn.limpu.hita.data.model.resource.SearchSource
 import cn.limpu.hita.data.model.resource.UnifiedResourceItem
@@ -45,7 +49,9 @@ class UnifiedResourceSearchInstrumentedTest {
     @Test fun clearingQueryShowsOnlyHistoryAndLargeTextWarningsDoNotCoverCards() {
         val app = ApplicationProvider.getApplicationContext<Application>()
         val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val device = UiDevice.getInstance(instrumentation)
         val query = mutableStateOf("OS")
+        val history = mutableStateOf(listOf("OS"))
         val course = UnifiedResourceItem.HoaCourse("os", "课程资料测试条目", "OS", "course", emptyList())
         val snapshot = ResourceSearchSnapshot(
             ResourceSearchKey("OS", null),
@@ -80,8 +86,15 @@ class UnifiedResourceSearchInstrumentedTest {
                 activity.setContent {
                     CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, 1.6f)) {
                         HitaComposeTheme {
-                            Box(Modifier.width(320.dp)) {
-                                ResourceSearchList(query.value, snapshot, listOf("OS"), {}, {}, {}, {})
+                            // 单独挂载列表时没有正式页面的标题栏和搜索框，首行要避开系统栏。
+                            Box(Modifier.safeDrawingPadding().width(320.dp)) {
+                                ResourceSearchList(
+                                    query.value, snapshot, history.value,
+                                    onClearHistory = { history.value = emptyList() },
+                                    onSelectHistory = {},
+                                    onRetry = {},
+                                    onOpen = {},
+                                )
                             }
                         }
                     }
@@ -104,6 +117,11 @@ class UnifiedResourceSearchInstrumentedTest {
             assertNull(bounds(app.getString(R.string.resource_retry)))
             assertNull(bounds(app.getString(R.string.resource_stale_notice)))
             assertNull(bounds(course.displayName))
+
+            assertTrue(device.click(clear.centerX(), clear.centerY()))
+            assertTrue(device.wait(Until.gone(By.text(app.getString(R.string.resource_history))), 8_000))
+            assertTrue("清空按钮没有触发回调", history.value.isEmpty())
+            assertNull(bounds("OS"))
         }
     }
 
