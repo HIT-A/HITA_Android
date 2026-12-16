@@ -3,6 +3,11 @@ package cn.limpu.hita.data.model.classroom
 import org.json.JSONObject
 import java.io.Serializable
 
+private val classroomHeadings = setOf("场地", "场地名称", "教室", "教室名称", "教室名", "上课地点")
+
+internal fun isClassroomHeading(name: String): Boolean =
+    name.filterNot(Char::isWhitespace) in classroomHeadings
+
 class ClassroomItem:Serializable {
     var name:String = ""
     var id:String = ""

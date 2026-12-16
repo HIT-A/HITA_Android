@@ -84,6 +84,52 @@ class LegacyEmptyClassroomContractTest : LegacyEmptyClassroomContractHarness() {
     }
 
     @Test
+    fun benbuReadsMultipleTablesPastTheOldResponseLimitWithoutCountingHeaders() {
+        val second = roomRow("正心112", occupiedBlocks = emptySet()).replaceFirst(
+            "<td><span class=\"kjs_icon02\"></span></td><td>占用文字本身不算占用</td>",
+            "<td colspan=\"2\"><span class=\"kjs_icon01\"></span></td>",
+        )
+        val body = classroomHtml(roomRow("场 地"), roomRow("正心111")) +
+            "<!--" + " ".repeat(2 * 1024 * 1024) + "-->" + classroomHtml(second)
+        classroomResponse = { html(body) }
+        val result = awaitState {
+            benbuClassroomSource().queryEmptyClassroom(legacyToken(EASToken.Campus.BENBU), term, building(), listOf("16"))
+        }
+        assertClassrooms(result, ExpectedRoom("正心111"), ExpectedRoom("正心112", occupied = (1..4).map { 1 to it }.toSet()))
+        assertClassroomRequest(apiRequests.single(), weihai = false, firstWeek = "16")
+    }
+
+    @Test
+    fun benbuFollowsOnlyExplicitSameQueryPageNumbersWithoutOverwritingTheBuilding() {
+        classroomResponse = { request ->
+            if (form(request)["pageNum"] == "2") {
+                html(classroomHtml(roomRow("正心202")) + "<a href='https://example.org/?pageNum=3'>下一页</a>")
+            } else {
+                html(classroomHtml(roomRow("正心101")) + "<a href='?pageNum=2&amp;pageLhdm=999'>下一页</a>")
+            }
+        }
+        val result = awaitState {
+            benbuClassroomSource().queryEmptyClassroom(legacyToken(EASToken.Campus.BENBU), term, building(), listOf("16"))
+        }
+        assertClassrooms(result, ExpectedRoom("正心101"), ExpectedRoom("正心202"))
+        assertEquals(2, apiRequests.size)
+        assertClassroomRequest(apiRequests.first(), weihai = false, firstWeek = "16")
+        assertEquals(form(apiRequests.first()) + ("pageNum" to "2"), form(apiRequests.last()))
+        assertLegacyCookies(apiRequests.last())
+    }
+
+    @Test
+    fun benbuRepeatedPageCannotBePublishedAsACompleteSchedule() {
+        classroomResponse = { html(standardClassroomHtml() + "<a rel='next' href='?pageNo=2'>下一页</a>") }
+        val result = awaitState {
+            benbuClassroomSource().queryEmptyClassroom(legacyToken(EASToken.Campus.BENBU), term, building(), listOf("16"))
+        }
+        assertEquals(DataState.STATE.FETCH_FAILED, result.state)
+        assertTrue(result.data == null)
+        assertEquals(2, apiRequests.size)
+    }
+
+    @Test
     fun benbuEmptyMalformedAndLoginHtmlAreSuccessfulEmptyWithoutAuthMapping() {
         val bodies = listOf(
             "", "<html><body>没有课表</body></html>", "<table class=dataTable><tr><td>短行</td></tr></table>",

@@ -817,32 +817,57 @@ class BenbuEASWebSource internal constructor(
         val weekEnd = weeks.lastOrNull() ?: weekStart
 
         val classroomHostName = classroomHostOverride?.trimEnd('/') ?: hostName
-        val response = Jsoup.connect("$classroomHostName/kjscx/queryKjs")
-            .cookies(token.cookies)
-            .header("User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15")
-            .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
-            .header("Accept-Language", "zh-CN,zh-Hans;q=0.9")
-            .data("pageXnxq", term.getCode())
-            .data("pageZc1", weekStart)
-            .data("pageZc2", weekEnd)
-            .data("pageXiaoqu", "")
-            .data("pageLhdm", building.id)
-            .data("pageCddm", "")
-            .timeout(timeout)
-            .ignoreContentType(true)
-            .ignoreHttpErrors(true)
-            .method(Connection.Method.POST)
-            .execute()
+        val endpoint = "$classroomHostName/kjscx/queryKjs"
+        val classrooms = mutableListOf<ClassroomItem>()
+        val seenPages = mutableSetOf<List<Pair<String, Int>>>()
+        var page: Pair<String, Int>? = null
+        var remainingBytes = 8 * 1024 * 1024
+        do {
+            checkCancelled?.invoke()
+            val current = page
+            val response = Jsoup.connect(endpoint)
+                .cookies(token.cookies)
+                .header("User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15")
+                .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+                .header("Accept-Language", "zh-CN,zh-Hans;q=0.9")
+                .data("pageXnxq", term.getCode())
+                .data("pageZc1", weekStart)
+                .data("pageZc2", weekEnd)
+                .data("pageXiaoqu", "")
+                .data("pageLhdm", building.id)
+                .data("pageCddm", "")
+                .apply { if (current != null) data(current.first, current.second.toString()) }
+                .maxBodySize(remainingBytes + 1)
+                .timeout(timeout)
+                .ignoreContentType(true)
+                .ignoreHttpErrors(true)
+                .method(Connection.Method.POST)
+                .execute()
 
+            checkCancelled?.invoke()
+            check(response.statusCode() == 200) { "HTTP ${response.statusCode()}" }
+            // Read one byte beyond the limit so a truncated table cannot replace the cached schedule.
+            remainingBytes -= response.bodyAsBytes().size
+            check(remainingBytes >= 0) { "空教室数据过大，未能完整加载" }
+            checkCancelled?.invoke()
+            val document = response.parse()
+            val rooms = BenbuClassroomParser.parse(document, checkCancelled)
+            val next = BenbuClassroomParser.nextPage(document, endpoint)
+            if (current != null || next != null) {
+                check(rooms.isNotEmpty() && seenPages.add(rooms.map { it.name to it.capacity })) {
+                    "空教室分页数据缺失或重复"
+                }
+            }
+            if (next != null) {
+                check(next.second == (current?.second ?: 1) + 1 && next.second <= 20) {
+                    "空教室分页不连续，未能完整加载"
+                }
+            }
+            classrooms.addAll(rooms)
+            page = next
+        } while (page != null)
         checkCancelled?.invoke()
-        val state: DataState<List<ClassroomItem>> = if (response.statusCode() == 200) {
-            val classrooms = BenbuClassroomParser.parseEmptyClassroomHtml(response.body())
-            DataState(classrooms)
-        } else {
-            DataState(DataState.STATE.FETCH_FAILED, "HTTP ${response.statusCode()}")
-        }
-        checkCancelled?.invoke()
-        state
+        DataState<List<ClassroomItem>>(classrooms)
     } catch (error: Exception) {
         checkCancelled?.invoke()
         if (checkCancelled != null && error is CancellationException) throw error

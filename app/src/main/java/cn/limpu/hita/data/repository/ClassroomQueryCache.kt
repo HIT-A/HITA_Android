@@ -3,6 +3,7 @@ package cn.limpu.hita.data.repository
 import cn.limpu.hita.data.model.classroom.BuildingItem
 import cn.limpu.hita.data.model.classroom.ClassroomCacheEntity
 import cn.limpu.hita.data.model.classroom.ClassroomItem
+import cn.limpu.hita.data.model.classroom.isClassroomHeading
 import cn.limpu.hita.data.model.eas.TermItem
 import cn.limpu.hita.data.source.dao.ClassroomCacheDao
 import org.json.JSONArray
@@ -54,7 +55,9 @@ internal class ClassroomQueryCache(private val dao: ClassroomCacheDao) {
     }
 
     companion object {
-        fun decode(rows: List<ClassroomCacheEntity>): List<ClassroomItem> = rows.map { row ->
+        fun decode(rows: List<ClassroomCacheEntity>): List<ClassroomItem> = rows.mapNotNull { row ->
+            // Earlier versions cached the table heading as an available classroom.
+            if (isClassroomHeading(row.name)) return@mapNotNull null
             ClassroomItem().also { classroom ->
                 classroom.id = row.name
                 classroom.name = row.name

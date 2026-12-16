@@ -15,13 +15,14 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -39,6 +40,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.livedata.observeAsState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.key
+import androidx.compose.ui.platform.LocalDensity
+import kotlinx.coroutines.delay
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -76,6 +81,7 @@ class EmptyClassroomActivity :
 
     override val viewModel: EmptyClassroomViewModel by viewModels()
     private var isRefreshing by mutableStateOf(false)
+    private var waitingForSelection by mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -94,17 +100,19 @@ class EmptyClassroomActivity :
         }
         viewModel.termsLiveData.observe(this, ::onOptions)
         viewModel.buildingsLiveData.observe(this, ::onOptions)
-        viewModel.selectedBuildingLiveData.observe(this) {
+        fun selectionChanged() {
+            waitingForSelection = true
             isRefreshing = true
         }
-        viewModel.selectedTermLiveData.observe(this) {
-            isRefreshing = true
-        }
-        viewModel.selectedWeekLiveData.observe(this) {
-            isRefreshing = true
-        }
+        viewModel.selectedBuildingLiveData.observe(this) { selectionChanged() }
+        viewModel.selectedTermLiveData.observe(this) { selectionChanged() }
+        viewModel.selectedWeekLiveData.observe(this) { selectionChanged() }
         viewModel.classroomLiveData.observe(this) {
-            isRefreshing = it.state == DataState.STATE.LOADING
+            // NOTHING is the initial cache miss, not the end of the network request.
+            if (it.state != DataState.STATE.NOTHING) {
+                isRefreshing = it.state == DataState.STATE.LOADING
+                if (!isRefreshing) waitingForSelection = false
+            }
             recoverAcademicSession(it)
         }
     }
@@ -122,6 +130,7 @@ class EmptyClassroomActivity :
                 EmptyClassroomScreen(
                     viewModel = viewModel,
                     isRefreshing = isRefreshing,
+                    waitingForSelection = waitingForSelection,
                     getDisplayTermName = ::getDisplayTermName,
                     onBack = { onBackPressedDispatcher.onBackPressed() },
                     onRefresh = ::refresh,
@@ -202,6 +211,7 @@ class EmptyClassroomActivity :
 private fun EmptyClassroomScreen(
     viewModel: EmptyClassroomViewModel,
     isRefreshing: Boolean,
+    waitingForSelection: Boolean,
     getDisplayTermName: (TermItem) -> String,
     onBack: () -> Unit,
     onRefresh: () -> Unit,
@@ -218,7 +228,8 @@ private fun EmptyClassroomScreen(
     val selectedWeek by viewModel.selectedWeekLiveData.observeAsState()
     val termState by viewModel.termsLiveData.observeAsState()
     val buildingsState by viewModel.buildingsLiveData.observeAsState()
-    val classroomState by viewModel.classroomLiveData.observeAsState()
+    val result by viewModel.classroomLiveData.observeAsState()
+    val classroomState = result.takeUnless { waitingForSelection }
     val structureState by viewModel.timetableStructureLiveData.observeAsState()
 
     Column(
@@ -280,23 +291,32 @@ private fun EmptyClassroomScreen(
         academicRefreshFailure(classroomState, termState, buildingsState)?.let {
             AcademicRefreshFeedback(it, onRefresh, onRelogin = null)
         }
-        // 占用状态依赖"当前节次"，不能跨时间缓存；但同一次组合内完全一致，
-        // 因此按教室一次性求值，避免卡片在滚动/重组时各自重跑 Calendar 与 JSON 解析。
-        val classroomStates = remember(classrooms, structureState?.data) {
-            classrooms.associate { it.id.ifBlank { it.name } to getClassroomState(it, structureState?.data) }
+        val minute by produceState(initialValue = System.currentTimeMillis() / 60_000L) {
+            while (true) {
+                delay(60_000L - System.currentTimeMillis() % 60_000L)
+                value = System.currentTimeMillis() / 60_000L
+            }
         }
+        val current = remember(structureState, minute) {
+            structureState?.data?.let(TimeTools::getCurrentScheduleNumber)
+        }
+        val dow = remember(minute) { TimeTools.getDow(System.currentTimeMillis()) }
+        val minWidth = (150 * LocalDensity.current.fontScale.coerceAtLeast(1f)).dp
         Box(modifier = Modifier.fillMaxSize()) {
-            LazyVerticalGrid(
-                columns = GridCells.Fixed(2),
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = androidx.compose.foundation.layout.PaddingValues(tokens.spacing.sm)
-            ) {
-                items(classrooms, key = { it.id.ifBlank { it.name } }) { classroom ->
-                    EmptyClassroomCard(
-                        classroom = classroom,
-                        state = classroomStates[classroom.id.ifBlank { classroom.name }] ?: "未知",
-                        onClick = { onOpenDetail(classroom) }
-                    )
+            key(selectedBuilding?.id, selectedTermDisplay, selectedWeek) {
+                LazyVerticalGrid(
+                    columns = GridCells.Adaptive(minWidth),
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(tokens.spacing.sm)
+                ) {
+                    // Room names can repeat. Calculate only visible rows, keyed by the response
+                    // because ClassroomItem.equals deliberately ignores scheduleList.
+                    itemsIndexed(classrooms, key = { index, room -> "$index:${room.id}" }) { _, classroom ->
+                        val status = remember(classroomState, current, dow) {
+                            getClassroomState(classroom, current, dow)
+                        }
+                        EmptyClassroomCard(classroom, status) { onOpenDetail(classroom) }
+                    }
                 }
             }
             if (isRefreshing && classrooms.isEmpty()) {
@@ -341,7 +361,7 @@ private fun FilterBar(
             )
             FilterChipText(
                 text = term.ifBlank { stringResource(R.string.load_failed) },
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.weight(1.7f),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 onClick = onPickTerm
             )
@@ -368,16 +388,17 @@ private fun FilterChipText(
     Row(
         modifier = modifier
             .clickable(onClick = onClick)
-            .padding(tokens.spacing.sm),
-        horizontalArrangement = Arrangement.spacedBy(6.dp, horizontalAlignment),
+            .heightIn(min = 48.dp)
+            .padding(horizontal = 3.dp, vertical = tokens.spacing.sm),
+        horizontalArrangement = Arrangement.spacedBy(3.dp, horizontalAlignment),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(
             text = text,
             color = MaterialTheme.colorScheme.onSurface,
-            fontSize = 16.sp,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
+            fontSize = 13.sp,
+            lineHeight = 18.sp,
+            modifier = Modifier.weight(1f, fill = false)
         )
         Icon(
             painter = painterResource(R.drawable.ic_expand),
@@ -408,15 +429,16 @@ private fun EmptyClassroomCard(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(tokens.spacing.lg),
+                .heightIn(min = 52.dp)
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
                 text = classroom.name,
                 color = MaterialTheme.colorScheme.onSurface,
-                fontSize = 16.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+                fontSize = 14.sp,
+                lineHeight = 19.sp,
                 modifier = Modifier.weight(1f)
             )
             Surface(
@@ -429,8 +451,10 @@ private fun EmptyClassroomCard(
             ) {
                 Text(
                     text = state,
+                    fontSize = 12.sp,
+                    lineHeight = 16.sp,
                     modifier = Modifier.padding(
-                        horizontal = tokens.spacing.md,
+                        horizontal = 7.dp,
                         vertical = tokens.spacing.xs
                     ),
                     color = if (isFree) MaterialTheme.colorScheme.primary else Color.Gray,
@@ -441,27 +465,17 @@ private fun EmptyClassroomCard(
     }
 }
 
-private fun getClassroomState(
-    data: ClassroomItem,
-    scheduleStructure: MutableList<cn.limpu.hita.data.model.timetable.TimePeriodInDay>?
-): String {
-    scheduleStructure?.let {
-        val current = TimeTools.getCurrentScheduleNumber(it)
-        val currentDow = TimeTools.getDow(System.currentTimeMillis())
-        val occupiedNumbers = data.scheduleList
-            .filter { je ->
-                val dow = je.optInt("XQJ")
-                val occupied = je.optString("JYBJ").isNotBlank() || je.optString("PKBJ").isNotBlank()
-                dow == currentDow && occupied
-            }
-            .map { je -> je.optInt("XJ") * 10 }
-            .toSet()
-        return when {
-            current in occupiedNumbers -> "被占"
-            current % 10 == 5 && (current + 5) in occupiedNumbers -> "将占"
-            current % 10 == 0 && (current + 10) in occupiedNumbers -> "将占"
-            else -> "空闲"
-        }
+internal fun getClassroomState(data: ClassroomItem, current: Int?, currentDow: Int): String {
+    if (current == null) return "未知"
+    val next = current + if (current % 10 == 5) 5 else 10
+    var soon = false
+    for (entry in data.scheduleList) {
+        if (entry.optInt("XQJ") != currentDow) continue
+        val period = entry.optInt("XJ") * 10
+        if (period != current && period != next) continue
+        if (entry.optString("JYBJ").isBlank() && entry.optString("PKBJ").isBlank()) continue
+        if (period == current) return "被占"
+        soon = true
     }
-    return "未知"
+    return if (soon) "将占" else "空闲"
 }
