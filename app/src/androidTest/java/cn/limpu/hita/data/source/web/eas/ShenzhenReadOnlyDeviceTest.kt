@@ -4,8 +4,11 @@ import android.util.Log
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import cn.limpu.hita.data.model.eas.EASToken
+import cn.limpu.hita.data.model.eas.ScoreSummaryScope
 import cn.limpu.hita.data.source.preference.EasPreferenceSource
+import cn.limpu.hita.data.source.web.service.EASService
 import com.limpu.component.data.DataState
+import kotlinx.coroutines.flow.last
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
@@ -18,24 +21,56 @@ import org.junit.runner.RunWith
  */
 @RunWith(AndroidJUnit4::class)
 class ShenzhenReadOnlyDeviceTest {
-    @Test fun previewCurrentTerm() {
+    private fun readOnlyToken(test: String, apiOnly: Boolean): EASToken {
         val args = InstrumentationRegistry.getArguments()
         assumeTrue(args.getString("hitaReadOnlyShenzhen") == "true" &&
-            args.getString("class") == javaClass.name + "#previewCurrentTerm")
+            args.getString("class") == javaClass.name + "#" + test)
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         check(context.packageName == "cn.limpu.hita.diag")
         val token = EasPreferenceSource(context).getEasToken()
         check(token.campus == EASToken.Campus.SHENZHEN && token.isLogin())
         token.allowShenzhenApiRelogin = false
-        val apiOnly = args.getString("hitaApiOnly") == "true"
         if (apiOnly) {
+            assumeTrue(args.getString("hitaApiOnly") == "true")
             // 仅修改只读快照，禁止现有 Web 会话掩盖本研失败，不写回偏好。
             check(!token.accessToken.isNullOrBlank() && token.shenzhenApiRole != null)
             token.webCookies.clear()
             check(!token.hasShenzhenWebSession())
         }
-        val source = EASWebSource()
         Log.i(TAG, "session api=${!token.accessToken.isNullOrBlank()} web=${token.hasShenzhenWebSession()}")
+        return token
+    }
+
+    /** 使用成绩页和考试页的网络查询，不经过缓存。不记录成绩、排名、课程或考试安排。 */
+    @Test fun scoresAndExamsViaApi() {
+        val token = readOnlyToken("scoresAndExamsViaApi", apiOnly = true)
+        val source = EASWebSource()
+        runBlocking {
+            val terms = source.getAllTermsOnce(token)
+            val current = terms.data.orEmpty().filter { it.isCurrent }
+            Log.i(TAG, "terms state=${terms.state} rows=${terms.data?.size} current=${current.size}")
+            check(terms.state == DataState.STATE.SUCCESS)
+            val term = current.single()
+            val scores = source.getPersonalScoresWithSummaryFlow(term, token, EASService.TestType.NORMAL).last()
+            val items = scores.data?.items
+            val named = items?.count { !it.courseName.isNullOrBlank() }
+            val cumulative = scores.data?.summary?.scope == ScoreSummaryScope.CUMULATIVE
+            Log.i(TAG, "scores state=${scores.state} rows=${items?.size} named=$named cumulative=$cumulative")
+
+            val exams = source.getExamItemsOnce(token, term)
+            val rows = exams.data
+            val dated = rows?.count { !it.courseName.isNullOrBlank() && !it.examDate.isNullOrBlank() }
+            Log.i(TAG, "exams state=${exams.state} rows=${rows?.size} dated=$dated")
+            check(!token.hasShenzhenWebSession() && !token.allowShenzhenApiRelogin)
+            assertTrue(scores.state == DataState.STATE.SUCCESS && items != null && named == items.size)
+            assertTrue(exams.state == DataState.STATE.SUCCESS && rows != null && dated == rows.size)
+        }
+    }
+
+    @Test fun previewCurrentTerm() {
+        val apiOnly = InstrumentationRegistry.getArguments().getString("hitaApiOnly") == "true"
+        val token = readOnlyToken("previewCurrentTerm", apiOnly)
+        val source = EASWebSource()
         runBlocking {
             val terms = source.getAllTermsOnce(token)
             val current = terms.data.orEmpty().filter { it.isCurrent }
