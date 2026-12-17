@@ -1345,6 +1345,7 @@ class EASRepository @Inject internal constructor(
             if (token.accessToken != previousBearer) {
                 if (stored.cookies != previousCookies) return
                 stored.accessToken = token.accessToken
+                stored.shenzhenApiRole = token.shenzhenApiRole
                 stored.shenzhenReadHints = token.shenzhenReadHints
                 stored.refreshToken = token.refreshToken
                 stored.cookies = HashMap(token.cookies)
@@ -1412,6 +1413,7 @@ class EASRepository @Inject internal constructor(
 
     private fun EASToken.restoreShenzhenApiSession(stored: EASToken) {
         accessToken = stored.accessToken
+        shenzhenApiRole = stored.shenzhenApiRole
         shenzhenReadHints = stored.shenzhenReadHints
         refreshToken = stored.refreshToken
         cookies = HashMap(stored.cookies)

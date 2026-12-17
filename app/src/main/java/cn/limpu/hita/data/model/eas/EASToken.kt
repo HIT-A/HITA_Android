@@ -44,8 +44,16 @@ class EASToken {
     // --- 新 API (mjw.hitsz.edu.cn/incoSpringBoot) bearer token 认证 ---
     var accessToken: String? = null
         set(value) {
-            if (field != value) shenzhenReadHints = ShenzhenReadHints()
+            if (field != value) {
+                shenzhenReadHints = ShenzhenReadHints()
+                shenzhenApiRole = null
+            }
             field = value
+        }
+    // 仅限本研登录返回的学生角色。换票据时清除，不能沿用旧账号或网页端角色。
+    internal var shenzhenApiRole: String? = null
+        set(value) {
+            field = value?.takeIf { it == "01" || it == "02" }
         }
     var refreshToken: String? = null
 

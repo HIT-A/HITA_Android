@@ -85,7 +85,7 @@ class TermRepositoryHttpContractTest : TermRepositoryContractHarness() {
                 assertEquals("2025-2026-2", remote.data?.single()?.id)
                 assertEquals(listOf(API_TERMS), apiRequests.map { it.path })
                 assertEquals("bearer local-api-token", apiRequests.single().getHeader("Authorization"))
-                assertEquals("06", apiRequests.single().getHeader("RoleCode"))
+                assertEquals("", apiRequests.single().getHeader("RoleCode"))
                 assertTrue(webRequests.isEmpty())
                 assertEquals("2", fixture.rows("SHENZHEN:student").single().termTermCode)
             } finally {
@@ -161,7 +161,7 @@ class TermRepositoryHttpContractTest : TermRepositoryContractHarness() {
             }, realHttp = true)
             apiResponse = { request ->
                 when (request.path) {
-                    "/authentication/ldap" -> json("""{"access_token":"new","info":{"yhdm":"student"}}""")
+                    "/authentication/ldap" -> json("""{"access_token":"new","info":{"yhdm":"student","roles":["01"]}}""")
                         .addHeader("Set-Cookie", "JSESSIONID=new; Path=/")
                     API_TERMS -> json(if (status == 403) "{}" else """{"code":403}""", status)
                         .addHeader("Set-Cookie", "JSESSIONID=denied; Path=/")
@@ -174,6 +174,9 @@ class TermRepositoryHttpContractTest : TermRepositoryContractHarness() {
             assertTrue(result.message.isNullOrBlank())
             val stored = fixture.preferences.getEasToken()
             assertEquals("new", stored.accessToken)
+            assertEquals("01", stored.shenzhenApiRole)
+            apiRequests.filter { it.path != API_TERMS }.forEach { assertEquals("", it.getHeader("RoleCode")) }
+            assertEquals("01", apiRequests.single { it.path == API_TERMS }.getHeader("RoleCode"))
             assertEquals("new", stored.cookies["JSESSIONID"])
             assertEquals("separate-web", stored.webCookies["SESSION"])
             assertFalse(stored.shenzhenApiRejected)
@@ -411,7 +414,7 @@ class TermRepositoryHttpContractTest : TermRepositoryContractHarness() {
             when (request.requestUrl?.encodedPath) {
                 "/component/queryApplicationSetting/rsa", "/c_raskey" -> json("{}")
                 "/authentication/ldap" -> json(
-                    """{"access_token":"renewed","refresh_token":"new-refresh","info":{"yhdm":"student"}}"""
+                    """{"access_token":"renewed","refresh_token":"new-refresh","info":{"yhdm":"student","roles":["02"]}}"""
                 ).addHeader("Set-Cookie", "JSESSIONID=new; Path=/")
                 "/app/commapp/queryxnxqlist" -> if (request.getHeader("authorization") == "bearer renewed") {
                     json("""{"code":200,"content":[{"XN":"2026-2027","XQ":"1","SFDQXQ":"1"}]}""")
@@ -423,11 +426,14 @@ class TermRepositoryHttpContractTest : TermRepositoryContractHarness() {
         assertEquals(DataState.STATE.SUCCESS, session.service.getAllTermsOnce(session.token).state)
         val fresh = fixture.newFacade().captureQuerySession()
         assertEquals("renewed", fresh.token.accessToken)
+        assertEquals("02", fresh.token.shenzhenApiRole)
         assertEquals("new-refresh", fresh.token.refreshToken)
         assertEquals("new", fresh.token.cookies["JSESSIONID"])
         assertEquals("web", fresh.token.webCookies["SESSION"])
         assertEquals(DataState.STATE.SUCCESS, fresh.service.getAllTermsOnce(fresh.token).state)
         assertEquals(1, apiRequests.count { it.path == "/authentication/ldap" })
+        val renewed = apiRequests.filter { it.getHeader("Authorization") == "bearer renewed" }
+        assertEquals(listOf("02", "02"), renewed.map { it.getHeader("RoleCode") })
         assertTrue(webRequests.isEmpty())
     }
 

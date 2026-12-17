@@ -38,14 +38,14 @@ import org.jsoup.Connection
 /** 深圳课表查询与解析；通过注入函数使用宿主的 HTTP 请求和会话认证能力。 */
 internal class ShenzhenTimetableWebSource(
     private val jwFormPost: (EASToken, String, Map<String, String>, String) -> Connection.Response,
-    private val jsonPost: (EASToken, String, String, String) -> Connection.Response,
+    private val jsonPost: (EASToken, String, String) -> Connection.Response,
     private val isJwAuthenticationExpired: (Connection.Response) -> Boolean,
 ) {
     /** Blocking sockets finish on IO; cancellation prevents every subsequent request and delivery. */
-    private suspend fun checkedJsonPost(token: EASToken, path: String, body: String, role: String): Connection.Response {
+    private suspend fun checkedJsonPost(token: EASToken, path: String, body: String): Connection.Response {
         val context = currentCoroutineContext()
         context.ensureActive()
-        return try { jsonPost(token, path, body, role) } finally { context.ensureActive() }
+        return try { jsonPost(token, path, body) } finally { context.ensureActive() }
     }
 
     private suspend fun checkedJwFormPost(token: EASToken, path: String, form: Map<String, String>, referer: String): Connection.Response {
@@ -202,7 +202,6 @@ internal class ShenzhenTimetableWebSource(
             val pylxRaw = studentType
             val pylxPad = pylxRaw.padStart(2, '0')
             val pylxCandidates = linkedSetOf(pylxRaw, pylxPad)
-            val roleCandidates = listOf("01", "06")
             val xnxqCandidates = linkedSetOf(
                 term.getCode(),
                 "${term.yearCode}-${term.termCode}",
@@ -211,28 +210,25 @@ internal class ShenzhenTimetableWebSource(
             )
             val xkfsCandidates = listOf("yixuan", "")
             var yxkc: org.json.JSONArray? = null
-            for (roleHeader in roleCandidates) {
-                for (pylx in pylxCandidates) {
-                    for (xnxq in xnxqCandidates) {
-                        for (xkfs in xkfsCandidates) {
-                            val body =
-                                """{"RoleCode":"$roleHeader","p_pylx":"$pylx","p_xn":"${term.yearCode}","p_xq":"${term.termCode}","p_xnxq":"$xnxq","p_gjz":"","p_kc_gjz":"","p_xkfsdm":"$xkfs"}"""
-                            val resp = checkedJsonPost(token, "/app/Xsxk/queryYxkc?_lang=zh_CN", body, roleHeader)
-                            val denied = ShenzhenImportApi.forbidden(resp)
-                            if (denied || isJwAuthenticationExpired(resp)) {
-                                if (token.hasShenzhenWebSession()) return requestWebSubjects(token, term, studentType)
-                                return if (denied) DataState(DataState.STATE.NOT_AVAILABLE, ShenzhenImportApi.DENIED)
-                                else DataState(DataState.STATE.NOT_LOGGED_IN)
-                            }
-                            if (resp.statusCode() >= 500) return DataState(DataState.STATE.FETCH_FAILED)
-                            val jo = JsonUtils.getJsonObject(resp.body())
-                            val list = extractYxkcList(jo)
-                            if (list != null && list.length() > 0) {
-                                yxkc = list
-                                break
-                            }
+            for (pylx in pylxCandidates) {
+                for (xnxq in xnxqCandidates) {
+                    for (xkfs in xkfsCandidates) {
+                        val body =
+                            """{"p_pylx":"$pylx","p_xn":"${term.yearCode}","p_xq":"${term.termCode}","p_xnxq":"$xnxq","p_gjz":"","p_kc_gjz":"","p_xkfsdm":"$xkfs"}"""
+                        val resp = checkedJsonPost(token, "/app/Xsxk/queryYxkc?_lang=zh_CN", body)
+                        val denied = ShenzhenImportApi.forbidden(resp)
+                        if (denied || isJwAuthenticationExpired(resp)) {
+                            if (token.hasShenzhenWebSession()) return requestWebSubjects(token, term, studentType)
+                            return if (denied) DataState(DataState.STATE.NOT_AVAILABLE, ShenzhenImportApi.DENIED)
+                            else DataState(DataState.STATE.NOT_LOGGED_IN)
                         }
-                        if (yxkc != null) break
+                        if (resp.statusCode() >= 500) return DataState(DataState.STATE.FETCH_FAILED)
+                        val jo = JsonUtils.getJsonObject(resp.body())
+                        val list = extractYxkcList(jo)
+                        if (list != null && list.length() > 0) {
+                            yxkc = list
+                            break
+                        }
                     }
                     if (yxkc != null) break
                 }
@@ -468,7 +464,7 @@ internal class ShenzhenTimetableWebSource(
     private suspend fun fetchWeek(token: EASToken, term: TermItem, week: Int): org.json.JSONArray {
         val body = """{"xn":"${term.yearCode}","xq":"${term.termCode}","zc":"$week","type":"json"}"""
         suspend fun fetch(): Connection.Response {
-            val response = checkedJsonPost(token, ShenzhenImportApi.WEEK, body, "06")
+            val response = checkedJsonPost(token, ShenzhenImportApi.WEEK, body)
             if (ShenzhenImportApi.forbidden(response)) throw WeekAccessFailure(forbidden = true)
             if (isJwAuthenticationExpired(response)) throw WeekAccessFailure(forbidden = false)
             return response
@@ -476,6 +472,11 @@ internal class ShenzhenTimetableWebSource(
         val first = try {
             fetch()
         } catch (_: java.net.SocketTimeoutException) {
+            currentCoroutineContext().ensureActive()
+            null
+        } catch (error: java.io.UncheckedIOException) {
+            // Jsoup 读响应正文时会包装 socket 超时。其他 I/O 错误不重放。
+            if (error.cause !is java.net.SocketTimeoutException) throw error
             currentCoroutineContext().ensureActive()
             null
         }
@@ -1360,7 +1361,7 @@ internal class ShenzhenTimetableWebSource(
     ): List<DayScheduleItem> {
         return try {
             val body = """{"nyr":"$date"}"""
-            val resp = checkedJsonPost(token, "/app/kbrcbyapp/querykbrcbyday", body, "06")
+            val resp = checkedJsonPost(token, "/app/kbrcbyapp/querykbrcbyday", body)
             val jo = JsonUtils.getJsonObject(resp.body())
             val content = jo?.optJSONArray("content") ?: return emptyList()
             val result = mutableListOf<DayScheduleItem>()

@@ -50,6 +50,7 @@ internal fun openEncryptedPrefs(context: Context, name: String, discard: Boolean
 // Explicit on-disk keys. Password migration is deliberately kept out of session snapshots.
 private val sessionStrings = listOf(
     "accessToken" to EASToken::accessToken,
+    "shenzhenApiRole" to EASToken::shenzhenApiRole,
     "refreshToken" to EASToken::refreshToken,
     "username" to EASToken::username,
     "webBaseUrl" to EASToken::webBaseUrl,

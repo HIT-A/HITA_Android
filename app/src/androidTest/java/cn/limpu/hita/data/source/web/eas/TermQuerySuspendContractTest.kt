@@ -26,7 +26,7 @@ class TermQuerySuspendContractTest : TermQueryOnceContractHarness() {
         assertEquals(listOf(false, true, false), terms.map { it.isCurrent })
         assertTrace(result, apiPaths = listOf(API_TERMS))
         assertEquals("bearer local-api-token", result.apiRequests.single().getHeader("Authorization"))
-        assertEquals("06", result.apiRequests.single().getHeader("RoleCode"))
+        assertEquals("02", result.apiRequests.single().getHeader("RoleCode"))
         assertTrue(form(result.apiRequests.single()).isEmpty())
     }
 

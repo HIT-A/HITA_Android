@@ -383,10 +383,15 @@ class ImportTimetableActivity :
     private fun showShenzhenAccessProblem(state: DataState<*>): Boolean {
         if (!viewModel.hasShenzhenSession()) return false
         accessProblem = when (state.state) {
-            DataState.STATE.NOT_AVAILABLE -> ImportAccessProblem(
-                state.message ?: getString(R.string.import_shenzhen_api_unavailable),
-                canRetry = true
-            )
+            DataState.STATE.NOT_AVAILABLE -> {
+                val token = easRepository.getEasToken()
+                val missingRole = !token.accessToken.isNullOrBlank() && token.shenzhenApiRole == null
+                val reason = state.message ?: getString(R.string.import_shenzhen_api_unavailable)
+                ImportAccessProblem(
+                    if (missingRole) getString(R.string.import_shenzhen_missing_role, reason) else reason,
+                    canRetry = !missingRole
+                )
+            }
             DataState.STATE.NOT_LOGGED_IN, DataState.STATE.TOKEN_INVALID ->
                 ImportAccessProblem(getString(R.string.import_shenzhen_login_required))
             else -> return false

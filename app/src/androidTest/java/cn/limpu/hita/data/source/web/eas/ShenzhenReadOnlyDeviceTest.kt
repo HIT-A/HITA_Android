@@ -27,6 +27,13 @@ class ShenzhenReadOnlyDeviceTest {
         val token = EasPreferenceSource(context).getEasToken()
         check(token.campus == EASToken.Campus.SHENZHEN && token.isLogin())
         token.allowShenzhenApiRelogin = false
+        val apiOnly = args.getString("hitaApiOnly") == "true"
+        if (apiOnly) {
+            // 仅修改只读快照，禁止现有 Web 会话掩盖本研失败，不写回偏好。
+            check(!token.accessToken.isNullOrBlank() && token.shenzhenApiRole != null)
+            token.webCookies.clear()
+            check(!token.hasShenzhenWebSession())
+        }
         val source = EASWebSource()
         Log.i(TAG, "session api=${!token.accessToken.isNullOrBlank()} web=${token.hasShenzhenWebSession()}")
         runBlocking {
@@ -35,6 +42,12 @@ class ShenzhenReadOnlyDeviceTest {
             Log.i(TAG, "terms state=${terms.state} rows=${terms.data?.size} current=${current.size}")
             check(terms.state == DataState.STATE.SUCCESS)
             val term = current.singleOrNull() ?: error("Missing unique current term")
+            val building = if (apiOnly) {
+                val buildings = source.getTeachingBuildingsOnce(token)
+                Log.i(TAG, "buildings state=${buildings.state} rows=${buildings.data?.size}")
+                assertTrue(buildings.state == DataState.STATE.SUCCESS && !buildings.data.isNullOrEmpty())
+                requireNotNull(buildings.data).first { !it.id.isNullOrBlank() }
+            } else null
             val date = source.getStartDateOnce(token, term)
             Log.i(TAG, "start state=${date.state} available=${date.data != null}")
             val schedule = source.getScheduleStructureOnce(term, token.stutype == EASToken.TYPE.UNDERGRAD, token)
@@ -45,6 +58,11 @@ class ShenzhenReadOnlyDeviceTest {
                 ?.groupValues?.get(1)?.toIntOrNull() ?: 0
             Log.i(TAG, "preview state=${courses.state} rows=${courses.data?.size} unscheduled=$unscheduled")
             assertTrue(courses.state == DataState.STATE.SUCCESS && !courses.data.isNullOrEmpty())
+            if (building != null) {
+                val rooms = source.queryEmptyClassroomOnce(token, term, building, listOf("1"))
+                Log.i(TAG, "rooms state=${rooms.state} rows=${rooms.data?.size}")
+                assertTrue(rooms.state == DataState.STATE.SUCCESS)
+            }
         }
     }
 

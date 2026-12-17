@@ -100,6 +100,7 @@ class ShenzhenTimetableContractTest {
         assertEquals("1", body.getString("p_xq"))
         assertEquals(term.getCode(), body.getString("p_xnxq"))
         assertEquals("yixuan", body.getString("p_xkfsdm"))
+        assertTrue(body.keys().asSequence().none { it.equals("rolecode", ignoreCase = true) })
     }
 
     @Test
@@ -199,6 +200,29 @@ class ShenzhenTimetableContractTest {
         assertEquals(listOf(2), courses.single().weeks)
         assertEquals(26, apiRequests.size)
         assertTrue(webRequests.isEmpty())
+    }
+
+    @Test
+    fun weekBodyTimeoutRetriesOnceButOtherReadErrorsDoNotRetry() = kotlinx.coroutines.runBlocking {
+        for ((cause, expected) in listOf(
+            java.net.SocketTimeoutException() to 2,
+            java.io.IOException() to 1,
+        )) {
+            var attempts = 0
+            val failing = ShenzhenTimetableWebSource(
+                jwFormPost = { _, _, _, _ -> error("unexpected web fallback") },
+                jsonPost = { _, path, _ ->
+                    assertEquals(ShenzhenImportApi.WEEK, path)
+                    attempts++
+                    throw java.io.UncheckedIOException(cause)
+                },
+                isJwAuthenticationExpired = { false },
+            )
+            val result = failing.getTimetableOfTermOnce(term, apiToken())
+            assertEquals(DataState.STATE.FETCH_FAILED, result.state)
+            assertEquals(null, result.data)
+            assertEquals(expected, attempts)
+        }
     }
 
     @Test
@@ -829,6 +853,7 @@ class ShenzhenTimetableContractTest {
 
     private fun apiToken() = EASToken().apply {
         accessToken = "local-api-token"
+        shenzhenApiRole = "01"
         cookies["api-cookie"] = "local-api-cookie"
     }
 

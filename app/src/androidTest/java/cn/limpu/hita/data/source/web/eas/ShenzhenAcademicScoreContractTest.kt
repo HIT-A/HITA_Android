@@ -37,7 +37,7 @@ class ShenzhenAcademicScoreContractTest : ShenzhenAcademicContractHarness() {
         assertEquals(API_SCORES_PATH, request.path)
         assertEquals("POST", request.method)
         assertEquals("bearer local-api-token", request.getHeader("authorization"))
-        assertEquals("06", request.getHeader("rolecode"))
+        assertEquals("02", request.getHeader("rolecode"))
         assertTrue(request.getHeader("Cookie").orEmpty().contains("api-cookie=local-api-cookie"))
         assertFalse(request.getHeader("Cookie").orEmpty().contains("SESSION"))
         assertScoreTermBody(jsonBody(request), "qm")
@@ -337,7 +337,7 @@ class ShenzhenAcademicScoreContractTest : ShenzhenAcademicContractHarness() {
         }
         assertEquals(listOf(API_SCORES_PATH, API_SUMMARY_PATH), apiRequests.map { it.path })
         val cumulativeRequest = apiRequests.last()
-        assertEquals("06", cumulativeRequest.getHeader("rolecode"))
+        assertEquals("02", cumulativeRequest.getHeader("rolecode"))
         assertEquals("-1-1", jsonBody(cumulativeRequest).getString("ksxnxq"))
         assertEquals("-1-1", jsonBody(cumulativeRequest).getString("jsxnxq"))
         assertEquals("1", jsonBody(cumulativeRequest).getString("pylx"))

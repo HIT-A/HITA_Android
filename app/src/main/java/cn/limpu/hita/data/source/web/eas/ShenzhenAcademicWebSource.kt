@@ -116,7 +116,7 @@ internal object ShenzhenSelectedCourseIdentityParser {
  */
 internal class ShenzhenAcademicWebSource(
     private val authedFormPost: (token: EASToken, path: String, data: Map<String, String>) -> Connection.Response,
-    private val jsonPost: (token: EASToken, path: String, body: String, rolecode: String) -> Connection.Response,
+    private val jsonPost: (token: EASToken, path: String, body: String) -> Connection.Response,
     private val jwFormPost: (token: EASToken, path: String, data: Map<String, String>, refererPath: String) -> Connection.Response,
     private val jwJsonPost: (token: EASToken, path: String, body: String, refererPath: String) -> Connection.Response,
     private val jwSelectionFormPostOnce: (token: EASToken, path: String, data: Map<String, String>, refererPath: String) -> Connection.Response,
@@ -1692,7 +1692,7 @@ internal class ShenzhenAcademicWebSource(
                     else -> "qm"
                 }
                 val body = """{"xn":"${term.yearCode}","xq":"${term.termCode}","qzqmFlag":"$qzqmFlag","type":"json"}"""
-                val resp = jsonPost(token, "/app/cjgl/xscjList?_lang=zh_CN", body, "06")
+                val resp = jsonPost(token, "/app/cjgl/xscjList?_lang=zh_CN", body)
                 val jo = JsonUtils.getJsonObject(resp.body())
                 if (ShenzhenImportApi.forbidden(resp)) {
                     res.postValue(DataState(DataState.STATE.FETCH_FAILED, ShenzhenImportApi.DENIED))
@@ -1754,7 +1754,7 @@ internal class ShenzhenAcademicWebSource(
                     else -> "qm"
                 }
                 val body = """{"xn":"${term.yearCode}","xq":"${term.termCode}","qzqmFlag":"$qzqmFlag","type":"json"}"""
-                val response = jsonPost(token, "/app/cjgl/xscjList?_lang=zh_CN", body, "06")
+                val response = jsonPost(token, "/app/cjgl/xscjList?_lang=zh_CN", body)
                 val json = JsonUtils.getJsonObject(response.body())
                 if (ShenzhenImportApi.forbidden(response)) {
                     currentCoroutineContext().ensureActive()
@@ -1816,7 +1816,7 @@ internal class ShenzhenAcademicWebSource(
         val body = """{"xn":"${term.yearCode}","xq":"${term.termCode}","qzqmFlag":"$qzqmFlag","type":"json"}"""
         val response = withContext(Dispatchers.IO) {
             currentCoroutineContext().ensureActive()
-            jsonPost(token, "/app/cjgl/xscjList?_lang=zh_CN", body, "06")
+            jsonPost(token, "/app/cjgl/xscjList?_lang=zh_CN", body)
         }
         val json = JsonUtils.getJsonObject(response.body())
         val denied = ShenzhenImportApi.forbidden(response)
@@ -1919,7 +1919,7 @@ internal class ShenzhenAcademicWebSource(
                     else -> "qm"
                 }
                 val body = """{"xn":"${term.yearCode}","xq":"${term.termCode}","qzqmFlag":"$qzqmFlag","type":"json"}"""
-                val resp = jsonPost(token, "/app/cjgl/xscjList?_lang=zh_CN", body, "06")
+                val resp = jsonPost(token, "/app/cjgl/xscjList?_lang=zh_CN", body)
                 val jo = JsonUtils.getJsonObject(resp.body())
                 if (ShenzhenImportApi.forbidden(resp)) {
                     res.postValue(DataState(DataState.STATE.FETCH_FAILED, ShenzhenImportApi.DENIED))
@@ -2130,7 +2130,7 @@ internal class ShenzhenAcademicWebSource(
     private fun fetchLegacyCumulativeScoreSummary(token: EASToken): ScoreSummary? {
         return try {
             val body = """{"type":"json","ksxnxq":"-1-1","jsxnxq":"-1-1","pylx":"${token.getStudentType()}"}"""
-            val resp = jsonPost(token, "/app/cjgl/xfj", body, "06")
+            val resp = jsonPost(token, "/app/cjgl/xfj", body)
             val jo = JsonUtils.getJsonObject(resp.body())
             if (isAuthExpiredResponse(resp) || isAuthExpiredJson(jo)) {
                 return null

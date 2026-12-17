@@ -42,7 +42,7 @@ class ShenzhenExamQueryContractTest : ExamQueryContractHarness() {
         assertEquals("POST", request.method)
         assertEquals(API_EXAM_PATH, request.path)
         assertEquals("bearer local-api-token", request.getHeader("authorization"))
-        assertEquals("06", request.getHeader("rolecode"))
+        assertEquals("02", request.getHeader("rolecode"))
         assertEquals("cn", request.getHeader("_lang"))
         assertTrue(request.getHeader("Content-Type").orEmpty().startsWith("application/json"))
         val body = jsonBody(request)
