@@ -193,11 +193,9 @@ class WebViewLoginActivity : AppCompatActivity() {
                 "AppleWebKit/537.36 (KHTML, like Gecko) " +
                 "Chrome/146.0.0.0 Safari/537.36"
 
-        // 深圳教务和 aTrust 需要桌面 UA。只在首次加载前设置，避免 WebView 在 CAS
-        // 回跳途中因 UA 改变而重发请求（即使没有显式 reload 也会触发）。
-        internal fun prepareShenzhenBrowser(view: WebView) {
-            view.settings.userAgentString = EAS_DESKTOP_USER_AGENT
+        internal fun prepareShenzhenBrowser(view: WebView, finished: () -> Boolean): ShenzhenLoginBrowser {
             view.setLayerType(View.LAYER_TYPE_SOFTWARE, null)
+            return ShenzhenLoginBrowser(view, EAS_DESKTOP_USER_AGENT, finished)
         }
 
         // CAS 表单仍使用默认合成层，避免软键盘光标错位。切换渲染层不重载页面。
@@ -258,6 +256,7 @@ class WebViewLoginActivity : AppCompatActivity() {
     private var easDesktopUserAgentApplied = false
     private var outdatedBrowserPageHits = 0
     private var shenzhenForceWebModeApplied = false
+    private var shenzhenBrowser: ShenzhenLoginBrowser? = null
     /**
      * 本次登录是否走内置 aTrust 通道的直连域（`https://jw.hitsz.edu.cn`）。
      * 由 [loadShenzhenEntry] 在加载前按 [ShenzhenATrustGate] 的结果置位，未置位时保持既有
@@ -496,7 +495,7 @@ class WebViewLoginActivity : AppCompatActivity() {
             @Suppress("DEPRECATION")
             settings.savePassword = false
             if (config.campus == EASToken.Campus.SHENZHEN) {
-                prepareShenzhenBrowser(this)
+                shenzhenBrowser = prepareShenzhenBrowser(this) { finished }
             } else if (needsWeihaiDesktopUserAgent(config.loginUrl)) {
                 easMobileUserAgent = settings.userAgentString
                 settings.userAgentString = EAS_DESKTOP_USER_AGENT
@@ -566,7 +565,9 @@ class WebViewLoginActivity : AppCompatActivity() {
                                 // 白名单内，否则丢弃，避免任意页面劫持主 WebView。
                                 if (!forwarded && WebViewSecurityPolicy.isAllowedPopupForward(config.campus, target)) {
                                     forwarded = true
-                                    this@WebViewLoginActivity.webView.loadUrl(checkNotNull(target))
+                                    val destination = checkNotNull(target)
+                                    shenzhenBrowser?.loadEntry(destination)
+                                        ?: this@WebViewLoginActivity.webView.loadUrl(destination)
                                     popup.post { popup.destroy() }
                                 } else if (!forwarded) {
                                     LogUtils.w("popup navigation blocked: ${safeUrl(target)}")
@@ -593,7 +594,9 @@ class WebViewLoginActivity : AppCompatActivity() {
                 ): Boolean {
                     if (!request.isForMainFrame) return false
                     val target = request.url?.toString()
-                    if (WebViewSecurityPolicy.isAllowedNavigation(config.campus, target)) return false
+                    if (WebViewSecurityPolicy.isAllowedNavigation(config.campus, target)) {
+                        return shenzhenBrowser?.shouldOverride(request) ?: false
+                    }
                     LogUtils.w("main frame navigation blocked: ${safeUrl(target)} campus=${config.campus}")
                     return true
                 }
@@ -644,7 +647,7 @@ class WebViewLoginActivity : AppCompatActivity() {
                     }
                     if (view != null && url != null) {
                         if (config.campus == EASToken.Campus.SHENZHEN) {
-                            updateShenzhenRendering(view, url)
+                            shenzhenBrowser?.pageStarted(url)
                         } else if (switchWeihaiUserAgentForNavigation(view, url)) {
                             return
                         }
@@ -898,7 +901,7 @@ class WebViewLoginActivity : AppCompatActivity() {
                         shenzhenPageFailed = true
                         stopCookiePolling()
                         config = configFor(config.campus, weihaiEntry)
-                        view.loadUrl(config.loginUrl)
+                        shenzhenBrowser?.loadEntry(config.loginUrl)
                         return
                     }
                     if (isExpectedShenzhenClientProbe(request)) {
@@ -970,7 +973,7 @@ class WebViewLoginActivity : AppCompatActivity() {
         shenzhenReauthenticationStarted = false
         shenzhenUnifiedLoginClicked = false
         shenzhenRoleSelectionClicked = false
-        webView.loadUrl(config.loginUrl)
+        shenzhenBrowser?.loadEntry(config.loginUrl)
     }
 
     private fun fallBackFromWeihaiUndergraduateDirect(view: WebView): Boolean {
@@ -2148,7 +2151,7 @@ class WebViewLoginActivity : AppCompatActivity() {
         ) ?: return false
         shenzhenReauthenticationStarted = true
         LogUtils.d("expired Shenzhen session page detected; opening CAS reauthentication")
-        view.loadUrl(destination)
+        shenzhenBrowser?.loadEntry(destination)
         return true
     }
 
@@ -2371,7 +2374,7 @@ class WebViewLoginActivity : AppCompatActivity() {
             view.settings.userAgentString = EAS_DESKTOP_USER_AGENT
             LogUtils.d("forcing desktop user agent before retrying outdated browser page")
         }
-        view.loadUrl(config.loginUrl)
+        shenzhenBrowser?.loadEntry(config.loginUrl) ?: view.loadUrl(config.loginUrl)
     }
 
     private fun parseJavascriptJson(raw: String): JSONObject {
@@ -2567,7 +2570,7 @@ class WebViewLoginActivity : AppCompatActivity() {
         if (autoOpeningJwts) return
         autoOpeningJwts = true
         LogUtils.d("auto opening JWTS campus=${config.campus}")
-        webView.loadUrl(config.jwtsUrl)
+        shenzhenBrowser?.loadEntry(config.jwtsUrl) ?: webView.loadUrl(config.jwtsUrl)
     }
 
     private fun startCookiePolling() {
@@ -3071,7 +3074,7 @@ class WebViewLoginActivity : AppCompatActivity() {
         vpnResumeAttempted = true
         leftForExternalVpn = false
         autoOpeningJwts = false
-        view.loadUrl(config.jwtsUrl)
+        shenzhenBrowser?.loadEntry(config.jwtsUrl)
     }
 
     override fun onPause() {
