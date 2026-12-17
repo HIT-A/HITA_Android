@@ -400,13 +400,19 @@ internal class ShenzhenTimetableWebSource(
         return withContext(Dispatchers.IO) {
             currentCoroutineContext().ensureActive()
             if (useWeb) return@withContext requestWebTimetable(token, selected, studentType)
-            val api = requestTimetable(token, selected, studentType)
-            // 逐周接口缺任意一周时，整份改用已验证的网页课表，绝不拼接两个来源的残缺数据。
-            if (api.state != DataState.STATE.FETCH_FAILED || !token.hasShenzhenWebSession()) {
-                return@withContext api
+            val api = requestApiTimetable(token, selected)
+            if (!token.hasShenzhenWebSession()) return@withContext api
+            // 只在这里切换一次数据源。网页解析失败不能被当作逐周请求失败再请求一遍。
+            when (api.state) {
+                DataState.STATE.NOT_LOGGED_IN, DataState.STATE.NOT_AVAILABLE ->
+                    requestWebTimetable(token, selected, studentType)
+                DataState.STATE.FETCH_FAILED -> {
+                    // 缺周时只接受完整、非空的网页课表，绝不拼接两份残缺结果。
+                    val web = requestWebTimetable(token, selected, studentType)
+                    web.takeIf { it.state == DataState.STATE.SUCCESS && !it.data.isNullOrEmpty() } ?: api
+                }
+                else -> api
             }
-            val web = requestWebTimetable(token, selected, studentType)
-            web.takeIf { it.state == DataState.STATE.SUCCESS && !it.data.isNullOrEmpty() } ?: api
         }
     }
 
@@ -438,7 +444,7 @@ internal class ShenzhenTimetableWebSource(
         return requireNotNull(json?.optJSONArray("content")) { "第${week}周课表数据不完整" }
     }
 
-    private suspend fun requestTimetable(token: EASToken, term: TermItem, studentType: String): DataState<List<CourseItem>> {
+    private suspend fun requestApiTimetable(token: EASToken, term: TermItem): DataState<List<CourseItem>> {
         try {
             // 总览按日期返回且可能没有周次，不能当作全学期数据。先验证第一周，
             // 再并发读取其余周次。任何一周失败都不得用残缺结果覆盖本地课表。
@@ -552,8 +558,7 @@ internal class ShenzhenTimetableWebSource(
                 return DataState(mergedAdjacent, DataState.STATE.SUCCESS)
             }
         } catch (expired: ApiSessionExpired) {
-            return if (token.hasShenzhenWebSession()) requestWebTimetable(token, term, studentType)
-            else expired.failure()
+            return expired.failure()
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (e: Exception) {

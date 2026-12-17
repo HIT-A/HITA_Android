@@ -328,6 +328,37 @@ class ShenzhenTimetableContractTest {
     }
 
     @Test
+    fun deniedApiThenWebPeriodRecoveryDoesNotGuessOrReopenAuthentication() {
+        apiResponse = { json("""{"code":403}""", 403) }
+        val extra = JSONObject().put("RWH", "T56").put("KEY", "xq4_jc3").put("ZC", "2,4")
+            .put("KSJC", 5).put("JSJC", 0).put("SKSJ", "隐私字段")
+        webResponse = { request ->
+            when (request.path) {
+                "/xszykb/queryxszykbzong" -> json(JSONArray(fixture("web-timetable.json")).put(extra).toString())
+                SELECTED_PATH -> json("[]")
+                else -> unexpected("Web", request)
+            }
+        }
+        val token = apiToken().apply { webCookies["SESSION"] = "local-web-session" }
+        val refused = awaitState { source.getTimetableOfTerm(term, token) }
+        assertEquals(DataState.STATE.FETCH_FAILED, refused.state)
+        assertEquals(null, refused.data)
+        val message = refused.message.orEmpty()
+        assertTrue(message.contains("第2行节次不完整") && message.contains("原课表已保留"))
+        assertTrue(message.contains("缺少结束节次") && !message.contains("隐私字段"))
+        assertEquals(1, webRequests.count { it.path == "/xszykb/queryxszykbzong" })
+
+        extra.put("SKSJ", "课程<br>第5节至第6节")
+        val imported = success { source.getTimetableOfTerm(term, token) }
+        assertEquals(2, imported.size)
+        assertEquals(5, imported.last().begin)
+        assertEquals(2, imported.last().last)
+        assertEquals(1, apiRequests.size)
+        assertEquals(2, webRequests.count { it.path == "/xszykb/queryxszykbzong" })
+        assertTrue(webRequests.none { it.getHeader("authorization") != null })
+    }
+
+    @Test
     fun expiredAppSessionUsesAvailableWebSessionThroughoutImport() {
         apiResponse = { json("""{"code":401}""", 401) }
         webResponse = { request ->
