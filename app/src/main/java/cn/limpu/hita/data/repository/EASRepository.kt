@@ -488,7 +488,11 @@ class EASRepository @Inject internal constructor(
             }
             LogUtils.d("login: saving token campus=$campus hasDisplayInfo=$hasDisplayInfo")
             if (saveEasToken(finalToken, expectedEpoch, credentialsToSave, verifiedBenbuLogin = campus == EASToken.Campus.BENBU)) {
-                result.value = DataState(true, DataState.STATE.SUCCESS).apply { message = loginNotice }
+                result.value = DataState(true, DataState.STATE.SUCCESS).apply {
+                    message = if (finalToken.shenzhenWebTermsFirstUntil > 0L && finalToken.hasShenzhenWebSession()) {
+                        "本研已登录，学期列表受限（403），将优先尝试已有的深圳网页会话"
+                    } else loginNotice
+                }
             } else {
                 result.value = DataState(false, DataState.STATE.NOT_LOGGED_IN)
             }
@@ -1348,6 +1352,7 @@ class EASRepository @Inject internal constructor(
             if (token.accessToken != previousBearer) {
                 if (stored.cookies != previousCookies) return
                 stored.accessToken = token.accessToken
+                stored.shenzhenWebTermsFirstUntil = 0L
                 stored.refreshToken = token.refreshToken
                 stored.cookies = HashMap(token.cookies)
             } else {
@@ -1414,6 +1419,7 @@ class EASRepository @Inject internal constructor(
 
     private fun EASToken.restoreShenzhenApiSession(stored: EASToken) {
         accessToken = stored.accessToken
+        shenzhenWebTermsFirstUntil = stored.shenzhenWebTermsFirstUntil
         refreshToken = stored.refreshToken
         cookies = HashMap(stored.cookies)
         // 本研保存密码使用登录名，/user/me 可能只返回同一人的学号。

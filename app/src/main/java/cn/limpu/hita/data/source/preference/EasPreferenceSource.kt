@@ -77,6 +77,7 @@ private fun EASToken.sessionCopy() = EASToken().also { copy ->
     copy.sessionGeneration = sessionGeneration
     copy.cookies = HashMap(cookies)
     copy.shenzhenWebRevision = shenzhenWebRevision
+    copy.shenzhenWebTermsFirstUntil = shenzhenWebTermsFirstUntil
     copy.webCookies = HashMap(webCookies)
 }
 

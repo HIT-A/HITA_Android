@@ -28,6 +28,9 @@ class EASToken {
     // Only for this detached query. Do not persist a rejection or erase the separate Web session.
     @Transient @Volatile internal var shenzhenApiRejected = false
 
+    // 只影响深圳学期查询的优先顺序。随本研会话在内存中传递，不写入磁盘。
+    @Transient internal var shenzhenWebTermsFirstUntil = 0L
+
     // 仅作用于本次查询快照，绝不写入保存的登录态。
     @Transient internal var allowShenzhenApiRelogin = true
 

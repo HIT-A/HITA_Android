@@ -16,7 +16,10 @@ internal object ShenzhenImportApi {
     const val WEEK = "/app/Kbcx/query"
     const val DENIED = "深圳本研接口拒绝访问（403），请使用深圳网页登录或稍后重试"
 
-    const val TERMS_DENIED = "深圳本研学期列表拒绝访问（403），请稍后重试或使用深圳网页登录"
+    const val TERMS_DENIED = "本研学期列表受限（403），请用同一学号进行深圳网页登录，或稍后重试"
+    const val TERMS_WEB_EXPIRED = "本研学期列表受限（403），深圳网页会话已过期，请用同一学号重新网页登录"
+    const val TERMS_WEB_UNAVAILABLE = "本研学期列表受限（403），网页学期列表也暂时不可用，请稍后重试"
+    const val PREFER_WEB_TERMS_MS = 30_000L
     const val WEEK_DENIED = "深圳本研周课表拒绝访问（403），请稍后重试或使用深圳网页登录"
 
     // 学期接口无权访问时，只接受本次认证明确返回的同一学号，不能借用旧会话校验。

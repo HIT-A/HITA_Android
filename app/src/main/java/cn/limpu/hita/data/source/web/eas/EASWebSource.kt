@@ -216,8 +216,8 @@ class EASWebSource internal constructor(
 
         fun denied(response: Connection.Response, bearer: String?): Boolean {
             if (!ShenzhenImportApi.forbidden(response)) return false
-            // 某个业务的 403 不等于账号失效。仅在本次导入中标记本研学期或周课表不可用。
-            if (!verifyNewLogin && (path == ShenzhenImportApi.TERMS || path == ShenzhenImportApi.WEEK)) synchronized(token) {
+            // 学期拒绝只由学期查询处理，不得把后面的周课表、成绩等请求一起切到网页。
+            if (path == ShenzhenImportApi.WEEK) synchronized(token) {
                 if (token.accessToken == bearer) token.shenzhenApiRejected = true
             }
             return true
@@ -272,6 +272,7 @@ class EASWebSource internal constructor(
                 val previousBearer = token.accessToken
                 if (!changed) {
                     token.accessToken = candidate.accessToken
+                    token.shenzhenWebTermsFirstUntil = 0L
                     token.refreshToken = candidate.refreshToken
                     token.cookies = HashMap(candidate.cookies)
                 }
@@ -636,9 +637,14 @@ class EASWebSource internal constructor(
                     return@Thread
                 }
                 if (ShenzhenImportApi.forbidden(probe)) {
-                    if (ShenzhenImportApi.canKeepLoginAfterTermDenial(token, probe)) {
+                    val confirmed = ShenzhenImportApi.canKeepLoginAfterTermDenial(token, probe)
+                    LogUtils.d("Shenzhen login: stage=terms http=${probe.statusCode()} " +
+                        "denial=${if (probe.statusCode() == 403) "http" else "business"} confirmed=$confirmed")
+                    if (confirmed) {
+                        token.shenzhenWebTermsFirstUntil =
+                            android.os.SystemClock.elapsedRealtime() + ShenzhenImportApi.PREFER_WEB_TERMS_MS
                         res.postValue(DataState(token, DataState.STATE.SUCCESS).apply {
-                            message = "本研已登录，学期列表暂不可用（403），请稍后重试"
+                            message = "本研已登录，学期列表受限（403），可用同一学号登录深圳网页教务"
                         })
                     } else {
                         res.postValue(DataState(DataState.STATE.FETCH_FAILED,
@@ -728,13 +734,17 @@ class EASWebSource internal constructor(
                     return@Thread
                 }
                 val resp = authedFormPost(token, ShenzhenImportApi.TERMS)
-                if (ShenzhenCoreDataSourcePolicy.shouldUseWebFallback(token)) {
-                    res.postValue(checkWebLogin(token))
-                    return@Thread
-                }
                 val result = when {
-                    ShenzhenImportApi.forbidden(resp) ->
-                        DataState<Pair<Boolean, EASToken>>(DataState.STATE.FETCH_FAILED, ShenzhenImportApi.TERMS_DENIED)
+                    ShenzhenImportApi.forbidden(resp) -> {
+                        // 网页失效也不能证明本研账号失效。只接受网页明确校验成功的结果。
+                        val web = if (token.hasShenzhenWebSession()) checkWebLogin(token) else null
+                        if (web?.data?.first == true) web else DataState<Pair<Boolean, EASToken>>(
+                            DataState.STATE.FETCH_FAILED,
+                            if (web?.data?.first == false) ShenzhenImportApi.TERMS_WEB_EXPIRED
+                            else ShenzhenImportApi.TERMS_DENIED
+                        )
+                    }
+                    ShenzhenCoreDataSourcePolicy.shouldUseWebFallback(token) -> checkWebLogin(token)
                     isAuthExpiredResponse(resp) -> DataState(Pair(false, token))
                     ShenzhenImportApi.hasTerms(resp, allowStatusOnly = true) -> DataState(Pair(true, token))
                     else -> DataState(DataState.STATE.FETCH_FAILED)

@@ -166,14 +166,34 @@ internal class ShenzhenAcademicWebSource(
         val studentType = token.getStudentType()
         return try {
             checkCancelled?.invoke()
+            // 登录探测刚收到 403 时，优先用同一账号已有的网页会话。没有网页会话时仍允许立即重试本研。
+            // 网页失败后只查一次本研，避免在两个来源之间往返。
+            fun webTermsAfterDenial() = requestShenzhenWebTerms(
+                token, true, studentType, checkCancelled, preferAcademicTerm = true
+            )
+            val webFirst = canUseWeb && token.shenzhenWebTermsFirstUntil > android.os.SystemClock.elapsedRealtime()
+            val webAttempt = if (webFirst) {
+                val result = webTermsAfterDenial()
+                checkCancelled?.invoke()
+                LogUtils.d("Shenzhen terms: afterLogin403 web=${result.state}")
+                if (result.state == DataState.STATE.SUCCESS) return result
+                result
+            } else null
             val resp = authedFormPost(token, ShenzhenImportApi.TERMS, emptyMap())
             checkCancelled?.invoke()
             if (ShenzhenImportApi.forbidden(resp)) {
-                if (canUseWeb) return requestShenzhenWebTerms(token, true, studentType, checkCancelled)
-                return DataState(DataState.STATE.NOT_AVAILABLE, ShenzhenImportApi.TERMS_DENIED)
+                val web = webAttempt ?: if (canUseWeb) webTermsAfterDenial() else null
+                val message = when (web?.state) {
+                    DataState.STATE.SUCCESS -> return web
+                    DataState.STATE.NOT_LOGGED_IN -> ShenzhenImportApi.TERMS_WEB_EXPIRED
+                    null -> ShenzhenImportApi.TERMS_DENIED
+                    else -> ShenzhenImportApi.TERMS_WEB_UNAVAILABLE
+                }
+                return DataState(DataState.STATE.NOT_AVAILABLE, message)
             }
             if (isAuthExpiredResponse(resp)) {
                 // A successful Web login can coexist with an expired API bearer.
+                if (webAttempt != null) return webAttempt
                 if (canUseWeb) return requestShenzhenWebTerms(token, true, studentType, checkCancelled)
                 return DataState(DataState.STATE.NOT_LOGGED_IN)
             }
@@ -218,7 +238,7 @@ internal class ShenzhenAcademicWebSource(
         val studentType = token.getStudentType()
         return withContext(Dispatchers.IO) {
             val context = currentCoroutineContext()
-            val result = requestShenzhenWebTerms(token, hasWebSession, studentType) { context.ensureActive() }
+            val result = requestShenzhenWebTerms(token, hasWebSession, studentType, checkCancelled = { context.ensureActive() })
             context.ensureActive()
             result
         }
@@ -229,6 +249,7 @@ internal class ShenzhenAcademicWebSource(
         capturedHasWebSession: Boolean? = null,
         capturedStudentType: String? = null,
         checkCancelled: (() -> Unit)? = null,
+        preferAcademicTerm: Boolean = false,
     ): DataState<List<TermItem>> {
         checkCancelled?.invoke()
         if (!(capturedHasWebSession ?: token.hasShenzhenWebSession())) {
@@ -259,6 +280,10 @@ internal class ShenzhenAcademicWebSource(
                 DataState(DataState.STATE.FETCH_FAILED, "学期列表解析失败")
             } else {
                 checkCancelled?.invoke()
+                // 选课窗口可能已经开放下学期。替代本研学期列表时以唯一明确的在读学期为准。
+                if (preferAcademicTerm && terms.count { it.isCurrent } == 1) {
+                    return DataState(terms, DataState.STATE.SUCCESS)
+                }
                 val selectionResponse = jwFormPost(token, "/Xsxk/queryXkdqXnxq",
                     mapOf("p_pylx" to (capturedStudentType ?: token.getStudentType())), "/Xsxk/query/1")
                 checkCancelled?.invoke()
@@ -1709,13 +1734,16 @@ internal class ShenzhenAcademicWebSource(
     ): DataState<List<CourseScoreItem>> = withContext(Dispatchers.IO) {
         try {
             currentCoroutineContext().ensureActive()
-            if (ShenzhenCoreDataSourcePolicy.shouldUseWebFallback(token)) {
+            fun webScores(): DataState<List<CourseScoreItem>> {
                 val fetched = fetchShenzhenWebScoreItems(term, token, testType)
-                if (fetched.authExpired) {
+                return if (fetched.authExpired) {
                     DataState(DataState.STATE.NOT_LOGGED_IN, "深圳 Web 会话已失效")
                 } else {
                     DataState(fetched.items, DataState.STATE.SUCCESS)
                 }
+            }
+            if (ShenzhenCoreDataSourcePolicy.shouldUseWebFallback(token)) {
+                webScores()
             } else {
                 val qzqmFlag = when (testType) {
                     EASService.TestType.NORMAL -> "qm"
@@ -1726,7 +1754,9 @@ internal class ShenzhenAcademicWebSource(
                 val response = jsonPost(token, "/app/cjgl/xscjList?_lang=zh_CN", body, "06")
                 val json = JsonUtils.getJsonObject(response.body())
                 if (ShenzhenImportApi.forbidden(response)) {
-                    DataState(DataState.STATE.FETCH_FAILED, ShenzhenImportApi.DENIED)
+                    currentCoroutineContext().ensureActive()
+                    if (token.hasShenzhenWebSession()) webScores()
+                    else DataState(DataState.STATE.FETCH_FAILED, ShenzhenImportApi.DENIED)
                 } else if (isAuthExpiredResponse(response) || (response.statusCode() == 200 && isAuthExpiredJson(json))) {
                     DataState(DataState.STATE.NOT_LOGGED_IN)
                 } else if (response.statusCode() != 200) {
