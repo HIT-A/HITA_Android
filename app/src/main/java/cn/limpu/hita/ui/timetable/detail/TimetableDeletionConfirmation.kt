@@ -20,20 +20,33 @@ internal fun TimetableDeletionConfirmation(
     onDismiss: () -> Unit,
     onConfirm: () -> Unit,
     subjects: Boolean = false,
+    confirmLocalRemoval: Boolean = false,
 ) {
     AlertDialog(
         onDismissRequest = { if (!busy) onDismiss() },
-        title = { Text(stringResource(if (subjects) R.string.timetable_audit_delete_subjects else R.string.timetable_audit_delete_tables, names.size)) },
+        title = {
+            val title = when {
+                subjects -> R.string.timetable_audit_delete_subjects
+                confirmLocalRemoval -> R.string.timetable_delete_unmatched
+                else -> R.string.timetable_audit_delete_tables
+            }
+            Text(stringResource(title, names.size))
+        },
         text = { Text(
             stringResource(
-                if (subjects) R.string.timetable_audit_delete_subjects_hint else R.string.timetable_audit_delete_tables_hint,
+                when {
+                    subjects -> R.string.timetable_audit_delete_subjects_hint
+                    confirmLocalRemoval -> R.string.timetable_delete_unmatched_hint
+                    else -> R.string.timetable_audit_delete_tables_hint
+                },
                 names.joinToString("\n"),
             ),
             modifier = Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState()),
         ) },
         confirmButton = {
             TextButton(onClick = onConfirm, enabled = !busy) {
-                Text(stringResource(R.string.button_confirm), color = if (busy) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error)
+                val action = if (confirmLocalRemoval) R.string.timetable_delete_local_copy else R.string.button_confirm
+                Text(stringResource(action), color = if (busy) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error)
             }
         },
         dismissButton = {

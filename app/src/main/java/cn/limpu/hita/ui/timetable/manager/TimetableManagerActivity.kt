@@ -208,11 +208,13 @@ class TimetableManagerActivity : HiltBaseActivity<ComposeViewBinding>() {
                 )
 
                 viewModel.deleteTarget?.let { target ->
+                    val shown = viewModel.localRemoval
                     TimetableDeletionConfirmation(
                         names = target.map { it.name ?: getString(R.string.default_timetable_name) },
                         busy = viewModel.deleting,
+                        confirmLocalRemoval = shown != null,
                         onDismiss = viewModel::cancelDelete,
-                        onConfirm = viewModel::confirmDelete,
+                        onConfirm = { viewModel.confirmDelete(shown) },
                     )
                 }
 

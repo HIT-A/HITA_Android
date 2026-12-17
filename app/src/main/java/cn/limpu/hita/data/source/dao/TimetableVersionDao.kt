@@ -29,6 +29,12 @@ interface TimetableVersionDao {
     @Query("SELECT DISTINCT ownerKey FROM timetable_source_baseline WHERE timetableId=:table")
     fun sourceOwners(table: String): List<String>
     @Insert(onConflict = OnConflictStrategy.REPLACE) fun saveSource(state: TimetableSourceBaselineEntity)
+    // 老课表可能只有版本记录，没有导入基线。删除前同时核对两处，编辑权限仍独立判断。
+    @Query("""SELECT ownerKey FROM timetable_source_baseline WHERE timetableId=:table
+        UNION SELECT ownerKey FROM timetable_version WHERE timetableId=:table AND ownerKey != 'local'""")
+    fun removalOwners(table: String): List<String>
+    @Query("DELETE FROM timetable_version WHERE timetableId IN (:ids)") fun deleteVersionsForTables(ids: List<String>)
+    @Query("DELETE FROM timetable_source_baseline WHERE timetableId IN (:ids)") fun deleteSourcesForTables(ids: List<String>)
     @Query("DELETE FROM timetable_version") fun clearVersions()
     @Query("DELETE FROM timetable_source_baseline") fun clearSources()
 }

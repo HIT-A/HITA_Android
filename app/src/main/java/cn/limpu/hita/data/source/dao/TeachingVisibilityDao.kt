@@ -16,5 +16,6 @@ interface TeachingVisibilityDao {
     @Query("UPDATE teaching_visibility SET preferenceId=:toId, hidden=:hidden WHERE preferenceId=:fromId")
     fun merge(fromId: String, toId: String, hidden: Int)
     @Query("DELETE FROM teaching_visibility WHERE timetableId NOT IN (SELECT id FROM timetable)") fun prune()
+    @Query("DELETE FROM teaching_visibility WHERE timetableId IN (:ids)") fun deleteForTables(ids: List<String>)
     @Query("DELETE FROM teaching_visibility") fun clear()
 }

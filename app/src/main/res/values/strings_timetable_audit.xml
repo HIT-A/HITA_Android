@@ -3,8 +3,12 @@
     <string name="timetable_audit_empty">还没有课表</string>
     <string name="timetable_audit_import">导入课表</string>
     <string name="timetable_audit_delete_tables">删除本机课表（%1$d 张）？</string>
-    <string name="timetable_audit_delete_tables_hint">%1$s\n\n表内的课程和日程将从此设备删除，无法撤销。此操作不会修改教务系统。</string>
+    <string name="timetable_audit_delete_tables_hint">%1$s\n\n表内的课程、日程和历史记录将从此设备删除，无法撤销。此操作不会修改教务系统。</string>
     <string name="timetable_audit_delete_succeeded">已删除本机课表</string>
+    <string name="timetable_delete_unmatched">仍要删除这 %1$d 张课表吗？</string>
+    <string name="timetable_delete_unmatched_hint">无法确认所有课表都来自当前教务账号。继续将删除这台设备上的课程、日程和历史记录，无法撤销。学校教务系统中的数据不受影响。\n\n%1$s</string>
+    <string name="timetable_delete_local_copy">仅删除本机副本</string>
+    <string name="timetable_delete_changed">课表或登录状态已变化，请重新选择</string>
     <string name="timetable_audit_write_failed">未能保存更改，请检查后重试</string>
     <string name="timetable_audit_delete_subjects">删除个人课时或隐藏教务课时（%1$d 门）？</string>
     <string name="timetable_audit_delete_subjects_hint">%1$s\n\n个人课时从此设备删除；教务课时仅隐藏，可在「隐藏的教务课程」中重新显示。</string>

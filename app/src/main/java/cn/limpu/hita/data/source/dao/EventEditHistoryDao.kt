@@ -26,6 +26,9 @@ interface EventEditHistoryDao {
     )
     fun deleteOldestSync(overflow: Int)
 
+    @Query("DELETE FROM event_edit_history WHERE timetableId IN (:ids)")
+    fun deleteForTables(ids: List<String>)
+
     @Query("SELECT COUNT(*) FROM event_edit_history")
     fun countSync(): Int
 }

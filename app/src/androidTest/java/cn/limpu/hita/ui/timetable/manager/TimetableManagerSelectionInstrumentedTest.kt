@@ -11,6 +11,7 @@ import cn.limpu.hita.data.AppDatabase
 import cn.limpu.hita.data.model.timetable.DisplayScope
 import cn.limpu.hita.data.model.timetable.Timetable
 import cn.limpu.hita.data.model.timetable.TimetableGroupEntity
+import cn.limpu.hita.data.model.timetable.TimetableSourceBaselineEntity
 import cn.limpu.hita.data.repository.DisplayScopeResolver
 import cn.limpu.hita.data.repository.FriendTimetableRepository
 import cn.limpu.hita.data.repository.TimetableExportRepository
@@ -87,6 +88,39 @@ class TimetableManagerSelectionInstrumentedTest {
                 previousPreferences.forEach { (key, value) -> if (value is String) putString(key, value) }
             }.commit()
         }
+    }
+
+    @Test fun unmatchedLocalCopyRequiresConfirmationAndCancelDoesNotDelete() {
+        val item = requireNotNull(db.timetableDao().getTimetableByIdSync("initial"))
+        item.code = "SHENZHEN:2026-2027-1"
+        db.timetableDao().saveTimetableSync(item)
+        db.timetableVersionDao().saveSource(TimetableSourceBaselineEntity("previous", item.id, "{}"))
+        fun firstConfirm() {
+            instrumentation.runOnMainSync {
+                model.selectedTimetableIds = setOf(item.id)
+                model.requestDelete(listOf(item))
+                model.confirmDelete(null)
+            }
+            flush()
+            assertTrue(model.localRemoval != null)
+            assertNull(model.importMessage)
+            assertTrue(db.timetableDao().getTimetableByIdSync(item.id) != null)
+        }
+        firstConfirm()
+        instrumentation.runOnMainSync { model.cancelDelete() }
+        assertNull(model.localRemoval)
+        assertNull(model.deleteTarget)
+        firstConfirm()
+        instrumentation.runOnMainSync { model.confirmDelete(null) } // 旧弹窗迟到的第二次点击
+        flush()
+        assertTrue(db.timetableDao().getTimetableByIdSync(item.id) != null)
+        val shown = requireNotNull(model.localRemoval)
+        instrumentation.runOnMainSync { model.confirmDelete(shown) }
+        flush()
+        assertNull(model.localRemoval)
+        assertNull(model.deleteTarget)
+        assertTrue(model.selectedTimetableIds.isEmpty())
+        assertTrue(db.timetableDao().getTimetablesSync().isEmpty())
     }
 
     @Test fun joiningGroupSelectsItOnceAfterSuccessfulMembershipWrite() {
