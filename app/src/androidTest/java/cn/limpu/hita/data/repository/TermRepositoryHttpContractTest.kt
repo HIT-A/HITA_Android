@@ -171,8 +171,7 @@ class TermRepositoryHttpContractTest : TermRepositoryContractHarness() {
             val result = awaitState { fixture.repository.login("student", "local-only") }
             assertEquals(DataState.STATE.SUCCESS, result.state)
             assertEquals(true, result.data)
-            assertTrue(result.message.orEmpty().contains("学期列表"))
-            assertTrue(result.message.orEmpty().contains("403"))
+            assertTrue(result.message.isNullOrBlank())
             val stored = fixture.preferences.getEasToken()
             assertEquals("new", stored.accessToken)
             assertEquals("new", stored.cookies["JSESSIONID"])
@@ -207,7 +206,7 @@ class TermRepositoryHttpContractTest : TermRepositoryContractHarness() {
             } }
             val login = awaitState { fixture.repository.login("student", "local-only") }
             assertEquals(true, login.data)
-            assertTrue(login.message.orEmpty().contains("已有"))
+            assertTrue(login.message.isNullOrBlank())
             assertTrue(webRequests.isEmpty())
             val session = fixture.newFacade().captureQuerySession()
             val terms = if (status == 403) session.service.getAllTermsOnce(session.token)
@@ -239,10 +238,13 @@ class TermRepositoryHttpContractTest : TermRepositoryContractHarness() {
         } }
         val login = awaitState { fixture.repository.login("other", "local-only") }
         assertEquals(true, login.data)
-        assertTrue(login.message.orEmpty().contains("同一学号"))
+        assertTrue(login.message.isNullOrBlank())
         val session = fixture.repository.captureQuerySession()
         assertFalse(session.token.hasShenzhenWebSession())
-        assertEquals(DataState.STATE.NOT_AVAILABLE, session.service.getAllTermsOnce(session.token).state)
+        val denied = session.service.getAllTermsOnce(session.token)
+        assertEquals(DataState.STATE.NOT_AVAILABLE, denied.state)
+        assertTrue(denied.message.orEmpty().contains("403"))
+        assertTrue(denied.message.orEmpty().contains("深圳网页登录"))
         assertFalse(session.token.shenzhenApiRejected)
         apiResponse = { json("""{"code":200,"content":[{"XN":"2026-2027","XQ":"1"}]}""") }
         assertEquals(1, session.service.getAllTermsOnce(session.token).data?.size)

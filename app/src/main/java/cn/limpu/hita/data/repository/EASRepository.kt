@@ -426,7 +426,6 @@ class EASRepository @Inject internal constructor(
                     campus,
                     expectedEpoch = expectedEpoch,
                     credentialsToSave = credentialToSave,
-                    loginNotice = state.message.takeIf { credentialToSave != null }
                 )
             }
             result.removeSource(loginSource)
@@ -441,7 +440,6 @@ class EASRepository @Inject internal constructor(
         attempt: Int = 0,
         expectedEpoch: Long,
         credentialsToSave: EasCredential? = null,
-        loginNotice: String? = null
     ) {
         if (authEpoch.get() != expectedEpoch) {
             result.value = DataState(false, DataState.STATE.NOT_LOGGED_IN)
@@ -473,7 +471,6 @@ class EASRepository @Inject internal constructor(
                             attempt + 1,
                             expectedEpoch,
                             credentialsToSave,
-                            loginNotice
                         )
                     },
                     LOGIN_ENRICH_RETRY_DELAY_MS
@@ -488,11 +485,7 @@ class EASRepository @Inject internal constructor(
             }
             LogUtils.d("login: saving token campus=$campus hasDisplayInfo=$hasDisplayInfo")
             if (saveEasToken(finalToken, expectedEpoch, credentialsToSave, verifiedBenbuLogin = campus == EASToken.Campus.BENBU)) {
-                result.value = DataState(true, DataState.STATE.SUCCESS).apply {
-                    message = if (finalToken.shenzhenWebTermsFirstUntil > 0L && finalToken.hasShenzhenWebSession()) {
-                        "本研已登录，学期列表受限（403），将优先尝试已有的深圳网页会话"
-                    } else loginNotice
-                }
+                result.value = DataState(true, DataState.STATE.SUCCESS)
             } else {
                 result.value = DataState(false, DataState.STATE.NOT_LOGGED_IN)
             }

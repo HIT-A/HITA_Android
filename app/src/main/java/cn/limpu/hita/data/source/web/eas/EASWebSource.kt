@@ -643,9 +643,8 @@ class EASWebSource internal constructor(
                     if (confirmed) {
                         token.shenzhenWebTermsFirstUntil =
                             android.os.SystemClock.elapsedRealtime() + ShenzhenImportApi.PREFER_WEB_TERMS_MS
-                        res.postValue(DataState(token, DataState.STATE.SUCCESS).apply {
-                            message = "本研已登录，学期列表受限（403），可用同一学号登录深圳网页教务"
-                        })
+                        // 探测只决定学期查询的优先来源。只有实际查询仍失败时才提示用户。
+                        res.postValue(DataState(token, DataState.STATE.SUCCESS))
                     } else {
                         res.postValue(DataState(DataState.STATE.FETCH_FAILED,
                             "本研学期验证被拒（403），未能确认身份，请用学号或深圳网页登录"))
