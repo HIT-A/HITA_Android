@@ -193,6 +193,21 @@ class WebViewLoginActivity : AppCompatActivity() {
                 "AppleWebKit/537.36 (KHTML, like Gecko) " +
                 "Chrome/146.0.0.0 Safari/537.36"
 
+        // 深圳教务和 aTrust 需要桌面 UA。只在首次加载前设置，避免 WebView 在 CAS
+        // 回跳途中因 UA 改变而重发请求（即使没有显式 reload 也会触发）。
+        internal fun prepareShenzhenBrowser(view: WebView) {
+            view.settings.userAgentString = EAS_DESKTOP_USER_AGENT
+            view.setLayerType(View.LAYER_TYPE_SOFTWARE, null)
+        }
+
+        // CAS 表单仍使用默认合成层，避免软键盘光标错位。切换渲染层不重载页面。
+        internal fun updateShenzhenRendering(view: WebView, url: String) {
+            val software = WebLoginSuccessPolicy.isShenzhenAcademicEntry(url) ||
+                Uri.parse(url).host.equals("trust.hitsz.edu.cn", ignoreCase = true)
+            val layer = if (software) View.LAYER_TYPE_SOFTWARE else View.LAYER_TYPE_NONE
+            if (view.layerType != layer) view.setLayerType(layer, null)
+        }
+
         /** 「浏览器已过时」拦截页兜底：第 1 次退回登录入口，第 2 次明确失败收尾。 */
         private const val MAX_OUTDATED_BROWSER_FALLBACK = 1
         private val BENBU_PORTAL_HOSTS = setOf(
@@ -480,22 +495,13 @@ class WebViewLoginActivity : AppCompatActivity() {
             settings.saveFormData = false
             @Suppress("DEPRECATION")
             settings.savePassword = false
-            if (needsEasDesktopUserAgent(config.loginUrl)) {
-                // 教务浏览器路由只认桌面 UA：深圳 aTrust 门户、威海研究生 yjsgl 教务页
-                // 都会按移动 UA 下发「浏览器已过时」拦截页。统一身份认证（CAS）登录页
-                // 由 switchEasUserAgentForNavigation 切回移动 UA，登录表单渲染与自动
-                // 填充行为不随本次改动变化。
+            if (config.campus == EASToken.Campus.SHENZHEN) {
+                prepareShenzhenBrowser(this)
+            } else if (needsWeihaiDesktopUserAgent(config.loginUrl)) {
                 easMobileUserAgent = settings.userAgentString
                 settings.userAgentString = EAS_DESKTOP_USER_AGENT
                 easDesktopUserAgentApplied = true
-                if (config.campus == EASToken.Campus.SHENZHEN) {
-                    // The aTrust mobile route requires its native UEM client. Use its browser
-                    // route here; software rendering is an aTrust-route requirement only.
-                    setLayerType(View.LAYER_TYPE_SOFTWARE, null)
-                    LogUtils.d("using desktop user agent and software layer for Shenzhen aTrust portal")
-                } else {
-                    LogUtils.d("using desktop user agent for Weihai WebVPN EAS pages")
-                }
+                LogUtils.d("using desktop user agent for Weihai WebVPN EAS pages")
             }
             settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -636,8 +642,12 @@ class WebViewLoginActivity : AppCompatActivity() {
                                 "url=${safeUrl(url)}"
                         )
                     }
-                    if (view != null && url != null && switchEasUserAgentForNavigation(view, url)) {
-                        return
+                    if (view != null && url != null) {
+                        if (config.campus == EASToken.Campus.SHENZHEN) {
+                            updateShenzhenRendering(view, url)
+                        } else if (switchWeihaiUserAgentForNavigation(view, url)) {
+                            return
+                        }
                     }
                     mfaDetectionGeneration++
                     mfaState = MfaOverlayState()
@@ -672,6 +682,11 @@ class WebViewLoginActivity : AppCompatActivity() {
 
                 override fun onPageCommitVisible(view: WebView, url: String) {
                     super.onPageCommitVisible(view, url)
+                    // 服务端重定向可能只在提交时给出最终地址。
+                    if (config.campus == EASToken.Campus.SHENZHEN) {
+                        if (finished || url != view.url) return
+                        updateShenzhenRendering(view, url)
+                    }
                     logWebViewRenderMarker("page-commit-visible", view, url)
                     fitBenbuSliderPopup(view, url)
                     if (isMfaPage(url)) {
@@ -739,7 +754,7 @@ class WebViewLoginActivity : AppCompatActivity() {
                         return
                     }
                     schedulePageDiagnostics(view, url)
-                    if (ensureEasDesktopUserAgentForProxy(view, url)) {
+                    if (ensureWeihaiDesktopUserAgent(view, url)) {
                         return
                     }
                     detectOutdatedBrowserPage(view, url)
@@ -2225,49 +2240,15 @@ class WebViewLoginActivity : AppCompatActivity() {
         attempt(0)
     }
 
-    /**
-     * 该 URL 是否必须以桌面 UA 请求：
-     * - 深圳 aTrust 浏览器路由/教务代理域只认桌面 UA；
-     * - 威海研究生 yjsgl 教务页（WebVPN 反代）按移动 UA 下发「浏览器已过时」拦截页，
-     *   本科 jwts 链路无拦截页报告，维持移动 UA 不变。
-     * 统一身份认证（CAS，路径含 /authserver/）一律保持移动 UA：登录表单渲染与
-     * 自动填充行为不随本次改动变化。
-     */
-    private fun needsEasDesktopUserAgent(url: String): Boolean {
-        return when (config.campus) {
-            EASToken.Campus.WEIHAI -> isWeihaiGraduate && isWeihaiGraduateAcademicPage(url)
-            EASToken.Campus.SHENZHEN -> {
-                val host = Uri.parse(url).host.orEmpty()
-                // 直连模式下教务落点就是 jw.hitsz.edu.cn，它与代理域同样只认桌面 UA。
-                host.equals(Uri.parse(CampusUrls.SHENZHEN_PROXY_BASE).host.orEmpty(), ignoreCase = true) ||
-                    host.equals("trust.hitsz.edu.cn", ignoreCase = true) ||
-                    (shenzhenDirectMode &&
-                        host.equals(
-                            Uri.parse(CampusUrls.SHENZHEN_DIRECT_BASE).host.orEmpty(),
-                            ignoreCase = true
-                        ))
-            }
-            else -> false
-        }
-    }
-
-    /**
-     * 威海研究生教务系统（yjsgl.hitwh.edu.cn 经 WebVPN 反代）的页面。CAS/统一认证**表单页**
-     * （路径含 /authserver/）必须留在移动 UA 上，否则原生输入法光标与 HTML input 错位；
-     * 其余研究生教务页面（含登录入口 `/cas` 与登录后的业务页）都要桌面 UA，否则服务端
-     * 按 UA 判定浏览器过时并下发拦截页。判定本身由 [WeihaiGraduateSessionPolicy] 承担，
-     * 便于离线测试覆盖。
-     */
-    private fun isWeihaiGraduateAcademicPage(url: String): Boolean =
-        cn.limpu.hita.data.source.web.eas.WeihaiGraduateSessionPolicy
+    // 威海研究生教务页仍需桌面 UA，进入 CAS 表单时沿用原来的移动 UA。
+    private fun needsWeihaiDesktopUserAgent(url: String): Boolean =
+        isWeihaiGraduate && cn.limpu.hita.data.source.web.eas.WeihaiGraduateSessionPolicy
             .needsDesktopUserAgentFor(url)
 
-    private fun switchEasUserAgentForNavigation(view: WebView, url: String): Boolean {
-        if (config.campus != EASToken.Campus.SHENZHEN &&
-            config.campus != EASToken.Campus.WEIHAI
-        ) return false
+    private fun switchWeihaiUserAgentForNavigation(view: WebView, url: String): Boolean {
+        if (config.campus != EASToken.Campus.WEIHAI) return false
         val host = Uri.parse(url).host.orEmpty()
-        val needsDesktopUserAgent = needsEasDesktopUserAgent(url)
+        val needsDesktopUserAgent = needsWeihaiDesktopUserAgent(url)
         // CAS service ticket 之类的单程票参数不能整页重载：票已被消费，重放只会换来
         // 重新认证或错误页。这里只切换后续请求的 UA，让本页自然走完；落点若仍是
         // 「浏览器已过时」拦截页，由 detectOutdatedBrowserPage 兜底。
@@ -2276,12 +2257,6 @@ class WebViewLoginActivity : AppCompatActivity() {
         if (!needsDesktopUserAgent && easDesktopUserAgentApplied) {
             easDesktopUserAgentApplied = false
             view.settings.userAgentString = easMobileUserAgent
-            // Software rendering is required by the desktop aTrust route, but on the mobile CAS
-            // form it offsets Chromium's native IME caret from the HTML input. Restore the normal
-            // hardware-composited WebView layer before reloading the mobile page.
-            if (config.campus == EASToken.Campus.SHENZHEN) {
-                view.setLayerType(View.LAYER_TYPE_NONE, null)
-            }
             LogUtils.d(
                 "switching EAS login navigation back to mobile user agent: " +
                     "campus=${config.campus} host=$host"
@@ -2296,9 +2271,6 @@ class WebViewLoginActivity : AppCompatActivity() {
         if (needsDesktopUserAgent && !easDesktopUserAgentApplied) {
             easDesktopUserAgentApplied = true
             view.settings.userAgentString = EAS_DESKTOP_USER_AGENT
-            if (config.campus == EASToken.Campus.SHENZHEN) {
-                view.setLayerType(View.LAYER_TYPE_SOFTWARE, null)
-            }
             LogUtils.d(
                 "switching EAS login navigation to desktop user agent: " +
                     "campus=${config.campus} host=$host"
@@ -2329,22 +2301,10 @@ class WebViewLoginActivity : AppCompatActivity() {
         }
     }
 
-    private fun ensureEasDesktopUserAgentForProxy(view: WebView, url: String): Boolean {
-        if (
-            (config.campus != EASToken.Campus.SHENZHEN &&
-                config.campus != EASToken.Campus.WEIHAI) ||
-            !needsEasDesktopUserAgent(url) ||
-            // 失效页马上会被转到 /cas，这里再 reload 一次只会打断它的跳转。
-            WebLoginSuccessPolicy.isShenzhenReauthenticationPage(url) ||
-            easDesktopUserAgentApplied
-        ) {
-            return false
-        }
+    private fun ensureWeihaiDesktopUserAgent(view: WebView, url: String): Boolean {
+        if (!needsWeihaiDesktopUserAgent(url) || easDesktopUserAgentApplied) return false
         easDesktopUserAgentApplied = true
         view.settings.userAgentString = EAS_DESKTOP_USER_AGENT
-        if (config.campus == EASToken.Campus.SHENZHEN) {
-            view.setLayerType(View.LAYER_TYPE_SOFTWARE, null)
-        }
         LogUtils.d("reloading EAS page with desktop user agent campus=${config.campus}")
         view.post { if (!finished && view.url == url) view.reload() }
         return true
@@ -2406,7 +2366,7 @@ class WebViewLoginActivity : AppCompatActivity() {
         // 重试前必须确认 UA 已是桌面版：拦截页本身可能是在「单程票跳转」这一跳里
         // 用旧 UA 加载出来的（ticket= 页面不可重载，只切 UA 不重放），
         // 否则退回入口后仍会重演同一次拦截。
-        if (needsEasDesktopUserAgent(config.loginUrl) && !easDesktopUserAgentApplied) {
+        if (needsWeihaiDesktopUserAgent(config.loginUrl) && !easDesktopUserAgentApplied) {
             easDesktopUserAgentApplied = true
             view.settings.userAgentString = EAS_DESKTOP_USER_AGENT
             LogUtils.d("forcing desktop user agent before retrying outdated browser page")
