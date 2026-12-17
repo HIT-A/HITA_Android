@@ -19,6 +19,7 @@ import cn.limpu.hita.data.repository.DisplayScopeSelector
 import cn.limpu.hita.data.repository.ResolvedDisplayScope
 import cn.limpu.hita.data.repository.TimetableChangeStore
 import cn.limpu.hita.data.repository.TimetableChangeState
+import cn.limpu.hita.data.repository.TimetableHeldBatch
 import cn.limpu.hita.data.repository.TimetableRepository
 import cn.limpu.hita.data.repository.TimetableSourceApplier
 import cn.limpu.hita.data.repository.TimetableStyleRepository
@@ -197,9 +198,8 @@ class TimetableViewModel @Inject constructor(
         timetableController.value = Trigger.actioning
     }
 
-    /** 用户点开变更详情：信息类摘要查看后清除，待确认项保留。 */
-    fun markChangeInfoViewed() {
-        changeStore.markInfoViewed()
+    fun markPromptShown(keys: Set<String>) {
+        runDecision { changeStore.markPromptShown(keys) }
     }
 
     fun adoptIncomingCourse(termId: String, courseKey: String) {
@@ -210,12 +210,12 @@ class TimetableViewModel @Inject constructor(
         runDecision { sourceApplier.dismissCourse(termId, courseKey) }
     }
 
-    fun adoptHeldBatch() {
-        runDecision { sourceApplier.adoptHeldBatch() }
+    fun adoptHeldBatch(batch: TimetableHeldBatch) {
+        runDecision { sourceApplier.adoptHeldBatch(batch) }
     }
 
-    fun dismissHeldBatch() {
-        runDecision { sourceApplier.dismissHeldBatch() }
+    fun dismissHeldBatch(batch: TimetableHeldBatch) {
+        runDecision { sourceApplier.dismissHeldBatch(batch) }
     }
 
     fun confirmPendingChanges(adopted: Set<String>, remember: Collection<String>) {

@@ -3,6 +3,7 @@ package cn.limpu.hita.data.source.web.eas
 import android.util.Log
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import cn.limpu.hita.data.model.eas.CourseItem
 import cn.limpu.hita.data.model.eas.EASToken
 import cn.limpu.hita.data.model.eas.ScoreSummaryScope
 import cn.limpu.hita.data.source.preference.EasPreferenceSource
@@ -86,6 +87,50 @@ class ShenzhenReadOnlyDeviceTest {
             check(!token.hasShenzhenWebSession() && !token.allowShenzhenApiRelogin)
             assertTrue(scores.state == DataState.STATE.SUCCESS && items != null && named == items.size)
             assertTrue(exams.state == DataState.STATE.SUCCESS && rows != null && dated == rows.size)
+        }
+    }
+
+    /** 只走深圳自动更新的网络读取顺序，记录各阶段耗时，不执行导入或缓存写入。 */
+    @Test fun timeRefreshReadsViaApi() {
+        val token = readOnlyToken("timeRefreshReadsViaApi", apiOnly = true)
+        val source = EASWebSource()
+        runBlocking {
+            suspend fun <T> read(stage: String, fetch: suspend () -> DataState<T>): T {
+                val start = android.os.SystemClock.elapsedRealtime()
+                val result = fetch()
+                val elapsed = android.os.SystemClock.elapsedRealtime() - start
+                Log.i(TAG, "refresh stage=$stage state=${result.state} ms=$elapsed")
+                check(result.state == DataState.STATE.SUCCESS)
+                return requireNotNull(result.data)
+            }
+            val term = read("terms") { source.getAllTermsOnce(token) }.single { it.isCurrent }
+            read("date") { source.getStartDateOnce(token, term) }
+            check(read("schedule") {
+                source.getScheduleStructureOnce(term, token.stutype == EASToken.TYPE.UNDERGRAD, token)
+            }.isNotEmpty())
+            val courses = read("courses") { source.getTimetableOfTermOnce(term, token) }
+            val subjects = read("subjects") { source.getSubjectsOfTermOnce(token, term) }
+            Log.i(TAG, "refresh courses=${courses.size} subjects=${subjects.size}")
+            check(courses.isNotEmpty() && subjects.isNotEmpty())
+            if (InstrumentationRegistry.getArguments().getString("hitaCompareReads") == "true") {
+                // 不记录课程信息。区分合并分组变化与实际课次变化，重复课次也计数。
+                fun slots(items: List<CourseItem>, withDetails: Boolean) = items.flatMap { course ->
+                    course.weeks.flatMap { week ->
+                        (course.begin until course.begin + course.last).map { period ->
+                            listOf(week, course.dow, period, course.code) +
+                                if (withDetails) listOf(course.name, course.classroom, course.teacher) else emptyList()
+                        }
+                    }
+                }.groupingBy { it }.eachCount()
+                val repeat = read("repeat") { source.getTimetableOfTermOnce(term, token) }
+                val initial = slots(courses, false)
+                val refreshed = slots(repeat, false)
+                val matching = initial == refreshed
+                val details = slots(courses, true) == slots(repeat, true)
+                Log.i(TAG, "compare rows=${repeat.size} first=${initial.values.sum()} next=${refreshed.values.sum()} slots=$matching details=$details")
+                check(initial.isNotEmpty() && matching && details)
+            }
+            check(!token.hasShenzhenWebSession() && !token.allowShenzhenApiRelogin)
         }
     }
 

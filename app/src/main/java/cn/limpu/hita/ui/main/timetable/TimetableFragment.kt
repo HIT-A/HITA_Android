@@ -146,11 +146,10 @@ class TimetableFragment : HiltBaseFragment<ComposeViewBinding>() {
                     onEventClick = { if (owns(owner)) EventsUtils.showEventItem(requireActivity(), it) },
                     onEventLongClick = { event, position -> if (owns(owner)) showEventMenu(owner, event, position) },
                     onAddClick = { dow, period -> if (owns(owner)) showAddEvent(dow, period) },
-                    onChangeInfoViewed = viewModel::markChangeInfoViewed,
                     onAdoptCourse = { viewModel.adoptIncomingCourse(it.termId, it.courseKey) },
                     onDismissCourse = { viewModel.dismissIncomingCourse(it.termId, it.courseKey) },
-                    onAdoptBatch = { viewModel.adoptHeldBatch() },
-                    onDismissBatch = { viewModel.dismissHeldBatch() },
+                    onAdoptBatch = viewModel::adoptHeldBatch,
+                    onDismissBatch = viewModel::dismissHeldBatch,
                     onConfirmPending = viewModel::confirmPendingChanges,
                     onManageTimetables = { navigate(owner, TimetableManagerActivity.openAddIntent(requireContext())) },
                     onCreateBlank = {
@@ -158,6 +157,7 @@ class TimetableFragment : HiltBaseFragment<ComposeViewBinding>() {
                             if (it.isFailure && owns(owner)) Toast.makeText(context, R.string.timetable_audit_write_failed, Toast.LENGTH_SHORT).show()
                         }
                     },
+                    allowChangePrompt = !historyOpen && !personalHistoryOpen && !socialSheetOpen,
                     sourceDialogRequested = sourceDialogRequested,
                     onSourceDialogClosed = { sourceDialogRequested = false },
                 )

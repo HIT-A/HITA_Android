@@ -51,10 +51,15 @@ internal fun TimetableChangeDialog(
     onDismissCourse: (TimetableDecisionItem) -> Unit,
     onAdoptBatch: (TimetableHeldBatch) -> Unit,
     onDismissBatch: (TimetableHeldBatch) -> Unit,
-    onConfirmPending: (adopted: Set<String>, remember: Set<String>) -> Unit = { _, _ -> },
+    onConfirmPending: (adopted: Set<String>, remember: Set<String>) -> Unit,
+    choices: MutableMap<Pair<String, Boolean>, Boolean>,
 ) {
     if (state.pendingUpdates.any { update -> update.rows.any { it.isOccurrenceChange() } }) {
-        SourceOccurrenceChangesDialog(state.pendingUpdates, onDismiss, onConfirmPending)
+        SourceOccurrenceChangesDialog(state.pendingUpdates, onDismiss, onConfirmPending, choices) {
+            state.heldBatch?.let { batch ->
+                HeldBatchRow(batch, onAdopt = { onAdoptBatch(batch) }, onKeep = { onDismissBatch(batch) })
+            }
+        }
         return
     }
     val pendingRows = remember(state.pendingUpdates) { state.pendingUpdates.flatMap { it.rows } }
@@ -439,6 +444,7 @@ private fun HeldBatchRow(
 ) {
     Column {
         SectionHeader(stringResource(R.string.timetable_change_batch_title))
+        if (batch.timetableName.isNotBlank()) CourseNameText(batch.timetableName)
         DetailText(
             stringResource(
                 R.string.timetable_change_batch_message,

@@ -152,6 +152,110 @@ class TimetableImportFlowInstrumentedTest {
         }
     }
 
+    private suspend fun TimetableImportFlowHarness.refreshShenzhen() {
+        val outcome = CompletableDeferred<AutoImportResult>()
+        withTimeout(15_000) {
+            checkNotNull(importer.startAutoImportCurrentTimetable(true) { outcome.complete(it) }).join()
+            assertEquals(AutoImportResult.SUCCESS, outcome.await())
+        }
+    }
+
+    private fun TimetableImportFlowHarness.applyRows(vararg kinds: PendingChangeKind) {
+        val rows = changes.currentState().pendingUpdates.flatMap { it.rows }
+        val adopted = rows.filter { it.kind in kinds }.map { it.fingerprint }.toSet()
+        val ignored = rows.map { it.fingerprint }.filterNot { it in adopted }
+        TimetableSourceApplier(application, preferences, changes, TimetableMutationLock(), database)
+            .applyPendingConfirmations(adopted, ignored)
+    }
+
+    @Test fun shenzhenDetailChangesWaitForConsentAndSurviveRepeatedRefresh() = runBlocking {
+        TimetableImportFlowHarness(EASToken.Campus.SHENZHEN).use { f ->
+            assertEquals(DataState.STATE.SUCCESS, f.import().state)
+            f.fetchCourses = { DataState(listOf(course().apply { classroom = "B202"; teacher = "Smith" })) }
+            f.refreshShenzhen()
+            val pending = f.changes.currentState().pendingUpdates.flatMap { it.rows }
+            assertEquals(2, pending.size)
+            assertTrue(pending.all { it.kind == PendingChangeKind.LESSON_DETAILS })
+            f.refreshShenzhen()
+            assertEquals(pending, f.changes.currentState().pendingUpdates.flatMap { it.rows })
+            assertEquals(2, f.events().count { it.place == "A101" && it.teacher == "Teacher" })
+            f.applyRows(PendingChangeKind.LESSON_DETAILS)
+            assertEquals(2, f.events().count { it.place == "B202" && it.teacher == "Smith" })
+            f.refreshShenzhen()
+            assertEquals(0, f.changes.currentState().pendingCount)
+            assertEquals(2, f.events().size)
+        }
+    }
+
+    @Test fun shenzhenMissingCourseRecoversOrWaitsForThreeObservationsOverTwoDays() = runBlocking {
+        TimetableImportFlowHarness(EASToken.Campus.SHENZHEN).use { f ->
+            val full = { listOf(course(), course("Networks").apply { code = "CS205"; dow = 2 }) }
+            f.fetchCourses = { DataState(full()) }
+            assertEquals(DataState.STATE.SUCCESS, f.import().state)
+            val table = f.tables().single().id
+            val owner = FollowedTeachingSectionStore.ownerKey(f.token)
+            val store = SourceTimetableStore(f.database)
+            f.fetchCourses = { DataState(listOf(course())) }
+            f.refreshShenzhen()
+            assertEquals(4, f.events().size)
+            assertEquals(0, f.changes.currentState().pendingCount)
+            assertEquals(2, requireNotNull(store.state(owner, table)).missing.size)
+            f.fetchCourses = { DataState(full()) }
+            f.refreshShenzhen()
+            assertTrue(requireNotNull(store.state(owner, table)).missing.isEmpty())
+            assertEquals(0, f.changes.currentState().pendingCount)
+            f.fetchCourses = { DataState(listOf(course())) }
+            f.refreshShenzhen()
+            val observed = requireNotNull(store.state(owner, table))
+            // 只回拨内存库中的首次观测时间，不调整设备时间。
+            store.save(owner, table, observed.copy(missing = observed.missing.map {
+                it.copy(firstSeen = it.firstSeen - TimetableRefreshMergePolicy.DECISION_WINDOW_MILLIS)
+            }))
+            f.refreshShenzhen()
+            assertEquals(0, f.changes.currentState().pendingCount)
+            f.refreshShenzhen()
+            val rows = f.changes.currentState().pendingUpdates.flatMap { it.rows }
+            assertEquals(2, rows.size)
+            assertTrue(rows.all { it.kind == PendingChangeKind.LESSON_REMOVED })
+            assertEquals(4, f.events().size)
+            f.applyRows(PendingChangeKind.LESSON_REMOVED)
+            assertEquals(2, f.events().size)
+            f.refreshShenzhen()
+            assertEquals(0, f.changes.currentState().pendingCount)
+        }
+    }
+
+    @Test fun shenzhenMoveAndAdditionCanBeDecidedSeparately() = runBlocking {
+        TimetableImportFlowHarness(EASToken.Campus.SHENZHEN).use { f ->
+            assertEquals(DataState.STATE.SUCCESS, f.import().state)
+            f.fetchCourses = { DataState(listOf(course().apply { begin = 3 },
+                course("Networks").apply { code = "CS205"; dow = 2 })) }
+            f.refreshShenzhen()
+            val kinds = f.changes.currentState().pendingUpdates.flatMap { it.rows }.map { it.kind }.toSet()
+            assertEquals(setOf(PendingChangeKind.LESSON_MOVED, PendingChangeKind.LESSON_ADDED), kinds)
+            assertEquals(2, f.events().count { it.fromNumber == 1 })
+            f.applyRows(PendingChangeKind.LESSON_MOVED)
+            f.refreshShenzhen()
+            assertEquals(0, f.changes.currentState().pendingCount)
+            assertEquals(2, f.events().size)
+            assertTrue(f.events().all { it.fromNumber == 3 })
+        }
+    }
+
+    @Test fun shenzhenUnrelatedBatchCannotOverwriteExistingCourses() = runBlocking {
+        TimetableImportFlowHarness(EASToken.Campus.SHENZHEN).use { f ->
+            assertEquals(DataState.STATE.SUCCESS, f.import().state)
+            f.fetchCourses = { DataState(listOf(course("Networks").apply { code = "CS205"; dow = 2 })) }
+            f.refreshShenzhen()
+            assertNotNull(f.changes.currentState().heldBatch)
+            assertEquals(2, f.events().count { it.name == "Algorithms" })
+            f.fetchCourses = { DataState(listOf(course())) }
+            f.refreshShenzhen()
+            assertNull(f.changes.currentState().heldBatch)
+            assertEquals(0, f.changes.currentState().pendingCount)
+        }
+    }
+
     @Test fun shenzhenFailedRefreshCannotOverwriteExistingWeeksWithPartialRows() = runBlocking {
         TimetableImportFlowHarness(EASToken.Campus.SHENZHEN).use { fixture ->
             assertEquals(DataState.STATE.SUCCESS, fixture.import().state)

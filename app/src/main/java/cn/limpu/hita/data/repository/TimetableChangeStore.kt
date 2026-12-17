@@ -9,6 +9,7 @@ import com.google.gson.Gson
 import java.io.File
 import java.io.IOException
 import java.lang.ref.WeakReference
+import java.util.UUID
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -59,10 +60,40 @@ data class TimetableChangeState(
     val heldBatch: TimetableHeldBatch? = null,
     val pendingUpdates: List<PendingCourseUpdate> = emptyList(),
     val pendingRevision: Long = 0L,
+    val shownPromptKeys: Set<String> = emptySet(),
 ) {
     val pendingCount: Int
         get() = pendingUpdates.sumOf { it.rows.size } +
             decisions.size + if (heldBatch != null) 1 else 0
+
+    // 每次刷新都有新 revision。按实际内容去重，部分处理后不重弹剩余项。
+    internal fun promptKeys(occurrencesOnly: Boolean = false): Set<String> = buildSet {
+        pendingUpdates.forEach { update ->
+            update.rows.forEach { row ->
+                if (!occurrencesOnly || row.isOccurrenceChange()) {
+                    add(promptId("row", update.ownerKey, update.timetableId, update.termId, row.fingerprint))
+                }
+            }
+        }
+        heldBatch?.let { add(it.promptKey()) }
+    }
+}
+
+private fun promptId(vararg parts: String): String =
+    UUID.nameUUIDFromBytes(parts.joinToString("") { "${it.length}:$it" }.toByteArray()).toString()
+
+// 忽略重新获取的时间、返回顺序及源端临时 UUID，但作息和课程内容变化需重新确认。
+internal fun TimetableHeldBatch.promptKey(): String {
+    fun contents(courses: List<MergeCourse>) = courses.map { course ->
+        val lessons = course.lessons.map {
+            promptId(it.name, it.place, it.teacher, it.fromMillis.toString(), it.toMillis.toString(),
+                it.fromNumber.toString(), it.lastNumber.toString(), it.weekOfTerm.toString())
+        }
+        promptId(course.code.orEmpty(), course.name, lessons.sorted().joinToString())
+    }.sorted().joinToString()
+    return promptId("batch", ownerKey, timetableId, termId, timetableName, timetableCode, startMillis.toString(),
+        schedule.joinToString(), localCount.toString(), incomingCount.toString(), matchedCount.toString(),
+        contents(courses), contents(unmatchedLocal.orEmpty()))
 }
 
 /**
@@ -90,6 +121,7 @@ class TimetableChangeStore @Inject constructor(application: Application) {
         val ignoredRevision: Long = 0L,
         val pendingRevision: Long = 0L,
         val appliedOperations: Set<String> = emptySet(),
+        val shownPromptKeys: Set<String> = emptySet(),
     ) {
         fun toChangeState(): TimetableChangeState = TimetableChangeState(
             info = info?.let {
@@ -106,6 +138,7 @@ class TimetableChangeStore @Inject constructor(application: Application) {
             heldBatch = heldBatch,
             pendingUpdates = pendingUpdates.orEmpty(),
             pendingRevision = pendingRevision,
+            shownPromptKeys = shownPromptKeys,
         )
     }
 
@@ -314,6 +347,12 @@ class TimetableChangeStore @Inject constructor(application: Application) {
         mutate { state -> state.copy(ignoredFingerprints = emptyList(), ignoredRevision = state.ignoredRevision + 1) }
     }
 
+    internal fun markPromptShown(keys: Set<String>) = synchronized(lock) {
+        ensureReadable()
+        val fresh = keys - cached.shownPromptKeys
+        if (fresh.isNotEmpty()) mutate { it.copy(shownPromptKeys = it.shownPromptKeys + fresh) }
+    }
+
     fun markInfoViewed() = synchronized(lock) {
         mutate { state -> state.copy(info = null) }
     }
@@ -431,9 +470,13 @@ class TimetableChangeStore @Inject constructor(application: Application) {
     }
 
     private fun publish(state: PersistedState) {
-        atomicFile.write(gson.toJson(state))
-        shared.cached = state
-        shared.liveData.postValue(state.toChangeState())
+        // 只在正式提交后清理。草稿中临时清空再写回的行仍是同一批，已解决后又出现的行需重新提示。
+        val next = if (state.shownPromptKeys.isEmpty()) state else state.copy(
+            shownPromptKeys = state.shownPromptKeys.intersect(state.toChangeState().promptKeys()),
+        )
+        atomicFile.write(gson.toJson(next))
+        shared.cached = next
+        shared.liveData.postValue(next.toChangeState())
     }
 
     private fun loadShared(): SharedState = try {
@@ -468,6 +511,7 @@ class TimetableChangeStore @Inject constructor(application: Application) {
             pendingUpdates = parsed.pendingUpdates.orEmpty(),
             ignoredFingerprints = parsed.ignoredFingerprints.orEmpty(),
             appliedOperations = parsed.appliedOperations.orEmpty(),
+            shownPromptKeys = parsed.shownPromptKeys.orEmpty(),
         )
         // Historical schemas have incompatible transient rows; their veto memory remains valid.
         return if (normalized.schemaVersion == CURRENT_SCHEMA_VERSION) normalized else normalized.copy(
@@ -476,6 +520,7 @@ class TimetableChangeStore @Inject constructor(application: Application) {
             decisions = emptyList(),
             heldBatch = null,
             pendingUpdates = emptyList(),
+            shownPromptKeys = emptySet(),
         )
     }
 
