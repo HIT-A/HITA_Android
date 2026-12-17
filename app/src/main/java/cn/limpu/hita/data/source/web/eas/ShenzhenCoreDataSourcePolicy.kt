@@ -19,7 +19,7 @@ internal object ShenzhenImportApi {
     const val TERMS_DENIED = "本研拒绝了学期列表请求（403）。请用同一学号进行深圳网页登录，或稍后重试。"
     const val TERMS_WEB_EXPIRED = "本研拒绝了学期列表请求（403），深圳网页会话已过期。请用同一学号重新网页登录。"
     const val TERMS_WEB_UNAVAILABLE = "本研拒绝了学期列表请求（403），网页学期列表也暂时不可用。请稍后重试。"
-    const val PREFER_WEB_TERMS_MS = 30_000L
+    const val PREFER_WEB_MS = 30_000L
     const val WEEK_DENIED = "深圳本研周课表拒绝访问（403），请稍后重试或使用深圳网页登录"
 
     // 学期接口无权访问时，只接受本次认证明确返回的同一学号，不能借用旧会话校验。
@@ -31,6 +31,32 @@ internal object ShenzhenImportApi {
         return !ShenzhenWebAuthenticationClassifier.isExpired(
             response.statusCode(), response.url().toString(), response.body(), forbiddenMeansExpired = false
         )
+    }
+
+    // 只记录固定枚举，不记录地址、请求头、服务端原文、账号或任何凭据。
+    fun denialCategory(response: Connection.Response): String {
+        val json = JsonUtils.getJsonObject(response.body()) ?: return "non_json"
+        val reason = listOf("msg", "message", "error", "error_description", "content")
+            .mapNotNull { json.opt(it) as? String }.joinToString(" ").lowercase()
+        fun mentions(vararg hints: String) = hints.any { it in reason }
+        return when {
+            reason.isBlank() -> "unspecified"
+            mentions("版本", "更新客户端", "升级", "version", "upgrade") -> "version"
+            mentions("签名", "验签", "signature") -> "signature"
+            mentions("过期", "失效", "未登录", "重新登录", "invalid_token", "expired", "invalid token") -> "expired"
+            mentions("无权", "权限", "拒绝", "denied", "forbidden", "scope") -> "permission"
+            mentions("客户端", "设备", "client", "device") -> "client"
+            mentions("参数", "格式", "parameter", "method") -> "request"
+            mentions("频繁", "频率", "too many") -> "rate"
+            mentions("非法", "不合法", "安全验证", "校验失败") -> "validation"
+            mentions("禁止", "不允许", "限制", "受限", "不支持", "不提供", "禁用", "blocked") -> "restricted"
+            mentions("登录", "登陆", "授权", "认证", "token", "令牌", "凭证", "票据", "无效", "验证", "auth") -> "authentication"
+            mentions("app", "手机", "移动", "浏览器", "终端", "渠道", "来源", "环境") -> "channel"
+            mentions("时间", "超时", "过快", "稍后", "系统繁忙") -> "temporary"
+            mentions("ip", "网络", "校内", "地域", "网关", "防火墙") -> "network"
+            mentions("访问", "请求", "操作", "服务", "接口") -> "access"
+            else -> "other"
+        }
     }
 
     fun forbidden(response: Connection.Response): Boolean =

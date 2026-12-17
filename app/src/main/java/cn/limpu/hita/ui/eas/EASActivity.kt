@@ -92,6 +92,8 @@ abstract class EASActivity<T : EASViewModel, V : ViewBinding> : HiltBaseActivity
 
     protected open fun onWebSessionRestored() = refresh()
 
+    protected open fun onWebSessionVerificationFailed() = Unit
+
     protected fun handleSessionExpired(retryAction: () -> Boolean): Boolean {
         if (!sessionRecovery.begin(retryAction)) return false
         easRepository.markSessionExpired()
@@ -266,6 +268,7 @@ abstract class EASActivity<T : EASViewModel, V : ViewBinding> : HiltBaseActivity
                 onWebSessionRestored()
             } else {
                 LogUtils.w("direct web login failed: state=${state.state}")
+                onWebSessionVerificationFailed()
             }
         }
     }

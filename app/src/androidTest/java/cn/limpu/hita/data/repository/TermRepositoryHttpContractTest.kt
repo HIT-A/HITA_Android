@@ -279,7 +279,7 @@ class TermRepositoryHttpContractTest : TermRepositoryContractHarness() {
         assertEquals("2026-2027-1", restored.data?.single()?.id)
         assertEquals(1, apiRequests.count { it.path == "/authentication/ldap" })
         val webCount = webRequests.size
-        session.token.shenzhenWebTermsFirstUntil = 0L
+        assertEquals(0L, session.token.shenzhenReadHints.termsUntil)
         assertEquals(DataState.STATE.SUCCESS, session.service.getAllTermsOnce(session.token).state)
         assertEquals(webCount, webRequests.size)
     }
@@ -331,6 +331,49 @@ class TermRepositoryHttpContractTest : TermRepositoryContractHarness() {
             assertEquals(1, apiRequests.count { it.path == "/authentication/ldap" })
             assertTrue(webRequests.isEmpty())
         }
+    }
+
+    @Test
+    fun queryTermRefusalReusesWebAcrossSnapshotsOnlyUntilBearerChanges() = kotlinx.coroutines.runBlocking {
+        val fixture = fixture(accountToken(EASToken.Campus.SHENZHEN).apply {
+            webCookies["SESSION"] = "web"
+        }, realHttp = true)
+        apiResponse = { json("""{"code":403}""", 403) }
+        webResponse = { if (it.path == WEB_TERMS) json(WEB_LIST) else json("{}") }
+        suspend fun query() {
+            val session = fixture.repository.captureQuerySession()
+            assertEquals(DataState.STATE.SUCCESS, session.service.getAllTermsOnce(session.token).state)
+        }
+        query()
+        query()
+        assertEquals(1, apiRequests.size)
+        assertEquals(2, webRequests.count { it.path == WEB_TERMS })
+        val updated = fixture.preferences.getEasToken().apply { accessToken = "new-bearer" }
+        fixture.preferences.saveEasToken(updated)
+        query()
+        assertEquals(2, apiRequests.size)
+    }
+
+    @Test
+    fun shenzhenTermRefusalClearsPreviouslyLoadedImportSelection() {
+        val fixture = fixture(accountToken(EASToken.Campus.SHENZHEN), realHttp = true)
+        apiResponse = { json("""{"code":200,"content":[{"XN":"2026-2027","XQ":"1","SFDQXQ":"1"}]}""") }
+        val store = androidx.lifecycle.ViewModelStore()
+        lateinit var model: cn.limpu.hita.ui.eas.imp.ImportTimetableViewModel
+        main { model = fixture.importPage(); store.put("import", model) }
+        try {
+            val terms = fixture.observeSource(model.termsLiveData)
+            main { model.startRefreshTerms() }
+            terms.await { it.state == DataState.STATE.SUCCESS }
+            main { assertTrue(model.selectedTermLiveData.value != null) }
+            apiResponse = { json("""{"code":403}""", 403) }
+            main { model.startRefreshTerms() }
+            terms.await { it.state == DataState.STATE.NOT_AVAILABLE }
+            main {
+                assertEquals(null, model.selectedTermLiveData.value)
+                assertFalse(model.startImportTimetable())
+            }
+        } finally { main { store.clear() } }
     }
 
     @Test

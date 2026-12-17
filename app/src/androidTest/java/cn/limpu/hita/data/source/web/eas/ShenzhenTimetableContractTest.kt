@@ -1,5 +1,6 @@
 package cn.limpu.hita.data.source.web.eas
 
+import kotlinx.coroutines.async
 import androidx.lifecycle.LiveData
 import androidx.lifecycle.Observer
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -277,6 +278,55 @@ class ShenzhenTimetableContractTest {
         assertEquals(DataState.STATE.NOT_LOGGED_IN, state.state)
         assertEquals(1, apiRequests.size)
         assertTrue(webRequests.isEmpty())
+    }
+
+    @Test
+    fun expiredPreferredWebTriesApiExactlyOnceWithoutLooping() = kotlinx.coroutines.runBlocking {
+        for (recovered in listOf(true, false)) {
+            val token = apiToken().apply { webCookies["SESSION"] = "web" }
+            val beforeApi = apiRequests.size
+            val beforeWeb = webRequests.size
+            apiResponse = { json("{}", 403) }
+            webResponse = { json("""{"content":[{"RQ":"2026-09-07"}]}""") }
+            assertEquals(DataState.STATE.SUCCESS, source.getStartDateOnce(token, term).state)
+            webResponse = { json("{}", 401) }
+            if (recovered) apiResponse = { json(matrix(emptyList(), listOf("2026-09-07"))) }
+            val expected = if (recovered) DataState.STATE.SUCCESS else DataState.STATE.NOT_AVAILABLE
+            assertEquals(expected, source.getStartDateOnce(token, term).state)
+            assertEquals(beforeWeb + 2, webRequests.size)
+            assertEquals(beforeApi + 2, apiRequests.size)
+            assertTrue(!token.shenzhenApiRejected)
+        }
+    }
+
+    @Test
+    fun firstWeekRefusalStaysWithTermAndBearerAcrossConcurrentReads() = kotlinx.coroutines.runBlocking {
+        apiResponse = { json("""{"code":403}""", 403) }
+        webResponse = { request -> when (request.path) {
+            "/component/queryRlZcSj" -> json("""{"content":[{"RQ":"2026-09-07"}]}""")
+            "/component/queryKbjg" -> json(fixture("periods.json"))
+            "/xszykb/queryxszykbzong" -> json(fixture("web-timetable.json"))
+            SELECTED_PATH -> json("[]")
+            else -> unexpected("Web", request)
+        } }
+        val token = apiToken().apply { webCookies["SESSION"] = "web" }
+        val date = async { source.getStartDateOnce(token, term) }
+        val periods = async { source.getScheduleStructureOnce(term, true, token) }
+        assertEquals(DataState.STATE.SUCCESS, date.await().state)
+        assertEquals(DataState.STATE.SUCCESS, periods.await().state)
+        assertEquals(DataState.STATE.SUCCESS, source.getTimetableOfTermOnce(term, token).state)
+        assertEquals(1, apiRequests.size)
+        assertTrue(!token.shenzhenApiRejected)
+        assertTrue(!ShenzhenCoreDataSourcePolicy.shouldUseWebFallback(token))
+        val other = TermItem(term.yearCode, term.yearCode, "2", "春季")
+        assertEquals(DataState.STATE.SUCCESS, source.getStartDateOnce(token, other).state)
+        assertEquals(2, apiRequests.size)
+        token.accessToken = "replacement"
+        assertEquals(DataState.STATE.SUCCESS, source.getStartDateOnce(token, other).state)
+        assertEquals(3, apiRequests.size)
+        token.webCookies.clear()
+        assertEquals(DataState.STATE.NOT_AVAILABLE, source.getStartDateOnce(token, other).state)
+        assertEquals(4, apiRequests.size)
     }
 
     @Test

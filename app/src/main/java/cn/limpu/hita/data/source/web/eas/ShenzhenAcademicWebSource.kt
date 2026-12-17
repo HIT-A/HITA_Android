@@ -171,7 +171,8 @@ internal class ShenzhenAcademicWebSource(
             fun webTermsAfterDenial() = requestShenzhenWebTerms(
                 token, true, studentType, checkCancelled, preferAcademicTerm = true
             )
-            val webFirst = canUseWeb && token.shenzhenWebTermsFirstUntil > android.os.SystemClock.elapsedRealtime()
+            val hints = token.shenzhenReadHints
+            val webFirst = canUseWeb && hints.termsUntil > android.os.SystemClock.elapsedRealtime()
             val webAttempt = if (webFirst) {
                 val result = webTermsAfterDenial()
                 checkCancelled?.invoke()
@@ -182,6 +183,7 @@ internal class ShenzhenAcademicWebSource(
             val resp = authedFormPost(token, ShenzhenImportApi.TERMS, emptyMap())
             checkCancelled?.invoke()
             if (ShenzhenImportApi.forbidden(resp)) {
+                hints.termsUntil = android.os.SystemClock.elapsedRealtime() + ShenzhenImportApi.PREFER_WEB_MS
                 val web = webAttempt ?: if (canUseWeb) webTermsAfterDenial() else null
                 val message = when (web?.state) {
                     DataState.STATE.SUCCESS -> return web
@@ -218,6 +220,7 @@ internal class ShenzhenAcademicWebSource(
                 terms.add(term)
             }
             checkCancelled?.invoke()
+            hints.termsUntil = 0L
             DataState(terms, DataState.STATE.SUCCESS)
         } catch (e: Exception) {
             checkCancelled?.invoke()

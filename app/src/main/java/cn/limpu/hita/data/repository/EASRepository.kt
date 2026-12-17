@@ -1345,7 +1345,7 @@ class EASRepository @Inject internal constructor(
             if (token.accessToken != previousBearer) {
                 if (stored.cookies != previousCookies) return
                 stored.accessToken = token.accessToken
-                stored.shenzhenWebTermsFirstUntil = 0L
+                stored.shenzhenReadHints = token.shenzhenReadHints
                 stored.refreshToken = token.refreshToken
                 stored.cookies = HashMap(token.cookies)
             } else {
@@ -1412,7 +1412,7 @@ class EASRepository @Inject internal constructor(
 
     private fun EASToken.restoreShenzhenApiSession(stored: EASToken) {
         accessToken = stored.accessToken
-        shenzhenWebTermsFirstUntil = stored.shenzhenWebTermsFirstUntil
+        shenzhenReadHints = stored.shenzhenReadHints
         refreshToken = stored.refreshToken
         cookies = HashMap(stored.cookies)
         // 本研保存密码使用登录名，/user/me 可能只返回同一人的学号。

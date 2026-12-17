@@ -1,6 +1,26 @@
 package cn.limpu.hita.data.model.eas
 
 import java.util.*
+import kotlinx.coroutines.sync.Mutex
+
+/** 同一次本研登录的查询副本共享短暂的路由提示，不含凭据、课程或网页会话。 */
+internal class ShenzhenReadHints {
+    @Volatile var termsUntil = 0L
+    // 开始日期和作息会同时取第一周，只有首周探测需要协调。
+    val firstWeek = Mutex()
+    @Volatile private var deniedWeek: Pair<EasTermKey, Long>? = null
+
+    fun preferWeb(term: EasTermKey, now: Long): Boolean =
+        deniedWeek?.let { (key, until) -> key == term && now < until } == true
+
+    fun rememberDeniedWeek(term: EasTermKey, until: Long) {
+        deniedWeek = term to until
+    }
+
+    fun forgetWeek(term: EasTermKey) {
+        if (deniedWeek?.first == term) deniedWeek = null
+    }
+}
 
 class EASToken {
 
@@ -23,13 +43,17 @@ class EASToken {
 
     // --- 新 API (mjw.hitsz.edu.cn/incoSpringBoot) bearer token 认证 ---
     var accessToken: String? = null
+        set(value) {
+            if (field != value) shenzhenReadHints = ShenzhenReadHints()
+            field = value
+        }
     var refreshToken: String? = null
 
     // Only for this detached query. Do not persist a rejection or erase the separate Web session.
     @Transient @Volatile internal var shenzhenApiRejected = false
 
-    // 只影响深圳学期查询的优先顺序。随本研会话在内存中传递，不写入磁盘。
-    @Transient internal var shenzhenWebTermsFirstUntil = 0L
+    // 只共享路由提示。换本研票据即分离，旧回调只能更新旧提示。
+    @Transient @Volatile internal var shenzhenReadHints = ShenzhenReadHints()
 
     // 仅作用于本次查询快照，绝不写入保存的登录态。
     @Transient internal var allowShenzhenApiRelogin = true

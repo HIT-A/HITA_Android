@@ -214,18 +214,25 @@ class EASWebSource internal constructor(
                 .execute().also { checkCancelled() }
         }
 
-        fun denied(response: Connection.Response, bearer: String?): Boolean {
+        fun denied(response: Connection.Response): Boolean {
             if (!ShenzhenImportApi.forbidden(response)) return false
-            // 学期拒绝只由学期查询处理，不得把后面的周课表、成绩等请求一起切到网页。
-            if (path == ShenzhenImportApi.WEEK) synchronized(token) {
-                if (token.accessToken == bearer) token.shenzhenApiRejected = true
+            if (cn.limpu.hita.BuildConfig.DEBUG) {
+                val stage = when (path) {
+                    ShenzhenImportApi.TERMS -> if (verifyNewLogin) "login_terms" else "terms"
+                    ShenzhenImportApi.WEEK -> "week"
+                    "/app/commapp/queryjxllist" -> "buildings"
+                    else -> "other"
+                }
+                LogUtils.d("ShenzhenDenied stage=$stage http=${response.statusCode()} " +
+                    "category=${ShenzhenImportApi.denialCategory(response)} web=${token.hasShenzhenWebSession()}")
             }
+            // 单个接口的 403 只由其调用方处理，不污染同一查询中的成绩、考试或其他学期。
             return true
         }
 
         val (bearer, sent) = synchronized(token) { token.accessToken to HashMap(token.cookies) }
         val response = execute(bearer, sent)
-        if (denied(response, bearer)) return response
+        if (denied(response)) return response
         if (!isAuthExpiredResponse(response)) {
             if (response.statusCode() in 200..299 && response.cookies().isNotEmpty()) synchronized(token) {
                 if (token.accessToken == bearer && !token.shenzhenApiRejected) {
@@ -260,7 +267,7 @@ class EASWebSource internal constructor(
 
             // LDAP 返回票据后仍可能被业务接口拒绝。原请求验证成功前保留原来的凭据。
             val verified = execute(candidate.accessToken, HashMap(candidate.cookies))
-            if (denied(verified, token.accessToken)) return verified
+            if (denied(verified)) return verified
             if (isAuthExpiredResponse(verified)) {
                 token.shenzhenApiRejected = true
                 return verified
@@ -272,7 +279,6 @@ class EASWebSource internal constructor(
                 val previousBearer = token.accessToken
                 if (!changed) {
                     token.accessToken = candidate.accessToken
-                    token.shenzhenWebTermsFirstUntil = 0L
                     token.refreshToken = candidate.refreshToken
                     token.cookies = HashMap(candidate.cookies)
                 }
@@ -641,8 +647,8 @@ class EASWebSource internal constructor(
                     LogUtils.d("Shenzhen login: stage=terms http=${probe.statusCode()} " +
                         "denial=${if (probe.statusCode() == 403) "http" else "business"} confirmed=$confirmed")
                     if (confirmed) {
-                        token.shenzhenWebTermsFirstUntil =
-                            android.os.SystemClock.elapsedRealtime() + ShenzhenImportApi.PREFER_WEB_TERMS_MS
+                        token.shenzhenReadHints.termsUntil =
+                            android.os.SystemClock.elapsedRealtime() + ShenzhenImportApi.PREFER_WEB_MS
                         // 探测只决定学期查询的优先来源。只有实际查询仍失败时才提示用户。
                         res.postValue(DataState(token, DataState.STATE.SUCCESS))
                     } else {

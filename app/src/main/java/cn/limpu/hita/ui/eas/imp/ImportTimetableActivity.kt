@@ -85,6 +85,8 @@ import dagger.hilt.android.AndroidEntryPoint
 import java.text.DateFormat
 import java.util.Date
 
+private data class ImportAccessProblem(val message: String, val canRetry: Boolean = false)
+
 @AndroidEntryPoint
 class ImportTimetableActivity :
     EASActivity<ImportTimetableViewModel, ComposeViewBinding>() {
@@ -101,7 +103,7 @@ class ImportTimetableActivity :
 
     private var autoImportPending: Boolean = false
     private var autoImportTriggered: Boolean = false
-    private var accessProblem by mutableStateOf<String?>(null)
+    private var accessProblem by mutableStateOf<ImportAccessProblem?>(null)
     private var termQueryInFlight: Boolean = false
     private var calibrationPromptTermCode: String? = null
     private var openTermPickerWhenLoaded: Boolean = false
@@ -179,6 +181,13 @@ class ImportTimetableActivity :
         isRefreshing = true
         termQueryInFlight = true
         viewModel.startRefreshTerms()
+    }
+
+    override fun onWebSessionVerificationFailed() {
+        if (!viewModel.hasShenzhenSession()) return
+        accessProblem = ImportAccessProblem(getString(R.string.import_shenzhen_web_failed))
+        importEnabled = false
+        autoImportTriggered = true
     }
 
     override fun onLoginCheckSuccess(retry: Boolean) {
@@ -374,9 +383,12 @@ class ImportTimetableActivity :
     private fun showShenzhenAccessProblem(state: DataState<*>): Boolean {
         if (!viewModel.hasShenzhenSession()) return false
         accessProblem = when (state.state) {
-            DataState.STATE.NOT_AVAILABLE -> state.message ?: getString(R.string.import_shenzhen_api_unavailable)
+            DataState.STATE.NOT_AVAILABLE -> ImportAccessProblem(
+                state.message ?: getString(R.string.import_shenzhen_api_unavailable),
+                canRetry = true
+            )
             DataState.STATE.NOT_LOGGED_IN, DataState.STATE.TOKEN_INVALID ->
-                getString(R.string.import_shenzhen_login_required)
+                ImportAccessProblem(getString(R.string.import_shenzhen_login_required))
             else -> return false
         }
         importEnabled = false
@@ -651,7 +663,7 @@ private fun ImportTimetableScreen(
     getDisplayTermName: (TermItem) -> String,
     onBack: () -> Unit,
     onRefresh: () -> Unit,
-    accessProblem: String?,
+    accessProblem: ImportAccessProblem?,
     onRelogin: () -> Unit,
     onWebLogin: () -> Unit,
     onShowSnapshots: () -> Unit,
@@ -662,6 +674,7 @@ private fun ImportTimetableScreen(
     onEditPeriod: (TimePeriodInDay, Int) -> Unit
 ) {
     val tokens = HitaTheme.tokens
+    val termState by viewModel.termsLiveData.observeAsState()
     val selectedTermDisplay by viewModel.selectedTermDisplay.observeAsState()
     val selectedTerm = selectedTermDisplay?.toTermItem()
     val startDateState by viewModel.startDateLiveData.observeAsState()
@@ -747,10 +760,19 @@ private fun ImportTimetableScreen(
             if (accessProblem != null) {
                 item {
                     Column(Modifier.fillMaxWidth().padding(horizontal = tokens.spacing.lg)) {
-                        Text(accessProblem, color = MaterialTheme.colorScheme.error)
+                        Text(accessProblem.message, color = MaterialTheme.colorScheme.error)
                         Row {
                             TextButton(onClick = onWebLogin) { Text(stringResource(R.string.import_shenzhen_web)) }
-                            TextButton(onClick = onRelogin) { Text(stringResource(R.string.eas_relogin_entry)) }
+                            if (accessProblem.canRetry) {
+                                TextButton(onClick = onRefresh, enabled = !isRefreshing) {
+                                    val label = if (termState?.state == DataState.STATE.NOT_AVAILABLE) {
+                                        R.string.import_retry_terms
+                                    } else R.string.stale_data_retry
+                                    Text(stringResource(label))
+                                }
+                            } else {
+                                TextButton(onClick = onRelogin) { Text(stringResource(R.string.eas_relogin_entry)) }
+                            }
                         }
                     }
                 }
