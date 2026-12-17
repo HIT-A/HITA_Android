@@ -41,6 +41,28 @@ class ShenzhenReadOnlyDeviceTest {
         return token
     }
 
+    /** 已知当前学期有选课时使用，避免将无法解析的空列表当成验证成功。 */
+    @Test fun selectedSubjectsViaApi() {
+        val token = readOnlyToken("selectedSubjectsViaApi", apiOnly = true)
+        val source = EASWebSource()
+        runBlocking {
+            val terms = source.getAllTermsOnce(token)
+            val current = terms.data.orEmpty().filter { it.isCurrent }
+            Log.i(TAG, "terms state=${terms.state} rows=${terms.data?.size} current=${current.size}")
+            check(terms.state == DataState.STATE.SUCCESS)
+            val subjects = source.getSubjectsOfTermOnce(token, current.single())
+            val rows = subjects.data.orEmpty()
+            fun present(text: String?) = !text.isNullOrBlank() && !text.trim().equals("null", ignoreCase = true)
+            val named = rows.count { present(it.name) }
+            val coded = rows.count { present(it.code) }
+            val credited = rows.count { it.credit > 0f }
+            Log.i(TAG, "selected state=${subjects.state} rows=${rows.size} named=$named coded=$coded credited=$credited")
+            check(!token.hasShenzhenWebSession() && !token.allowShenzhenApiRelogin)
+            assertTrue(subjects.state == DataState.STATE.SUCCESS && rows.isNotEmpty())
+            assertTrue(named == rows.size && coded == rows.size)
+        }
+    }
+
     /** 使用成绩页和考试页的网络查询，不经过缓存。不记录成绩、排名、课程或考试安排。 */
     @Test fun scoresAndExamsViaApi() {
         val token = readOnlyToken("scoresAndExamsViaApi", apiOnly = true)
