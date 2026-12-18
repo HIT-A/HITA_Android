@@ -42,6 +42,8 @@ class TimetableManagerViewModel @Inject constructor(
     var selectedTimetableIds by mutableStateOf(emptySet<String>())
     var deleteTarget by mutableStateOf<List<Timetable>?>(null)
         private set
+    internal var localRemoval by mutableStateOf<TimetableRepository.ConfirmLocalRemoval?>(null)
+        private set
     var deleting by mutableStateOf(false)
         private set
     var creating by mutableStateOf(false)
@@ -54,7 +56,9 @@ class TimetableManagerViewModel @Inject constructor(
     }
 
     fun cancelDelete() {
-        if (!deleting) deleteTarget = null
+        if (deleting) return
+        localRemoval = null
+        deleteTarget = null
     }
     var tokenSheetOpen by mutableStateOf(false)
     var pendingIcsFile by mutableStateOf<Pair<android.net.Uri, String>?>(null)
@@ -186,17 +190,25 @@ class TimetableManagerViewModel @Inject constructor(
         return files
     }
 
-    fun confirmDelete() {
+    internal fun confirmDelete(shown: TimetableRepository.ConfirmLocalRemoval?) {
         val target = deleteTarget ?: return
-        if (deleting) return
+        // 旧按钮排队的点击不能代替用户确认刚出现的跨账号警告。
+        if (deleting || shown !== localRemoval) return
         deleting = true
-        timetableRepository.actionDeleteTimetables(target) { result ->
+        timetableRepository.actionDeleteTimetables(target, shown) { result ->
             deleting = false
-            if (result.isSuccess) {
+            val failure = result.exceptionOrNull()
+            localRemoval = failure as? TimetableRepository.ConfirmLocalRemoval
+            if (localRemoval != null) return@actionDeleteTimetables
+            if (result.isSuccess || failure is TimetableRepository.RemovalTargetChanged) {
                 selectedTimetableIds = selectedTimetableIds - target.map { it.id }.toSet()
                 deleteTarget = null
             }
-            importMessage = if (result.isSuccess) R.string.timetable_audit_delete_succeeded else R.string.timetable_audit_write_failed
+            importMessage = when (failure) {
+                null -> R.string.timetable_audit_delete_succeeded
+                is TimetableRepository.RemovalTargetChanged -> R.string.timetable_delete_changed
+                else -> R.string.timetable_audit_write_failed
+            }
         }
     }
 

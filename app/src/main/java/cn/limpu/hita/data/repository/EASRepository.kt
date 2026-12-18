@@ -426,7 +426,6 @@ class EASRepository @Inject internal constructor(
                     campus,
                     expectedEpoch = expectedEpoch,
                     credentialsToSave = credentialToSave,
-                    loginNotice = state.message.takeIf { credentialToSave != null }
                 )
             }
             result.removeSource(loginSource)
@@ -441,7 +440,6 @@ class EASRepository @Inject internal constructor(
         attempt: Int = 0,
         expectedEpoch: Long,
         credentialsToSave: EasCredential? = null,
-        loginNotice: String? = null
     ) {
         if (authEpoch.get() != expectedEpoch) {
             result.value = DataState(false, DataState.STATE.NOT_LOGGED_IN)
@@ -473,7 +471,6 @@ class EASRepository @Inject internal constructor(
                             attempt + 1,
                             expectedEpoch,
                             credentialsToSave,
-                            loginNotice
                         )
                     },
                     LOGIN_ENRICH_RETRY_DELAY_MS
@@ -488,7 +485,7 @@ class EASRepository @Inject internal constructor(
             }
             LogUtils.d("login: saving token campus=$campus hasDisplayInfo=$hasDisplayInfo")
             if (saveEasToken(finalToken, expectedEpoch, credentialsToSave, verifiedBenbuLogin = campus == EASToken.Campus.BENBU)) {
-                result.value = DataState(true, DataState.STATE.SUCCESS).apply { message = loginNotice }
+                result.value = DataState(true, DataState.STATE.SUCCESS)
             } else {
                 result.value = DataState(false, DataState.STATE.NOT_LOGGED_IN)
             }
@@ -1348,6 +1345,8 @@ class EASRepository @Inject internal constructor(
             if (token.accessToken != previousBearer) {
                 if (stored.cookies != previousCookies) return
                 stored.accessToken = token.accessToken
+                stored.shenzhenApiRole = token.shenzhenApiRole
+                stored.shenzhenReadHints = token.shenzhenReadHints
                 stored.refreshToken = token.refreshToken
                 stored.cookies = HashMap(token.cookies)
             } else {
@@ -1414,6 +1413,8 @@ class EASRepository @Inject internal constructor(
 
     private fun EASToken.restoreShenzhenApiSession(stored: EASToken) {
         accessToken = stored.accessToken
+        shenzhenApiRole = stored.shenzhenApiRole
+        shenzhenReadHints = stored.shenzhenReadHints
         refreshToken = stored.refreshToken
         cookies = HashMap(stored.cookies)
         // 本研保存密码使用登录名，/user/me 可能只返回同一人的学号。

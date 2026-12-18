@@ -52,9 +52,12 @@
     <string name="import_success">导入成功</string>
     <string name="import_with_notice">导入成功，%1$s</string>
     <string name="import_incomplete">未能取得完整课表，原课表已保留。</string>
+    <string name="import_shenzhen_missing_role">%1$s\n当前本研会话缺少学生角色，可重新选择 API 登录更新。</string>
     <string name="import_shenzhen_api_unavailable">深圳本研接口暂不可用，请尝试网页登录</string>
     <string name="import_shenzhen_login_required">深圳教务登录已失效，请重新登录后确认导入</string>
     <string name="import_shenzhen_web">深圳网页登录</string>
+    <string name="import_retry_terms">重试学期查询</string>
+    <string name="import_shenzhen_web_failed">深圳网页教务未能验证登录。请用同一学号重新网页登录，原课表已保留。</string>
     <string name="import_failed">导入失败</string>
     <string name="button_import">导入</string>
     <string name="no_valid_date">请设置开始日期</string>

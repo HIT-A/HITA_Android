@@ -71,10 +71,9 @@ class TimetableSourceApplier internal constructor(
     }
 
     /** 采用整批挂起的源端数据：全量替换当前课表。 */
-    fun adoptHeldBatch() {
+    fun adoptHeldBatch(expected: TimetableHeldBatch? = null) {
         recovery.commit {
-            val batch = changeStore.currentState().heldBatch ?: error("没有待处理的课表源数据")
-            if (!batch.ownerKey.isNullOrBlank()) check(batch.ownerKey == FollowedTeachingSectionStore.ownerKey(easPreferenceSource.getEasToken()))
+            val batch = checkedBatch(expected)
             applyHeldBatch(batch)
             if (!batch.ownerKey.isNullOrBlank()) SourceTimetableStore(database).save(batch.ownerKey, batch.timetableId,
                 SourceTimetableState(accepted = batch.courses, observed = batch.courses))
@@ -82,11 +81,25 @@ class TimetableSourceApplier internal constructor(
         }
     }
 
+    /** 持锁后重新核对，旧弹窗不能采纳或丢弃其他课表、新批次或新账号的数据。 */
+    private fun checkedBatch(expected: TimetableHeldBatch?): TimetableHeldBatch {
+        val batch = changeStore.currentState().heldBatch ?: error("没有待处理的课表源数据")
+        if (!batch.ownerKey.isNullOrBlank()) {
+            check(batch.ownerKey == FollowedTeachingSectionStore.ownerKey(easPreferenceSource.getEasToken()))
+        }
+        if (expected != null) {
+            check(batch.ownerKey == expected.ownerKey && batch.timetableId == expected.timetableId &&
+                batch.termId == expected.termId && batch.promptKey() == expected.promptKey())
+        }
+        return batch
+    }
+
     /** 保留当前课表：丢弃整批挂起的源端数据，并为缺失课建立 veto 追踪避免反复询问。 */
-    fun dismissHeldBatch() {
+    fun dismissHeldBatch(expected: TimetableHeldBatch) {
         timetableMutationLock.exclusive {
             changeStore.edit {
-                val batch = changeStore.consumeHeldBatch() ?: return@edit
+                val batch = checkedBatch(expected)
+                changeStore.consumeHeldBatch()
                 changeStore.trackHeldBatchMissing(
                     batch.termId,
                     batch.unmatchedLocal,

@@ -41,7 +41,7 @@ class TeachingBuildingsSuspendContractTest : TeachingBuildingsContractHarness() 
         apiRequests.forEach {
             assertEquals("POST", it.method)
             assertEquals("bearer local-api-token", it.getHeader("authorization"))
-            assertEquals("06", it.getHeader("rolecode"))
+            assertEquals("02", it.getHeader("rolecode"))
             assertEquals("cn", it.getHeader("_lang"))
             assertEquals(emptyMap<String, String>(), form(it))
         }

@@ -318,6 +318,10 @@ class EventEditHistoryStoreTest {
             repeat(overflow.coerceAtMost(rows.size)) { rows.removeAt(0) }
         }
 
+        override fun deleteForTables(ids: List<String>) {
+            rows.removeAll { it.timetableId in ids }
+        }
+
         override fun countSync(): Int = rows.size
     }
 }

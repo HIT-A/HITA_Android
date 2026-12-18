@@ -37,10 +37,38 @@ class ShenzhenAcademicScoreContractTest : ShenzhenAcademicContractHarness() {
         assertEquals(API_SCORES_PATH, request.path)
         assertEquals("POST", request.method)
         assertEquals("bearer local-api-token", request.getHeader("authorization"))
-        assertEquals("06", request.getHeader("rolecode"))
+        assertEquals("02", request.getHeader("rolecode"))
         assertTrue(request.getHeader("Cookie").orEmpty().contains("api-cookie=local-api-cookie"))
         assertFalse(request.getHeader("Cookie").orEmpty().contains("SESSION"))
         assertScoreTermBody(jsonBody(request), "qm")
+    }
+
+    @Test
+    fun termDenialDoesNotChooseTheSourceForScoreReminders() = runBlocking {
+        val token = bothSessions()
+        apiResponse = { request -> when (request.path) {
+            ShenzhenImportApi.TERMS -> json("{}", 403)
+            API_SCORES_PATH -> json(API_SCORES)
+            else -> error("Unexpected API path ${request.path}")
+        } }
+        webResponse = { request -> when (request.path) {
+            "/component/queryXnxq" -> json("""{"data":[{"XN":"2026-2027","XQ":"1","SFDQXQ":"1"}]}""")
+            WEB_SCORES_PATH -> json(WEB_SCORES)
+            else -> error("Unexpected Web path ${request.path}")
+        } }
+        val current = requireNotNull(source.getAllTermsOnce(token).data).single()
+        assertTrue(current.isCurrent)
+        assertFalse(token.shenzhenApiRejected)
+        val apiScores = source.getPersonalScoresOnce(current, token, EASService.TestType.NORMAL)
+        assertEquals("CS1001", apiScores.data?.single()?.courseCode)
+        assertEquals(1, webRequests.size)
+        apiResponse = { json("""{"code":403}""") }
+        val webScores = source.getPersonalScoresOnce(current, token, EASService.TestType.NORMAL)
+        assertEquals("CS2002", webScores.data?.single()?.courseCode)
+        assertEquals(listOf(ShenzhenImportApi.TERMS, API_SCORES_PATH, API_SCORES_PATH), apiRequests.map { it.path })
+        assertEquals(listOf("/component/queryXnxq", WEB_SCORES_PATH), webRequests.map { it.path })
+        assertTrue(webRequests.all { it.getHeader("authorization") == null })
+        assertFalse(token.shenzhenApiRejected)
     }
 
     @Test
@@ -309,7 +337,7 @@ class ShenzhenAcademicScoreContractTest : ShenzhenAcademicContractHarness() {
         }
         assertEquals(listOf(API_SCORES_PATH, API_SUMMARY_PATH), apiRequests.map { it.path })
         val cumulativeRequest = apiRequests.last()
-        assertEquals("06", cumulativeRequest.getHeader("rolecode"))
+        assertEquals("02", cumulativeRequest.getHeader("rolecode"))
         assertEquals("-1-1", jsonBody(cumulativeRequest).getString("ksxnxq"))
         assertEquals("-1-1", jsonBody(cumulativeRequest).getString("jsxnxq"))
         assertEquals("1", jsonBody(cumulativeRequest).getString("pylx"))

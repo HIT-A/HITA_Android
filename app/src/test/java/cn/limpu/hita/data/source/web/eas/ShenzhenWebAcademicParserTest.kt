@@ -174,6 +174,48 @@ class ShenzhenWebAcademicParserTest {
     }
 
     @Test
+    fun row56RecoversOnlyFromAnExplicitPeriodAndKeepsTheOther55Lessons() {
+        val rows = (1..55).joinToString(",") { id ->
+            """{"RWH":"T$id","XQJ":1,"KSJC":1,"JSJC":2,"ZC":"1-3","SKSJ":"课程"}"""
+        }
+        for ((fields, expected) in listOf(
+            """"KSJC":0,"JSJC":"0.00","SKSJ":"课程<br>[B101]<br>第5-6节"""" to (5 to 2),
+            """"KSJC":5,"JSJC":0,"SKSJ":"课程<br>（第05节至第06节）"""" to (5 to 2),
+            """"KSJC":null,"JSJC":6,"SKSJ":"课程<br>[第5、6节][B101]"""" to (5 to 2),
+            """"KSJC":0,"JSJC":null,"SKSJ":"课程<br>节次：第7节"""" to (7 to 1),
+            """"QSJC":"09","ZZJC":"10","SKSJ":"课程"""" to (9 to 2),
+        )) {
+            val row = """{"RWH":"T56","KEY":"xq4_jc3","ZC":"2,4",$fields}"""
+            val courses = requireNotNull(ShenzhenWebAcademicParser.parseTimetable("[$rows,$row]", emptyList()))
+            assertEquals(56, courses.size)
+            val last = courses.last()
+            assertEquals(4, last.dow)
+            assertEquals(listOf(2, 4), last.weeks)
+            assertEquals(expected, last.begin to last.last)
+        }
+    }
+
+    @Test
+    fun partialOrConflictingPeriodsNeverProduceAShorterTableOrRevealCourseText() {
+        val valid = """{"RWH":"T1","XQJ":1,"KSJC":1,"JSJC":2,"ZC":"1-3","SKSJ":"课程"}"""
+        for ((fields, text) in listOf(
+            """"KSJC":0,"JSJC":0""" to "",
+            """"KSJC":5,"JSJC":0""" to "第6-7节",
+            """"KSJC":0,"JSJC":5""" to "第5-6节",
+            """"KSJC":0,"JSJC":0""" to "第5-6节<br>第7-8节",
+            """"KSJC":5,"JSJC":null""" to "第5、7节",
+            """"KSJC":"5.5","JSJC":null""" to "第5-6节",
+            """"KSJC":0,"JSJC":0""" to "第6-5节",
+            """"KSJC":0,"JSJC":0""" to "第5-6节另行通知",
+        )) {
+            val row = """{"RWH":"T2","KEY":"xq4_jc3","ZC":"2,4","SKSJ":"隐私字段<br>$text",$fields}"""
+            var reason = ""
+            assertNull(ShenzhenWebAcademicParser.parseTimetable("[$valid,$row]", emptyList()) { reason = it })
+            assertTrue(reason.startsWith("第2行节次不完整（") && "隐私字段" !in reason)
+        }
+    }
+
+    @Test
     fun ambiguousWebRowsFailAsAWholeAndReportOnlyTheFieldAndRow() {
         val valid = """{"XQJ":1,"KSJC":1,"JSJC":2,"ZC":"1","SKSJ":"课程"}"""
         for (detail in listOf(
@@ -196,6 +238,10 @@ class ShenzhenWebAcademicParserTest {
         }
         val footer = """{"KEY":"bz","SKSJ":"课程以学院安排为准"}"""
         assertEquals(47, ShenzhenWebAcademicParser.parseTimetable("[$rows,$footer]", emptyList())?.size)
+        val note = """{"KEY":"bz","SKSJ":"第3周起实习安排另行通知"}"""
+        assertEquals(47, ShenzhenWebAcademicParser.parseTimetable("[$rows,$note]", emptyList())?.size)
+        val partial = """{"KEY":"bz","RWH":"T48","ZC":"3","SKSJ":"课程"}"""
+        assertNull(ShenzhenWebAcademicParser.parseTimetable("[$rows,$partial]", emptyList()))
         val assigned = """{"RWH":"T48","SKSJ":"未提供节次","ZC":"1-6","KEY":"xq4_jc1"}"""
         var reason = ""
         assertNull(ShenzhenWebAcademicParser.parseTimetable("[$rows,$assigned]", emptyList()) { reason = it })

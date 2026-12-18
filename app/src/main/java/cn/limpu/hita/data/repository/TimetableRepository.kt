@@ -443,18 +443,62 @@ class TimetableRepository @Inject internal constructor(
         return eventItemDao.searchEventsByNameInTimetablesSync(keyword, timetableIds)
     }
 
-    /** 调用方只关心结果时才传 completed；旧调用点保持「管杀不管埋」的语义。 */
-    fun actionDeleteTimetables(timetables: List<Timetable>, completed: (Result<Unit>) -> Unit = {}) {
-        val ids = timetables.map { it.id }.distinct()
+    internal data class RemovalTarget(val id: String, val name: String?, val code: String?, val createdAt: Long) {
+        constructor(table: Timetable) : this(table.id, table.name, table.code, table.createdAt.time)
+    }
+
+    // 仅供用户明确清除本机副本。此确认不授权编辑、导入、恢复或读取其他账号的版本。
+    internal class ConfirmLocalRemoval(
+        private val requester: String,
+        private val generation: Long,
+        private val owners: Map<RemovalTarget, Set<String>>,
+    ) : IllegalStateException() {
+        fun matches(account: String, epoch: Long, sources: Map<RemovalTarget, Set<String>>) =
+            requester == account && generation == epoch && owners == sources
+    }
+
+    internal class RemovalTargetChanged : IllegalStateException()
+
+    fun actionDeleteTimetables(timetables: List<Timetable>, completed: (Result<Unit>) -> Unit = {}) =
+        actionDeleteTimetables(timetables, null, completed)
+
+    internal fun actionDeleteTimetables(
+        timetables: List<Timetable>,
+        confirmation: ConfirmLocalRemoval?,
+        completed: (Result<Unit>) -> Unit,
+    ) {
+        val targets = timetables.map(::RemovalTarget).distinctBy { it.id }
+        val ids = targets.map { it.id }
         executor.execute {
             val result = runCatching {
                 timetableMutationLock.exclusive {
                     database.runInTransaction {
                         check(ids.isNotEmpty())
-                        val current = ids.map(::requireWritableTable)
+                        val current = targets.map { selected ->
+                            val table = timetableDao.getTimetableByIdSync(selected.id)
+                            if (table == null || TimetableVersionStore.isProjection(table) ||
+                                RemovalTarget(table) != selected
+                            ) throw RemovalTargetChanged()
+                            table
+                        }
+                        val versions = database.timetableVersionDao()
+                        val sources = targets.associateWith { versions.removalOwners(it.id).toSet() }
+                        val token = easPreferenceSource.getEasToken()
+                        val requester = FollowedTeachingSectionStore.ownerKey(token)
+                        if (confirmation != null) {
+                            if (!confirmation.matches(requester, token.sessionGeneration, sources)) {
+                                throw RemovalTargetChanged()
+                            }
+                        } else if (sources.values.any { owners -> owners.any { it != requester } }) {
+                            throw ConfirmLocalRemoval(requester, token.sessionGeneration, sources)
+                        }
                         eventItemDao.deleteEventsFromTimetablesSync(ids)
                         subjectDao.deleteSubjectsFromTimetablesSync(ids)
                         timetableDao.deleteTimetablesInIdsSync(ids)
+                        versions.deleteVersionsForTables(ids)
+                        versions.deleteSourcesForTables(ids)
+                        database.teachingVisibilityDao().deleteForTables(ids)
+                        database.eventEditHistoryDao().deleteForTables(ids)
                         current.mapNotNull { it.groupId }.distinct().forEach(::deleteGroupIfEmptySync)
                     }
                 }

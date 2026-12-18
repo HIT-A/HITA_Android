@@ -76,6 +76,7 @@ abstract class ShenzhenAcademicContractHarness {
 
     protected fun apiToken() = EASToken().apply {
         accessToken = "local-api-token"
+        shenzhenApiRole = "02"
         cookies["api-cookie"] = "local-api-cookie"
     }
 

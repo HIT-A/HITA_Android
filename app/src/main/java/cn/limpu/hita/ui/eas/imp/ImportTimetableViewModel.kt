@@ -52,6 +52,11 @@ class ImportTimetableViewModel @Inject constructor(
                 selectedTermDisplay.updateOptions(state.data.orEmpty())
                 val selected = reconcileSelectedTerm(state.data.orEmpty(), selectedTermLiveData.value)
                 if (selected == null) selectedTermLiveData.value = null else changeSelectedTerm(selected)
+            } else if (hasShenzhenSession() && state.state == DataState.STATE.NOT_AVAILABLE) {
+                // 本次学期被拒时，不能沿用上次选中的学期、首日和作息继续导入。
+                cancelSelectionOperations()
+                selectedTermDisplay.updateOptions(emptyList())
+                selectedTermLiveData.value = null
             }
         },
     )
@@ -230,6 +235,7 @@ class ImportTimetableViewModel @Inject constructor(
 
     fun startImportTimetable(): Boolean {
         if (!termSession.isCurrent() || importJob?.isActive == true) return false
+        if (hasShenzhenSession() && termsLiveData.value?.state == DataState.STATE.NOT_AVAILABLE) return false
         val term = selectedTermDisplay.current()?.copyForQuery() ?: return false
         val date = startDateLiveData.value?.takeIf { it.state == DataState.STATE.SUCCESS }?.data ?: return false
         val schedule = scheduleStructureLiveData.value?.takeIf { it.state == DataState.STATE.SUCCESS }?.data ?: return false

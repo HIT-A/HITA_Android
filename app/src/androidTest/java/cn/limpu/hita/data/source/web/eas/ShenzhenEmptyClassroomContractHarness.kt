@@ -100,7 +100,7 @@ abstract class ShenzhenEmptyClassroomContractHarness : ShenzhenAcademicContractH
     protected fun assertApiPost(request: RecordedRequest, authorization: String = "bearer local-api-token") {
         assertEquals("POST", request.method)
         assertEquals(authorization, request.getHeader("authorization"))
-        assertEquals("06", request.getHeader("rolecode"))
+        assertEquals(if (authorization == "bearer null") "" else "02", request.getHeader("rolecode"))
         assertEquals("cn", request.getHeader("_lang"))
         assertTrue(request.getHeader("Cookie").orEmpty().contains("api-cookie=local-api-cookie"))
         assertFalse(request.getHeader("Cookie").orEmpty().contains("local-web-session"))

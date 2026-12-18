@@ -25,6 +25,10 @@ import cn.limpu.hita.data.model.timetable.EventItem
 import cn.limpu.hita.data.model.timetable.TermSubject
 import cn.limpu.hita.data.model.timetable.Timetable
 import cn.limpu.hita.data.model.timetable.TimetableGroupEntity
+import cn.limpu.hita.data.model.timetable.TimetableSourceBaselineEntity
+import cn.limpu.hita.data.model.timetable.TimetableVersionEntity
+import cn.limpu.hita.data.model.timetable.TeachingVisibilityEntity
+import cn.limpu.hita.data.model.timetable.EventEditHistoryEntity
 import cn.limpu.hita.feature.timetable.display.DisplayScopeCoordinator
 import cn.limpu.hita.feature.timetableshare.protocol.*
 import cn.limpu.hita.ui.main.timeline.FragmentTimelineViewModel
@@ -225,6 +229,110 @@ class TimetableDisplayStorageTest {
         assertEquals(listOf("old"), db.timetableGroupDao().getGroupsSync().map { it.id })
         assertEquals("old", db.timetableDao().getTimetableByIdSync("a")!!.groupId)
         assertNull(db.timetableDao().getTimetableByIdSync("b")!!.groupId)
+    }
+
+    private fun importedTable(id: String, owner: String, group: String? = null): Timetable {
+        val item = table(id, group).apply { code = "SHENZHEN:2026-2027-1" }
+        db.timetableDao().saveTimetableSync(item)
+        db.timetableVersionDao().saveSource(TimetableSourceBaselineEntity(owner, id, "{}"))
+        db.timetableVersionDao().insert(TimetableVersionEntity(
+            "version-$id", owner, id, 1, null, 1L, "SOURCE", null, "test", "{}"
+        ))
+        db.teachingVisibilityDao().save(TeachingVisibilityEntity("row-$id", id, "pref-$id", 1))
+        db.eventEditHistoryDao().insert(EventEditHistoryEntity(
+            "history-$id", id, "event-$id", "DELETE", "{}", null, 1L
+        ))
+        db.subjectDao().saveSubjectSync(TermSubject().apply { timetableId = item.id })
+        db.eventItemDao().insertEventSync(EventItem().apply { timetableId = item.id })
+        return item
+    }
+
+    private fun removeLocal(
+        tables: List<Timetable>, confirmation: TimetableRepository.ConfirmLocalRemoval? = null,
+    ) = callback<Result<Unit>> { repository.actionDeleteTimetables(tables, confirmation, it) }
+
+    @Test fun sameStudentWithAdditionalWebIdCanConfirmLocalRemovalWithoutGainingEditAccess() {
+        val sessions = EasPreferenceSource(app)
+        val original = sessions.getEasToken()
+        try {
+            val api = EASToken().apply { username = "student"; stuId = "student"; accessToken = "mock" }
+            val owner = FollowedTeachingSectionStore.ownerKey(api)
+            group("last")
+            val item = importedTable("sz", owner, "last")
+            api.id = "web-id"
+            api.webCookies["SESSION"] = "local-web"
+            sessions.saveEasToken(api)
+            val denied = removeLocal(listOf(item))
+            val confirm = denied.exceptionOrNull() as TimetableRepository.ConfirmLocalRemoval
+            assertTrue(runCatching { repository.personalDeletionHistorySync(item.id) }.isFailure)
+            assertNotNull(db.timetableVersionDao().source(owner, item.id))
+            assertEquals(1, db.eventItemDao().getEventsOfTimetableSync(item.id).size)
+            assertTrue(removeLocal(listOf(item), confirm).isSuccess)
+            assertTrue(db.timetableDao().getTimetablesSync().isEmpty())
+            assertNull(db.timetableGroupDao().getGroupByIdSync("last"))
+            assertTrue(db.eventItemDao().getEventsOfTimetableSync(item.id).isEmpty())
+            assertTrue(db.subjectDao().getSubjectsSync(item.id).isEmpty())
+            assertTrue(db.timetableVersionDao().summaries(owner, item.id).isEmpty())
+            assertNull(db.timetableVersionDao().source(owner, item.id))
+            assertTrue(db.teachingVisibilityDao().all(item.id).isEmpty())
+            assertTrue(db.eventEditHistoryDao().historyOfTimetableSync(item.id).isEmpty())
+            assertEquals("mock", sessions.getEasToken().accessToken)
+        } finally { sessions.saveEasToken(original) }
+    }
+
+    @Test fun localRemovalRejectsStaleConfirmationsAndReadOnlyProjectionsAtomically() {
+        val sessions = EasPreferenceSource(app)
+        val original = sessions.getEasToken()
+        try {
+            sessions.saveEasToken(EASToken())
+            val item = importedTable("sz", "prior-account")
+            val local = table("personal")
+            val selection = listOf(item, local)
+            val confirm = removeLocal(selection).exceptionOrNull() as TimetableRepository.ConfirmLocalRemoval
+            assertTrue(removeLocal(listOf(item), confirm).isFailure)
+            sessions.saveEasToken(EASToken().apply { username = "other"; sessionGeneration = 7L })
+            assertTrue(removeLocal(selection, confirm).isFailure)
+            val again = removeLocal(selection).exceptionOrNull() as TimetableRepository.ConfirmLocalRemoval
+            db.timetableVersionDao().saveSource(TimetableSourceBaselineEntity("another", item.id, "{}"))
+            assertTrue(removeLocal(selection, again).isFailure)
+            val fresh = removeLocal(selection).exceptionOrNull() as TimetableRepository.ConfirmLocalRemoval
+            db.timetableDao().saveTimetableSync(item.apply { code = "COURSE_PLAN:active" })
+            assertTrue(removeLocal(selection, fresh).isFailure)
+            assertTrue(removeLocal(selection).isFailure)
+            assertEquals(setOf("sz", "personal"), db.timetableDao().getTimetablesSync().map { it.id }.toSet())
+            assertEquals(1, db.eventItemDao().getEventsOfTimetableSync(item.id).size)
+        } finally { sessions.saveEasToken(original) }
+    }
+
+    @Test fun legacyTeachingTableWithOnlyVersionsRequiresLocalConfirmation() {
+        val item = importedTable("legacy", "prior-account")
+        db.timetableVersionDao().deleteSourcesForTables(listOf(item.id))
+        val confirmation = removeLocal(listOf(item)).exceptionOrNull() as TimetableRepository.ConfirmLocalRemoval
+        assertEquals(1, db.timetableVersionDao().summaries("prior-account", item.id).size)
+        assertTrue(removeLocal(listOf(item), confirmation).isSuccess)
+        assertTrue(db.timetableVersionDao().summaries("prior-account", item.id).isEmpty())
+    }
+
+    @Test fun matchedOwnerDeletesOnlySelectedTablesAndFailedCleanupRollsBackEverything() {
+        val owner = FollowedTeachingSectionStore.ownerKey(EasPreferenceSource(app).getEasToken())
+        val target = importedTable("target", owner)
+        val other = importedTable("keep", "another")
+        val local = table("manual")
+        db.openHelper.writableDatabase.execSQL(
+            "CREATE TRIGGER stop_cleanup BEFORE DELETE ON timetable_source_baseline " +
+                "BEGIN SELECT RAISE(ABORT, 'injected failure'); END"
+        )
+        assertTrue(removeLocal(listOf(target, local)).isFailure)
+        assertEquals(3, db.timetableDao().getTimetablesSync().size)
+        assertEquals(1, db.timetableVersionDao().summaries(owner, target.id).size)
+        assertEquals(1, db.eventItemDao().getEventsOfTimetableSync(target.id).size)
+        db.openHelper.writableDatabase.execSQL("DROP TRIGGER stop_cleanup")
+        assertTrue(removeLocal(listOf(target, local)).isSuccess)
+        assertEquals(other.id, db.timetableDao().getTimetablesSync().single().id)
+        assertEquals(1, db.timetableVersionDao().summaries("another", other.id).size)
+        assertEquals(1, db.teachingVisibilityDao().all(other.id).size)
+        assertEquals(1, db.eventEditHistoryDao().historyOfTimetableSync(other.id).size)
+        assertNotNull(db.timetableVersionDao().source("another", other.id))
     }
 
     @Test fun deletingWithStaleCallerMembershipStillDeletesEmptyGroup() {

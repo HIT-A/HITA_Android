@@ -108,7 +108,7 @@ class ShenzhenTermQueryContractTest : TermQueryContractHarness() {
         assertEquals("POST", request.method)
         assertEquals(API_TERMS, request.path)
         assertEquals("bearer local-api-token", request.getHeader("Authorization"))
-        assertEquals("06", request.getHeader("rolecode"))
+        assertEquals("02", request.getHeader("rolecode"))
         assertTrue(form(request).isEmpty())
         assertFalse(request.getHeader("Cookie").orEmpty().contains("SESSION"))
     }

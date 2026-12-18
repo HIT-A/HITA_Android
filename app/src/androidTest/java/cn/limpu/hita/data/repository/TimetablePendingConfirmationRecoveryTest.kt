@@ -164,6 +164,67 @@ class TimetablePendingConfirmationRecoveryTest {
         assertEquals(newer, changes.currentState().pendingUpdates)
     }
 
+    @Test fun shownPromptsSurviveReorderingAndReloadButNotResolutionOrAccountSwitch() {
+        val table = table("table")
+        val first = placeChange(table, "B202").single().copy(ownerKey = "a")
+        val second = placeChange(table, "C303").single().copy(ownerKey = "a")
+        changes.recordPendingUpdates(listOf(first))
+        val seen = changes.currentState().promptKeys()
+        assertEquals(1, seen.size)
+        changes.markPromptShown(seen)
+        changes.recordPendingUpdates(listOf(second, first))
+        val both = changes.currentState()
+        assertEquals(1, (both.promptKeys() - both.shownPromptKeys).size)
+        changes.markPromptShown(both.promptKeys())
+        changes.recordPendingUpdates(listOf(first, second))
+        changes.consumePendingRows(changes.currentState().pendingRevision, fingerprints(listOf(second)))
+        assertEquals(seen, changes.currentState().shownPromptKeys)
+
+        // 用另一目录重新加载 JSON，绕开进程内共享对象。
+        val reload = File(directory, "reload")
+        File(directory, "timetable_change").copyRecursively(File(reload, "timetable_change"))
+        val restored = TimetableChangeStore(IsolatedApplication(ApplicationProvider.getApplicationContext(), reload))
+        assertEquals(seen, restored.currentState().shownPromptKeys)
+        restored.recordPendingUpdates(listOf(first.copy(ownerKey = "b")))
+        restored.markPromptShown(seen) // 原账号迟到的已读回调
+        assertTrue(restored.currentState().shownPromptKeys.isEmpty())
+
+        changes.recordPendingUpdates(emptyList())
+        changes.recordPendingUpdates(listOf(first))
+        assertTrue(changes.currentState().shownPromptKeys.isEmpty())
+        assertEquals(seen, changes.currentState().promptKeys())
+    }
+
+    @Test fun heldBatchIgnoresFetchTimeAndTransientIdsButNotChangedContents() {
+        val course = placeChange(table("table"), "B202").single().incoming
+        val batch = TimetableHeldBatch(1L, "term", "table", "title", "code", start, emptyList(),
+            3, 1, 0, listOf(course), ownerKey = "a")
+        changes.recordHeldBatch(batch)
+        val keys = changes.currentState().promptKeys()
+        assertEquals(1, keys.size)
+        changes.markPromptShown(keys)
+        changes.recordHeldBatch(batch.copy(createdAtMillis = 2L, courses = listOf(course.copy(subjectId = "new"))))
+        assertEquals(keys, changes.currentState().shownPromptKeys)
+        changes.recordHeldBatch(batch.copy(courses = listOf(course.copy(name = "新课程"))))
+        assertTrue(changes.currentState().shownPromptKeys.isEmpty())
+    }
+
+    @Test fun oldDialogCannotApplyOrDismissReplacedBatch() {
+        val course = placeChange(table("table"), "B202").single().incoming
+        val old = TimetableHeldBatch(1L, "term", "table", "title", "code", start, emptyList(),
+            3, 1, 0, listOf(course))
+        val replacement = old.copy(startMillis = start + 86_400_000L, matchedCount = 1)
+        changes.recordHeldBatch(replacement)
+        assertThrows(IllegalStateException::class.java) { applier.adoptHeldBatch(old) }
+        assertThrows(IllegalStateException::class.java) { applier.dismissHeldBatch(old) }
+        assertEquals(replacement, changes.currentState().heldBatch)
+        assertEquals(listOf("A101"), places("table"))
+        val otherOwner = old.copy(ownerKey = "other")
+        changes.recordHeldBatch(otherOwner)
+        assertThrows(IllegalStateException::class.java) { applier.dismissHeldBatch(otherOwner) }
+        assertEquals(otherOwner, changes.currentState().heldBatch)
+    }
+
     @Test fun consecutiveRecordsGetDistinctRevisions() {
         val updates = placeChange(table("table"), "B202")
         val revisions = (1..5).map {

@@ -26,7 +26,7 @@ class TermQuerySuspendContractTest : TermQueryOnceContractHarness() {
         assertEquals(listOf(false, true, false), terms.map { it.isCurrent })
         assertTrace(result, apiPaths = listOf(API_TERMS))
         assertEquals("bearer local-api-token", result.apiRequests.single().getHeader("Authorization"))
-        assertEquals("06", result.apiRequests.single().getHeader("RoleCode"))
+        assertEquals("02", result.apiRequests.single().getHeader("RoleCode"))
         assertTrue(form(result.apiRequests.single()).isEmpty())
     }
 
@@ -42,10 +42,17 @@ class TermQuerySuspendContractTest : TermQueryOnceContractHarness() {
     fun expiredBearerReusesWebTermsAndOnlyPromptsWhenBothSessionsExpire() = runBlocking {
         for (status in listOf(401, 403)) {
             apiResponse = { json("""{"code":$status}""", status) }
-            webSuccess()
+            webSuccess("""{"p_xn":"2026-2027","p_xq":"1"}""")
             val result = matchingLegacy { apiToken().apply { webCookies["SESSION"] = "local-web" } }
-            assertTermSuccess(result, "2026-2027-1", "2025-2026-3")
-            assertTrace(result, apiPaths = listOf(API_TERMS), webPaths = listOf(WEB_TERMS, WEB_CURRENT))
+            val terms = assertTermSuccess(result, "2026-2027-1", "2025-2026-3")
+            // 403 仅代查本研学期，沿用在读学期，不用下学期的选课窗口覆盖它。
+            if (status == 403) {
+                assertEquals(listOf(false, true), terms.map { it.isCurrent })
+                assertTrace(result, apiPaths = listOf(API_TERMS), webPaths = listOf(WEB_TERMS))
+            } else {
+                assertEquals(listOf(true, false), terms.map { it.isCurrent })
+                assertTrace(result, apiPaths = listOf(API_TERMS), webPaths = listOf(WEB_TERMS, WEB_CURRENT))
+            }
         }
         apiResponse = { json("""{"code":2005}""") }
         webResponse = { json("{}", 401) }

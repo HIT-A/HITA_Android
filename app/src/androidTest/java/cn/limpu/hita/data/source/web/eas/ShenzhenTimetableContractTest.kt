@@ -1,5 +1,6 @@
 package cn.limpu.hita.data.source.web.eas
 
+import kotlinx.coroutines.async
 import androidx.lifecycle.LiveData
 import androidx.lifecycle.Observer
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -99,6 +100,7 @@ class ShenzhenTimetableContractTest {
         assertEquals("1", body.getString("p_xq"))
         assertEquals(term.getCode(), body.getString("p_xnxq"))
         assertEquals("yixuan", body.getString("p_xkfsdm"))
+        assertTrue(body.keys().asSequence().none { it.equals("rolecode", ignoreCase = true) })
     }
 
     @Test
@@ -201,6 +203,29 @@ class ShenzhenTimetableContractTest {
     }
 
     @Test
+    fun weekBodyTimeoutRetriesOnceButOtherReadErrorsDoNotRetry() = kotlinx.coroutines.runBlocking {
+        for ((cause, expected) in listOf(
+            java.net.SocketTimeoutException() to 2,
+            java.io.IOException() to 1,
+        )) {
+            var attempts = 0
+            val failing = ShenzhenTimetableWebSource(
+                jwFormPost = { _, _, _, _ -> error("unexpected web fallback") },
+                jsonPost = { _, path, _ ->
+                    assertEquals(ShenzhenImportApi.WEEK, path)
+                    attempts++
+                    throw java.io.UncheckedIOException(cause)
+                },
+                isJwAuthenticationExpired = { false },
+            )
+            val result = failing.getTimetableOfTermOnce(term, apiToken())
+            assertEquals(DataState.STATE.FETCH_FAILED, result.state)
+            assertEquals(null, result.data)
+            assertEquals(expected, attempts)
+        }
+    }
+
+    @Test
     fun incompleteApiTimetableCanOnlyBeReplacedByANonemptyWebTimetable() {
         weekFallback { week ->
             if (week == 2) """{"code":500}""" else matrix(listOf(row(1, 2)))
@@ -280,6 +305,55 @@ class ShenzhenTimetableContractTest {
     }
 
     @Test
+    fun expiredPreferredWebTriesApiExactlyOnceWithoutLooping() = kotlinx.coroutines.runBlocking {
+        for (recovered in listOf(true, false)) {
+            val token = apiToken().apply { webCookies["SESSION"] = "web" }
+            val beforeApi = apiRequests.size
+            val beforeWeb = webRequests.size
+            apiResponse = { json("{}", 403) }
+            webResponse = { json("""{"content":[{"RQ":"2026-09-07"}]}""") }
+            assertEquals(DataState.STATE.SUCCESS, source.getStartDateOnce(token, term).state)
+            webResponse = { json("{}", 401) }
+            if (recovered) apiResponse = { json(matrix(emptyList(), listOf("2026-09-07"))) }
+            val expected = if (recovered) DataState.STATE.SUCCESS else DataState.STATE.NOT_AVAILABLE
+            assertEquals(expected, source.getStartDateOnce(token, term).state)
+            assertEquals(beforeWeb + 2, webRequests.size)
+            assertEquals(beforeApi + 2, apiRequests.size)
+            assertTrue(!token.shenzhenApiRejected)
+        }
+    }
+
+    @Test
+    fun firstWeekRefusalStaysWithTermAndBearerAcrossConcurrentReads() = kotlinx.coroutines.runBlocking {
+        apiResponse = { json("""{"code":403}""", 403) }
+        webResponse = { request -> when (request.path) {
+            "/component/queryRlZcSj" -> json("""{"content":[{"RQ":"2026-09-07"}]}""")
+            "/component/queryKbjg" -> json(fixture("periods.json"))
+            "/xszykb/queryxszykbzong" -> json(fixture("web-timetable.json"))
+            SELECTED_PATH -> json("[]")
+            else -> unexpected("Web", request)
+        } }
+        val token = apiToken().apply { webCookies["SESSION"] = "web" }
+        val date = async { source.getStartDateOnce(token, term) }
+        val periods = async { source.getScheduleStructureOnce(term, true, token) }
+        assertEquals(DataState.STATE.SUCCESS, date.await().state)
+        assertEquals(DataState.STATE.SUCCESS, periods.await().state)
+        assertEquals(DataState.STATE.SUCCESS, source.getTimetableOfTermOnce(term, token).state)
+        assertEquals(1, apiRequests.size)
+        assertTrue(!token.shenzhenApiRejected)
+        assertTrue(!ShenzhenCoreDataSourcePolicy.shouldUseWebFallback(token))
+        val other = TermItem(term.yearCode, term.yearCode, "2", "春季")
+        assertEquals(DataState.STATE.SUCCESS, source.getStartDateOnce(token, other).state)
+        assertEquals(2, apiRequests.size)
+        token.accessToken = "replacement"
+        assertEquals(DataState.STATE.SUCCESS, source.getStartDateOnce(token, other).state)
+        assertEquals(3, apiRequests.size)
+        token.webCookies.clear()
+        assertEquals(DataState.STATE.NOT_AVAILABLE, source.getStartDateOnce(token, other).state)
+        assertEquals(4, apiRequests.size)
+    }
+
+    @Test
     fun forbiddenApiUsesOnlyVerifiedWebRouteOrOffersManualRecovery() {
         apiResponse = { json("""{"code":403}""", 403) }
         val rejected = awaitState { source.getTimetableOfTerm(term, apiToken()) }
@@ -325,6 +399,37 @@ class ShenzhenTimetableContractTest {
         val refused = awaitState { source.getTimetableOfTerm(term, token) }
         assertEquals(DataState.STATE.FETCH_FAILED, refused.state)
         assertEquals(null, refused.data)
+    }
+
+    @Test
+    fun deniedApiThenWebPeriodRecoveryDoesNotGuessOrReopenAuthentication() {
+        apiResponse = { json("""{"code":403}""", 403) }
+        val extra = JSONObject().put("RWH", "T56").put("KEY", "xq4_jc3").put("ZC", "2,4")
+            .put("KSJC", 5).put("JSJC", 0).put("SKSJ", "隐私字段")
+        webResponse = { request ->
+            when (request.path) {
+                "/xszykb/queryxszykbzong" -> json(JSONArray(fixture("web-timetable.json")).put(extra).toString())
+                SELECTED_PATH -> json("[]")
+                else -> unexpected("Web", request)
+            }
+        }
+        val token = apiToken().apply { webCookies["SESSION"] = "local-web-session" }
+        val refused = awaitState { source.getTimetableOfTerm(term, token) }
+        assertEquals(DataState.STATE.FETCH_FAILED, refused.state)
+        assertEquals(null, refused.data)
+        val message = refused.message.orEmpty()
+        assertTrue(message.contains("第2行节次不完整") && message.contains("原课表已保留"))
+        assertTrue(message.contains("缺少结束节次") && !message.contains("隐私字段"))
+        assertEquals(1, webRequests.count { it.path == "/xszykb/queryxszykbzong" })
+
+        extra.put("SKSJ", "课程<br>第5节至第6节")
+        val imported = success { source.getTimetableOfTerm(term, token) }
+        assertEquals(2, imported.size)
+        assertEquals(5, imported.last().begin)
+        assertEquals(2, imported.last().last)
+        assertEquals(1, apiRequests.size)
+        assertEquals(2, webRequests.count { it.path == "/xszykb/queryxszykbzong" })
+        assertTrue(webRequests.none { it.getHeader("authorization") != null })
     }
 
     @Test
@@ -748,6 +853,7 @@ class ShenzhenTimetableContractTest {
 
     private fun apiToken() = EASToken().apply {
         accessToken = "local-api-token"
+        shenzhenApiRole = "01"
         cookies["api-cookie"] = "local-api-cookie"
     }
 

@@ -96,8 +96,12 @@ class TimetableGroupViewModel @Inject constructor(
         timetableRepository.actionRemoveFromGroup(timetableId)
     }
 
-    fun deleteTimetable(timetable: Timetable, completed: (Result<Unit>) -> Unit) {
-        timetableRepository.actionDeleteTimetables(listOf(timetable), completed)
+    internal fun deleteTimetable(
+        timetable: Timetable,
+        confirmation: TimetableRepository.ConfirmLocalRemoval?,
+        completed: (Result<Unit>) -> Unit,
+    ) {
+        timetableRepository.actionDeleteTimetables(listOf(timetable), confirmation, completed)
     }
 
     fun dissolveGroup(groupId: String) {
@@ -250,19 +254,28 @@ private fun TimetableGroupScreen(
     deleteTarget?.let { target ->
         // 明确写出「删本地」，并在失败后保留对话框与目标，不假装已删除。
         var deleting by remember(target) { mutableStateOf(false) }
+        var localRemoval by remember(target) { mutableStateOf<TimetableRepository.ConfirmLocalRemoval?>(null) }
+        val shown = localRemoval
         TimetableDeletionConfirmation(
             names = listOf(target.name ?: stringResource(R.string.default_timetable_name)),
             busy = deleting,
+            confirmLocalRemoval = shown != null,
             onDismiss = { if (!deleting) deleteTarget = null },
             onConfirm = {
-                if (deleting) return@TimetableDeletionConfirmation
+                if (deleting || shown !== localRemoval || deleteTarget !== target) return@TimetableDeletionConfirmation
                 deleting = true
-                viewModel.deleteTimetable(target) { result ->
+                viewModel.deleteTimetable(target, shown) { result ->
                     deleting = false
-                    if (result.isFailure) {
-                        Toast.makeText(context, R.string.timetable_audit_write_failed, Toast.LENGTH_SHORT).show()
-                    } else {
-                        deleteTarget = null
+                    val failure = result.exceptionOrNull()
+                    localRemoval = failure as? TimetableRepository.ConfirmLocalRemoval
+                    when (failure) {
+                        null -> deleteTarget = null
+                        is TimetableRepository.ConfirmLocalRemoval -> Unit
+                        is TimetableRepository.RemovalTargetChanged -> {
+                            deleteTarget = null
+                            Toast.makeText(context, R.string.timetable_delete_changed, Toast.LENGTH_SHORT).show()
+                        }
+                        else -> Toast.makeText(context, R.string.timetable_audit_write_failed, Toast.LENGTH_SHORT).show()
                     }
                 }
             },

@@ -40,7 +40,7 @@ class ShenzhenAcademicCatalogContractTest : ShenzhenAcademicContractHarness() {
         val request = apiRequests.single()
         assertEquals("POST", request.method)
         assertEquals("bearer local-api-token", request.getHeader("authorization"))
-        assertEquals("06", request.getHeader("rolecode"))
+        assertEquals("02", request.getHeader("rolecode"))
         assertTrue(form(request).isEmpty())
         assertTrue(webRequests.isEmpty())
     }

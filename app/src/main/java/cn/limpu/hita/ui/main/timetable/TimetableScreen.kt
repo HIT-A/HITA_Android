@@ -25,6 +25,7 @@ import cn.limpu.hita.ui.main.timetable.compare.*
 import cn.limpu.hita.data.repository.ResolvedDisplayScope
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.livedata.observeAsState
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -37,7 +38,10 @@ import androidx.compose.ui.res.dimensionResource
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.times
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.map
+import cn.limpu.hita.data.repository.TimetableChangeState
 import cn.limpu.hita.data.repository.isOccurrenceChange
 import cn.limpu.hita.R
 import cn.limpu.hita.data.model.timetable.EventItem
@@ -66,7 +70,6 @@ internal fun TimetableRoute(
     onEventClick: (EventItem) -> Unit,
     onEventLongClick: (EventItem, IntOffset) -> Unit,
     onAddClick: (Int, TimePeriodInDay) -> Unit,
-    onChangeInfoViewed: () -> Unit,
     onAdoptCourse: (TimetableDecisionItem) -> Unit,
     onDismissCourse: (TimetableDecisionItem) -> Unit,
     onAdoptBatch: (TimetableHeldBatch) -> Unit,
@@ -74,6 +77,7 @@ internal fun TimetableRoute(
     onConfirmPending: (Set<String>, Set<String>) -> Unit,
     onManageTimetables: () -> Unit,
     onCreateBlank: () -> Unit,
+    allowChangePrompt: Boolean,
     sourceDialogRequested: Boolean = false,
     onSourceDialogClosed: () -> Unit = {},
 ) {
@@ -166,7 +170,11 @@ internal fun TimetableRoute(
     val batchState by viewModel.batches.state.collectAsState()
     // Capture the rendered form's identity, not the delegated State's value at callback time.
     val batchSession = batchState.session
+    // MainTabHost 也会预加载相邻页，只有当前选中的页进入 RESUMED。
+    val lifecycleState by LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState()
     TimetableScreen(
+        allowChangePrompt = allowChangePrompt && lifecycleState == Lifecycle.State.RESUMED && batchSession == null,
+        onPromptShown = viewModel::markPromptShown,
         state = TimetableScreenState(showTodayFab, changeState, batchState),
         onReturnToCurrentWeek = { viewModel.navigateToWeek(mondayOf(System.currentTimeMillis())) },
         weekContent = {
@@ -225,7 +233,6 @@ internal fun TimetableRoute(
                 }
             }
         },
-        onChangeInfoViewed = onChangeInfoViewed,
         onAdoptCourse = onAdoptCourse,
         onDismissCourse = onDismissCourse,
         onAdoptBatch = onAdoptBatch,
@@ -239,18 +246,76 @@ internal fun TimetableRoute(
     )
 }
 
+@Composable
+internal fun TimetableChangePrompt(
+    state: TimetableChangeState,
+    enabled: Boolean,
+    requested: Boolean,
+    onShown: (Set<String>) -> Unit,
+    onClose: () -> Unit,
+    onAdoptCourse: (TimetableDecisionItem) -> Unit,
+    onDismissCourse: (TimetableDecisionItem) -> Unit,
+    onAdoptBatch: (TimetableHeldBatch) -> Unit,
+    onDismissBatch: (TimetableHeldBatch) -> Unit,
+    onConfirmPending: (Set<String>, Set<String>) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val rows = remember(state.pendingUpdates) { state.pendingUpdates.flatMap { it.rows } }
+    // 与 TimetableChangeDialog 的可见分区一致，不标记未展示的旧版决策。
+    val keys = remember(state.pendingUpdates, state.heldBatch) {
+        state.promptKeys(occurrencesOnly = rows.any { it.isOccurrenceChange() })
+    }
+    // 在弹窗外保存用户调整，切后台或重取同一批数据时不重置勾选。
+    val choices = remember { mutableStateMapOf<Pair<String, Boolean>, Boolean>() }
+    var open by remember { mutableStateOf(false) }
+    var shownHere by remember(keys) { mutableStateOf(false) }
+    val hasNew = !shownHere && keys.any { it !in state.shownPromptKeys }
+    if (enabled && (requested || open || hasNew)) {
+        LaunchedEffect(keys) {
+            open = true
+            shownHere = true
+            if (hasNew) onShown(keys)
+        }
+        TimetableChangeDialog(
+            state = state,
+            onDismiss = {
+                open = false
+                shownHere = true
+                choices.clear()
+                onClose()
+            },
+            onAdoptCourse = onAdoptCourse,
+            onDismissCourse = onDismissCourse,
+            onAdoptBatch = onAdoptBatch,
+            onDismissBatch = onDismissBatch,
+            onConfirmPending = onConfirmPending,
+            choices = choices,
+        )
+    }
+    if (state.pendingCount > 0) {
+        TimetableChangePill(
+            pending = true,
+            summary = sourceChangeSummary(rows).takeIf { it.isNotBlank() && state.heldBatch == null },
+            count = state.pendingCount,
+            onClick = { open = true },
+            modifier = modifier,
+        )
+    }
+}
+
 private data class TimetableScreenState(
     val showToday: Boolean,
-    val changes: cn.limpu.hita.data.repository.TimetableChangeState?,
+    val changes: TimetableChangeState?,
     val batch: TimetableBatchState,
 )
 
 @Composable
 private fun TimetableScreen(
     state: TimetableScreenState,
+    allowChangePrompt: Boolean,
+    onPromptShown: (Set<String>) -> Unit,
     onReturnToCurrentWeek: () -> Unit,
     weekContent: @Composable () -> Unit,
-    onChangeInfoViewed: () -> Unit,
     onAdoptCourse: (TimetableDecisionItem) -> Unit,
     onDismissCourse: (TimetableDecisionItem) -> Unit,
     onAdoptBatch: (TimetableHeldBatch) -> Unit,
@@ -287,46 +352,23 @@ private fun TimetableScreen(
             }
         }
 
-        var showChangeDialog by remember { mutableStateOf(false) }
-        val changeInfo = changeState?.info
-        val changePendingCount = changeState?.pendingCount ?: 0
-        val changeAdjustCount = changeInfo?.keptCourses?.size ?: 0
-        val pendingRows = changeState?.pendingUpdates.orEmpty().sumOf { it.rows.size }
-        if (showChangeDialog || sourceDialogRequested) {
-            changeState?.let { state ->
-                TimetableChangeDialog(
-                    state = state,
-                    onDismiss = {
-                        showChangeDialog = false
-                        onSourceDialogClosed()
-                        onChangeInfoViewed()
-                    },
-                    onAdoptCourse = onAdoptCourse,
-                    onDismissCourse = onDismissCourse,
-                    onAdoptBatch = onAdoptBatch,
-                    onDismissBatch = onDismissBatch,
-                    onConfirmPending = onConfirmPending,
-                )
-            }
-        }
-        val simpleSummary = sourceChangeSummary(changeState?.pendingUpdates.orEmpty().flatMap { it.rows })
-        val hasLegacyChanges = changeState?.pendingUpdates.orEmpty().any { update -> update.rows.any {
-            !it.isOccurrenceChange()
-        } } || changeState?.heldBatch != null || changeState?.decisions?.isNotEmpty() == true
-        if (simpleSummary.isNotBlank() || hasLegacyChanges) {
-            TimetableChangePill(
-                pending = changePendingCount > 0,
-                summary = simpleSummary.takeIf { it.isNotBlank() },
-                count = if (changePendingCount > 0) changePendingCount else changeAdjustCount,
-                onClick = { showChangeDialog = true },
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(
-                        bottom = dimensionResource(R.dimen.bottom_navigation_height) +
-                            HitaTheme.tokens.spacing.lg + 44.dp,
-                        start = HitaTheme.tokens.spacing.lg,
-                        end = HitaTheme.tokens.spacing.lg,
-                    )
+        if (changeState != null && (changeState.pendingCount > 0 || sourceDialogRequested)) {
+            TimetableChangePrompt(
+                state = changeState,
+                enabled = allowChangePrompt,
+                requested = sourceDialogRequested,
+                onShown = onPromptShown,
+                onClose = onSourceDialogClosed,
+                onAdoptCourse = onAdoptCourse,
+                onDismissCourse = onDismissCourse,
+                onAdoptBatch = onAdoptBatch,
+                onDismissBatch = onDismissBatch,
+                onConfirmPending = onConfirmPending,
+                modifier = Modifier.align(Alignment.BottomCenter).padding(
+                    bottom = dimensionResource(R.dimen.bottom_navigation_height) + HitaTheme.tokens.spacing.lg + 44.dp,
+                    start = HitaTheme.tokens.spacing.lg,
+                    end = HitaTheme.tokens.spacing.lg,
+                ),
             )
         }
         state.batch.session?.let { session -> key(session) {

@@ -17,11 +17,15 @@ import java.util.Date
 internal fun SourceOccurrenceChangesDialog(
     updates: List<PendingCourseUpdate>, onDismiss: () -> Unit,
     onConfirm: (Set<String>, Set<String>) -> Unit,
+    choices: MutableMap<Pair<String, Boolean>, Boolean> = remember { mutableStateMapOf() },
+    batchContent: (@Composable () -> Unit)? = null,
 ) {
     val rows = updates.flatMap { it.rows }.filter { it.isOccurrenceChange() }
-    val selected = remember(rows, updates) { mutableStateMapOf<String, Boolean>().apply {
-        updates.forEach { update -> update.rows.forEach { put(it.fingerprint, !update.localChanged) } }
-    } }
+    val conflicts = remember(updates) {
+        updates.filter { it.localChanged }.flatMap { it.rows }.mapTo(hashSetOf()) { it.fingerprint }
+    }
+    fun choiceKey(row: PendingChangeRow) = row.fingerprint to (row.fingerprint in conflicts)
+    fun selected(row: PendingChangeRow) = choices[choiceKey(row)] ?: (row.fingerprint !in conflicts)
     val dates = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT)
     fun label(lesson: MergeLesson) = dates.format(Date(lesson.fromMillis)) + " – " + DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(lesson.toMillis))
     AlertDialog(
@@ -29,6 +33,7 @@ internal fun SourceOccurrenceChangesDialog(
         title = { Text(stringResource(R.string.timetable_change_dialog_title)) },
         text = {
             LazyColumn(Modifier.fillMaxWidth().heightIn(max = 480.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (batchContent != null) item { batchContent() }
                 if (updates.any { it.localChanged }) item {
                     Text(stringResource(R.string.timetable_source_local_conflict), color = MaterialTheme.colorScheme.error,
                         style = MaterialTheme.typography.bodySmall)
@@ -45,7 +50,7 @@ internal fun SourceOccurrenceChangesDialog(
                         }, group.size), style = MaterialTheme.typography.titleSmall) }
                         items(group, key = { it.fingerprint }) { row ->
                             Row {
-                                Checkbox(selected[row.fingerprint] == true, onCheckedChange = { selected[row.fingerprint] = it })
+                                Checkbox(selected(row), onCheckedChange = { choices[choiceKey(row)] = it })
                                 Column(Modifier.weight(1f).padding(top = 8.dp)) {
                                     Text(row.name, style = MaterialTheme.typography.titleSmall)
                                     Text(when (kind) {
@@ -63,8 +68,8 @@ internal fun SourceOccurrenceChangesDialog(
             }
         },
         confirmButton = { TextButton(onClick = {
-            val adopted = rows.filter { selected[it.fingerprint] == true }.map { it.fingerprint }.toSet()
-            val ignored = rows.filter { selected[it.fingerprint] != true }.map { it.fingerprint }.toSet()
+            val adopted = rows.filter(::selected).map { it.fingerprint }.toSet()
+            val ignored = rows.filterNot(::selected).map { it.fingerprint }.toSet()
             onConfirm(adopted, ignored)
             onDismiss()
         }) { Text(stringResource(R.string.timetable_change_apply_selected)) } },
@@ -77,4 +82,5 @@ internal fun sourceChangeSummary(rows: List<PendingChangeRow>): String = buildLi
     rows.count { it.kind == PendingChangeKind.LESSON_MOVED }.takeIf { it > 0 }?.let { add(stringResource(R.string.timetable_diff_moved_count, it)) }
     rows.count { it.kind == PendingChangeKind.LESSON_REMOVED }.takeIf { it > 0 }?.let { add(stringResource(R.string.timetable_diff_removed_count, it)) }
     rows.count { it.kind == PendingChangeKind.LESSON_ADDED }.takeIf { it > 0 }?.let { add(stringResource(R.string.timetable_diff_added_count, it)) }
+    rows.count { it.kind == PendingChangeKind.LESSON_DETAILS }.takeIf { it > 0 }?.let { add(stringResource(R.string.timetable_diff_details_count, it)) }
 }.joinToString(" · ")

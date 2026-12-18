@@ -124,23 +124,23 @@ internal object ShenzhenWebAcademicParser {
                 ?: meta?.name?.takeIf { it.isNotBlank() }
                 ?: first(row, "KCMC", "kcmc").ifBlank { detailName }
             val weekText = first(row, "ZC", "zc")
-            val beginText = first(row, "KSJC", "ksjc")
-            val endText = first(row, "JSJC", "jsjc")
+            val beginText = periodField(row, "KSJC", "ksjc", "QSJC", "qsjc")
+            val endText = periodField(row, "JSJC", "jsjc", "ZZJC", "zzjc")
             val weekday = timetableWeekday(row)
             val gridKey = first(row, "KEY", "key")
             val bracketValues = detailLines.flatMap { lineText ->
                 Regex("[\\[【]([^\\]】]+)[\\]】]").findAll(lineText).map { it.groupValues[1].trim() }.toList()
             }
             val descriptions = bracketValues + detailLines
-            val period = descriptions.mapNotNull { periodLine.matchEntire(it)?.groupValues }
-                .map { it[1].toInt() to (it[2].toIntOrNull() ?: it[1].toInt()) }.distinct().singleOrNull()
-            val begin = if (beginText.isBlank()) period?.first else periodNumber(beginText)
-            val end = if (endText.isBlank()) period?.second else periodNumber(endText)
-            val noPeriods = beginText in emptyPeriod && endText in emptyPeriod && period == null
+            val noPeriods = beginText.isEmpty() && endText.isEmpty()
             val noWeeks = (weekText.isBlank() || weekText.all { it == '0' }) && descriptions.none { looksLikeWeeks(it) }
             val noIdentity = task.isBlank() && code == null
             val note = detailName?.substringBefore('：')?.substringBefore(':')?.trim()
             if (noIdentity && (note == "备注" || note == "说明")) return@forEachIndexed
+            // 总课表的备注格也可能包含周次文字，不能把带有课程标识或节次字段的行当备注。
+            if (gridKey.equals("bz", true) && noIdentity && noPeriods && weekday == null &&
+                first(row, "KCMC", "kcmc").isBlank()
+            ) return@forEachIndexed
             // 总课表也含有课号但完全未排时间的记录，不能生成课次或阻断其它课程。
             // 只要有星期、网格、周次或节次线索，就继续按真实课次严格校验。
             if (noPeriods && noWeeks && weekday == null && !keyedPeriod(gridKey) &&
@@ -153,11 +153,19 @@ internal object ShenzhenWebAcademicParser {
                 if (noIdentity && noWeeks) return@forEachIndexed
                 return reject("${line}缺少课程名称")
             }
-            if (begin == null || end == null || begin <= 0 || end < begin ||
-                ((beginText.isBlank() || endText.isBlank()) && (begin != period?.first || end != period?.second))
-            ) {
-                return reject("${line}节次不完整")
-            }
+            // KEY 的 jc 是网格序号，不是实际节次。只允许唯一且与已有字段一致的描述补齐缺项。
+            fun invalidPeriod(why: String) = reject("${line}节次不完整（$why）")
+            val needsPeriod = beginText.isEmpty() || endText.isEmpty()
+            val periods = if (needsPeriod) descriptions.mapNotNull(::displayPeriod).distinct() else emptyList()
+            if (periods.size > 1) return invalidPeriod("描述中有多个时段")
+            val period = periods.singleOrNull()
+            if (noPeriods && period == null) return invalidPeriod("缺少起止节次")
+            val begin = if (beginText.isEmpty()) period?.first else periodNumber(beginText)
+            val end = if (endText.isEmpty()) period?.last else periodNumber(endText)
+            if (begin == null) return invalidPeriod(if (beginText.isEmpty()) "缺少起始节次" else "起始节次无效")
+            if (end == null) return invalidPeriod(if (endText.isEmpty()) "缺少结束节次" else "结束节次无效")
+            if (begin <= 0 || end < begin) return invalidPeriod("起止范围无效")
+            if (period != null && (begin != period.first || end != period.last)) return invalidPeriod("与文字描述不一致")
             if (weekday == null) return reject("${line}星期无效")
             val weeks = if (weekText.isNotBlank()) {
                 parseWeeks(weekText)
@@ -385,7 +393,23 @@ internal object ShenzhenWebAcademicParser {
 
     private fun keyedPeriod(key: String) = key.contains("_jc", ignoreCase = true)
     private val emptyPeriod = setOf("", "0", "0.0")
-    private val periodLine = Regex("""第?\s*(\d{1,2})(?:\s*[-－–—~～至到]\s*(\d{1,2}))?\s*节""")
+    // 同校区接口也使用 QSJC/ZZJC。0、0.00 和横线均为占位符，非空的异常值不能当缺失处理。
+    private val periodPlaceholder = Regex("""0+(?:\.0+)?|[-—]""")
+    private fun periodField(row: JsonObject, vararg keys: String): String =
+        keys.asSequence().map { first(row, it) }.firstOrNull { it.isNotBlank() && !periodPlaceholder.matches(it) }.orEmpty()
+
+    private val periodLine = Regex("""(?:节次[:：])?第?(\d{1,2})(?:节?([-－–—~～至到、,，])第?(\d{1,2}))?节课?""")
+
+    private fun displayPeriod(text: String): IntRange? {
+        val compact = text.filterNot(Char::isWhitespace).removeSurrounding("（", "）").removeSurrounding("(", ")")
+        val (start, separator, finish) = periodLine.matchEntire(compact)?.destructured ?: return null
+        val begin = start.toInt()
+        val end = finish.toIntOrNull() ?: begin
+        // 枚举节次不能跨过中间的空课，例如“第5、7节”不代表第5-7节。
+        if (separator.isNotEmpty() && separator[0] in "、,，" && end != begin + 1) return IntRange.EMPTY
+        return begin..end
+    }
+
     private fun periodNumber(raw: String): Int? =
         raw.substringBefore('.').toIntOrNull()?.takeIf { raw.substringAfter('.', "").all { digit -> digit == '0' } }
 

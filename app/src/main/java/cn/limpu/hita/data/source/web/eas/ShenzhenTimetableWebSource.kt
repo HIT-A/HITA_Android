@@ -30,6 +30,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import org.jsoup.Connection
@@ -37,14 +38,14 @@ import org.jsoup.Connection
 /** 深圳课表查询与解析；通过注入函数使用宿主的 HTTP 请求和会话认证能力。 */
 internal class ShenzhenTimetableWebSource(
     private val jwFormPost: (EASToken, String, Map<String, String>, String) -> Connection.Response,
-    private val jsonPost: (EASToken, String, String, String) -> Connection.Response,
+    private val jsonPost: (EASToken, String, String) -> Connection.Response,
     private val isJwAuthenticationExpired: (Connection.Response) -> Boolean,
 ) {
     /** Blocking sockets finish on IO; cancellation prevents every subsequent request and delivery. */
-    private suspend fun checkedJsonPost(token: EASToken, path: String, body: String, role: String): Connection.Response {
+    private suspend fun checkedJsonPost(token: EASToken, path: String, body: String): Connection.Response {
         val context = currentCoroutineContext()
         context.ensureActive()
-        return try { jsonPost(token, path, body, role) } finally { context.ensureActive() }
+        return try { jsonPost(token, path, body) } finally { context.ensureActive() }
     }
 
     private suspend fun checkedJwFormPost(token: EASToken, path: String, form: Map<String, String>, referer: String): Connection.Response {
@@ -62,37 +63,33 @@ internal class ShenzhenTimetableWebSource(
 
     suspend fun getStartDateOnce(token: EASToken, term: TermItem): DataState<Calendar> {
         val selected = term.timetableQueryCopy()
-        val useWeb = ShenzhenCoreDataSourcePolicy.shouldUseWebFallback(token)
         return withContext(Dispatchers.IO) {
             currentCoroutineContext().ensureActive()
-            requestStartDate(token, selected, useWeb)
+            readUsingWeek(token, selected,
+                api = { requestStartDate(token, selected) },
+                web = { requestCoursePlanningStartDate(token, selected) },
+                validBackup = { true }
+            )
         }
     }
 
-    private suspend fun requestStartDate(token: EASToken, term: TermItem, useWeb: Boolean): DataState<Calendar> {
-        if (useWeb) return requestCoursePlanningStartDate(token, term)
+    private suspend fun requestStartDate(token: EASToken, term: TermItem): DataState<Calendar> {
         try {
             val content = weekContent(token, term, 1)
             val firstDate = extractWeekDatesFromKbcx(content).firstOrNull()
-                ?: return if (token.hasShenzhenWebSession()) requestCoursePlanningStartDate(token, term)
-                else DataState(DataState.STATE.FETCH_FAILED, "未获取到第一教学周日期")
+                ?: return DataState(DataState.STATE.FETCH_FAILED, "未获取到第一教学周日期")
             val date = LocalDate.parse(firstDate)
             return DataState(Calendar.getInstance().apply {
                 clear()
                 firstDayOfWeek = Calendar.MONDAY
                 set(date.year, date.monthValue - 1, date.dayOfMonth)
             })
-        } catch (expired: ApiSessionExpired) {
-            return if (token.hasShenzhenWebSession()) requestCoursePlanningStartDate(token, term)
-            else expired.failure()
+        } catch (expired: WeekAccessFailure) {
+            return expired.failure()
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (e: Exception) {
             currentCoroutineContext().ensureActive()
-            if (token.hasShenzhenWebSession()) {
-                val web = requestCoursePlanningStartDate(token, term)
-                if (web.state == DataState.STATE.SUCCESS && web.data != null) return web
-            }
             LogUtils.e("getStartDate: failed, error=${e.message}", e)
             return DataState(DataState.STATE.FETCH_FAILED, e.message)
         }
@@ -205,7 +202,6 @@ internal class ShenzhenTimetableWebSource(
             val pylxRaw = studentType
             val pylxPad = pylxRaw.padStart(2, '0')
             val pylxCandidates = linkedSetOf(pylxRaw, pylxPad)
-            val roleCandidates = listOf("01", "06")
             val xnxqCandidates = linkedSetOf(
                 term.getCode(),
                 "${term.yearCode}-${term.termCode}",
@@ -214,28 +210,25 @@ internal class ShenzhenTimetableWebSource(
             )
             val xkfsCandidates = listOf("yixuan", "")
             var yxkc: org.json.JSONArray? = null
-            for (roleHeader in roleCandidates) {
-                for (pylx in pylxCandidates) {
-                    for (xnxq in xnxqCandidates) {
-                        for (xkfs in xkfsCandidates) {
-                            val body =
-                                """{"RoleCode":"$roleHeader","p_pylx":"$pylx","p_xn":"${term.yearCode}","p_xq":"${term.termCode}","p_xnxq":"$xnxq","p_gjz":"","p_kc_gjz":"","p_xkfsdm":"$xkfs"}"""
-                            val resp = checkedJsonPost(token, "/app/Xsxk/queryYxkc?_lang=zh_CN", body, roleHeader)
-                            val denied = ShenzhenImportApi.forbidden(resp)
-                            if (denied || isJwAuthenticationExpired(resp)) {
-                                if (token.hasShenzhenWebSession()) return requestWebSubjects(token, term, studentType)
-                                return if (denied) DataState(DataState.STATE.NOT_AVAILABLE, ShenzhenImportApi.DENIED)
-                                else DataState(DataState.STATE.NOT_LOGGED_IN)
-                            }
-                            if (resp.statusCode() >= 500) return DataState(DataState.STATE.FETCH_FAILED)
-                            val jo = JsonUtils.getJsonObject(resp.body())
-                            val list = extractYxkcList(jo)
-                            if (list != null && list.length() > 0) {
-                                yxkc = list
-                                break
-                            }
+            for (pylx in pylxCandidates) {
+                for (xnxq in xnxqCandidates) {
+                    for (xkfs in xkfsCandidates) {
+                        val body =
+                            """{"p_pylx":"$pylx","p_xn":"${term.yearCode}","p_xq":"${term.termCode}","p_xnxq":"$xnxq","p_gjz":"","p_kc_gjz":"","p_xkfsdm":"$xkfs"}"""
+                        val resp = checkedJsonPost(token, "/app/Xsxk/queryYxkc?_lang=zh_CN", body)
+                        val denied = ShenzhenImportApi.forbidden(resp)
+                        if (denied || isJwAuthenticationExpired(resp)) {
+                            if (token.hasShenzhenWebSession()) return requestWebSubjects(token, term, studentType)
+                            return if (denied) DataState(DataState.STATE.NOT_AVAILABLE, ShenzhenImportApi.DENIED)
+                            else DataState(DataState.STATE.NOT_LOGGED_IN)
                         }
-                        if (yxkc != null) break
+                        if (resp.statusCode() >= 500) return DataState(DataState.STATE.FETCH_FAILED)
+                        val jo = JsonUtils.getJsonObject(resp.body())
+                        val list = extractYxkcList(jo)
+                        if (list != null && list.length() > 0) {
+                            yxkc = list
+                            break
+                        }
                     }
                     if (yxkc != null) break
                 }
@@ -395,39 +388,95 @@ internal class ShenzhenTimetableWebSource(
 
     suspend fun getTimetableOfTermOnce(term: TermItem, token: EASToken): DataState<List<CourseItem>> {
         val selected = term.timetableQueryCopy()
-        val useWeb = ShenzhenCoreDataSourcePolicy.shouldUseWebFallback(token)
         val studentType = token.getStudentType()
         return withContext(Dispatchers.IO) {
             currentCoroutineContext().ensureActive()
-            if (useWeb) return@withContext requestWebTimetable(token, selected, studentType)
-            val api = requestTimetable(token, selected, studentType)
-            // 逐周接口缺任意一周时，整份改用已验证的网页课表，绝不拼接两个来源的残缺数据。
-            if (api.state != DataState.STATE.FETCH_FAILED || !token.hasShenzhenWebSession()) {
-                return@withContext api
-            }
-            val web = requestWebTimetable(token, selected, studentType)
-            web.takeIf { it.state == DataState.STATE.SUCCESS && !it.data.isNullOrEmpty() } ?: api
+            readUsingWeek(token, selected,
+                api = { requestApiTimetable(token, selected) },
+                web = { requestWebTimetable(token, selected, studentType) },
+                // 缺周时只接受完整、非空的网页课表，不拼接两份残缺结果。
+                validBackup = { it.isNotEmpty() }
+            )
         }
     }
 
-    private class ApiSessionExpired(val forbidden: Boolean) : Exception() {
+    /** 开始日期、作息和课表都依赖首周。每项查询最多切换一次，避免两端互相重试。 */
+    private suspend fun <T> readUsingWeek(
+        token: EASToken,
+        term: TermItem,
+        api: suspend () -> DataState<T>,
+        web: suspend () -> DataState<T>,
+        validBackup: ((T) -> Boolean)? = null
+    ): DataState<T> {
+        if (ShenzhenCoreDataSourcePolicy.shouldUseWebFallback(token)) return web()
+        if (!token.hasShenzhenWebSession()) return api()
+        val hints = token.shenzhenReadHints
+        val key = EasTermKey.of(term)
+        if (hints.preferWeb(key, android.os.SystemClock.elapsedRealtime())) {
+            LogUtils.d("ShenzhenRead route=week source=web state=PREFERRED")
+            val result = web()
+            if (result.state != DataState.STATE.NOT_LOGGED_IN && result.state != DataState.STATE.TOKEN_INVALID) {
+                return result
+            }
+            // 有 Cookie 不代表网页会话仍可用。给本研一次恢复机会，不能再绕回网页。
+            hints.forgetWeek(key)
+            return api()
+        }
+        val result = api()
+        return when (result.state) {
+            DataState.STATE.NOT_LOGGED_IN, DataState.STATE.NOT_AVAILABLE -> web()
+            DataState.STATE.FETCH_FAILED -> {
+                if (validBackup == null) return result
+                val backup = web()
+                if (backup.state == DataState.STATE.SUCCESS && backup.data?.let(validBackup) == true) backup else result
+            }
+            else -> result
+        }
+    }
+
+    private class WeekAccessFailure(val forbidden: Boolean) : Exception() {
         fun <T> failure(): DataState<T> = if (forbidden) {
             DataState(DataState.STATE.NOT_AVAILABLE, ShenzhenImportApi.WEEK_DENIED)
         } else DataState(DataState.STATE.NOT_LOGGED_IN)
     }
 
     private suspend fun weekContent(token: EASToken, term: TermItem, week: Int): org.json.JSONArray {
+        if (week != 1 || !token.hasShenzhenWebSession()) return fetchWeek(token, term, week)
+        val hints = token.shenzhenReadHints
+        val key = EasTermKey.of(term)
+        return hints.firstWeek.withLock {
+            if (hints.preferWeb(key, android.os.SystemClock.elapsedRealtime())) {
+                // 等待期间另一项查询已收到 403，让调用者切到网页。
+                LogUtils.d("ShenzhenRead route=week source=web state=PREFERRED")
+                throw WeekAccessFailure(forbidden = true)
+            }
+            try {
+                fetchWeek(token, term, week).also { hints.forgetWeek(key) }
+            } catch (refused: WeekAccessFailure) {
+                if (refused.forbidden) {
+                    hints.rememberDeniedWeek(key, android.os.SystemClock.elapsedRealtime() + ShenzhenImportApi.PREFER_WEB_MS)
+                }
+                throw refused
+            }
+        }
+    }
+
+    private suspend fun fetchWeek(token: EASToken, term: TermItem, week: Int): org.json.JSONArray {
         val body = """{"xn":"${term.yearCode}","xq":"${term.termCode}","zc":"$week","type":"json"}"""
         suspend fun fetch(): Connection.Response {
-            val response = checkedJsonPost(token, ShenzhenImportApi.WEEK, body, "06")
-            if (isJwAuthenticationExpired(response)) {
-                throw ApiSessionExpired(forbidden = ShenzhenImportApi.forbidden(response))
-            }
+            val response = checkedJsonPost(token, ShenzhenImportApi.WEEK, body)
+            if (ShenzhenImportApi.forbidden(response)) throw WeekAccessFailure(forbidden = true)
+            if (isJwAuthenticationExpired(response)) throw WeekAccessFailure(forbidden = false)
             return response
         }
         val first = try {
             fetch()
         } catch (_: java.net.SocketTimeoutException) {
+            currentCoroutineContext().ensureActive()
+            null
+        } catch (error: java.io.UncheckedIOException) {
+            // Jsoup 读响应正文时会包装 socket 超时。其他 I/O 错误不重放。
+            if (error.cause !is java.net.SocketTimeoutException) throw error
             currentCoroutineContext().ensureActive()
             null
         }
@@ -438,7 +487,7 @@ internal class ShenzhenTimetableWebSource(
         return requireNotNull(json?.optJSONArray("content")) { "第${week}周课表数据不完整" }
     }
 
-    private suspend fun requestTimetable(token: EASToken, term: TermItem, studentType: String): DataState<List<CourseItem>> {
+    private suspend fun requestApiTimetable(token: EASToken, term: TermItem): DataState<List<CourseItem>> {
         try {
             // 总览按日期返回且可能没有周次，不能当作全学期数据。先验证第一周，
             // 再并发读取其余周次。任何一周失败都不得用残缺结果覆盖本地课表。
@@ -551,9 +600,8 @@ internal class ShenzhenTimetableWebSource(
             } else {
                 return DataState(mergedAdjacent, DataState.STATE.SUCCESS)
             }
-        } catch (expired: ApiSessionExpired) {
-            return if (token.hasShenzhenWebSession()) requestWebTimetable(token, term, studentType)
-            else expired.failure()
+        } catch (expired: WeekAccessFailure) {
+            return expired.failure()
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (e: Exception) {
@@ -1135,13 +1183,14 @@ internal class ShenzhenTimetableWebSource(
 
     suspend fun getScheduleStructureOnce(term: TermItem, isUndergraduate: Boolean?, token: EASToken): DataState<MutableList<TimePeriodInDay>> {
         val selected = term.timetableQueryCopy()
-        val useWeb = ShenzhenCoreDataSourcePolicy.shouldUseWebFallback(token)
         val undergraduate = isUndergraduate ?: (token.stutype == EASToken.TYPE.UNDERGRAD)
         val studentType = token.getStudentType()
         return withContext(Dispatchers.IO) {
             currentCoroutineContext().ensureActive()
-            if (useWeb) requestWebSchedule(token, selected, studentType)
-            else requestSchedule(token, selected, undergraduate)
+            readUsingWeek(token, selected,
+                api = { requestSchedule(token, selected, undergraduate) },
+                web = { requestWebSchedule(token, selected, studentType) }
+            )
         }
     }
 
@@ -1213,9 +1262,8 @@ internal class ShenzhenTimetableWebSource(
                 filled
             }
             return DataState(result)
-        } catch (expired: ApiSessionExpired) {
-            return if (token.hasShenzhenWebSession()) requestWebSchedule(token, term, token.getStudentType())
-            else expired.failure()
+        } catch (expired: WeekAccessFailure) {
+            return expired.failure()
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (e: Exception) {
@@ -1313,7 +1361,7 @@ internal class ShenzhenTimetableWebSource(
     ): List<DayScheduleItem> {
         return try {
             val body = """{"nyr":"$date"}"""
-            val resp = checkedJsonPost(token, "/app/kbrcbyapp/querykbrcbyday", body, "06")
+            val resp = checkedJsonPost(token, "/app/kbrcbyapp/querykbrcbyday", body)
             val jo = JsonUtils.getJsonObject(resp.body())
             val content = jo?.optJSONArray("content") ?: return emptyList()
             val result = mutableListOf<DayScheduleItem>()
