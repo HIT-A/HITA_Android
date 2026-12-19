@@ -160,6 +160,7 @@ class TimetableViewModel @Inject constructor(
 
     fun selectScope(scope: DisplayScope) = scopeSelector.select(scope)
 
+    internal val teachingOwner = timetableRepository.observeTeachingOwner().asLiveData()
     internal val timetableOwner = timetableRepository.observeTimetableOwner().asLiveData()
 
     internal val localCacheKey = MediatorLiveData<TimetableLocalCacheKey?>().apply {

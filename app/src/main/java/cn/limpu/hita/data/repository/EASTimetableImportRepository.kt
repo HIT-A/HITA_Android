@@ -85,6 +85,8 @@ internal class EASTimetableImportRepository(
     private fun isWeihaiGraduate(session: EasQuerySession): Boolean =
         session.campus == EASToken.Campus.WEIHAI && session.studentType == EASToken.TYPE.GRAD
 
+    private class AmbiguousSourceOwner : IllegalStateException("课表来源归属不明确，已保留原课表，请核对教务账号")
+
     /** Remote work is cancellable; after the Room transaction owns commit, it finishes atomically. */
     suspend fun importTimetableOfTerm(
         session: EasQuerySession,
@@ -106,7 +108,6 @@ internal class EASTimetableImportRepository(
             set(Calendar.MILLISECOND, 0)
         }
         val schedule = requestedSchedule.map { it.clone() }
-        val snapshotOwnerKey = FollowedTeachingSectionStore.ownerKey(session.token)
         if (!session.loggedIn) return DataState(DataState.STATE.NOT_LOGGED_IN)
         session.ensureCurrent()
         val deadline = SystemClock.elapsedRealtime() + timeoutMillis
@@ -183,9 +184,25 @@ internal class EASTimetableImportRepository(
                                     !operation.tryBeginCommit(authEpoch.get(), easPreferenceSource.getEasToken(), SystemClock.elapsedRealtime())) {
                                     return@runInTransaction
                                 }
+                                val timetable = data.timetable
+                                val owner = easPreferenceSource.teachingOwner
+                                if (session.campus == EASToken.Campus.SHENZHEN &&
+                                    session.studentType == EASToken.TYPE.UNDERGRAD && !data.isNewTimetable &&
+                                    importOperation != null && importMode == TimetableImportMode.MERGE
+                                ) {
+                                    // 旧基线与版本必须同属唯一账号。没有证据时不能拿新课表初始化旧历史。
+                                    val dao = database.timetableVersionDao()
+                                    val owners = dao.removalOwners(timetable.id)
+                                    if (owners.isNotEmpty() && owners.singleOrNull() != owner.current) {
+                                        val old = owners.singleOrNull()
+                                        if (old == null || dao.source(old, timetable.id) == null ||
+                                            !owner.confirmPreviousOwner(old)
+                                        ) throw AmbiguousSourceOwner()
+                                    }
+                                }
+                                val snapshotOwnerKey = owner.current
                                 val versions = TimetableVersionStore(database, snapshotOwnerKey)
                                 val beforeVersions = versions.allContent()
-                                val timetable = data.timetable
                                 if (importMode == TimetableImportMode.MERGE) {
                                     applyMergedTimetable(
                                         term, snapshotOwnerKey, timetable, data.pendingSubjects, data.events,
@@ -233,6 +250,8 @@ internal class EASTimetableImportRepository(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
+            // 自动任务无法确认归属时，连同后续的考试写入一起停止。
+            if (error is AmbiguousSourceOwner) throw error
             LogUtils.e("import: failed for term=${term.getCode()}", error)
             DataState(DataState.STATE.FETCH_FAILED, error.message)
         } finally {

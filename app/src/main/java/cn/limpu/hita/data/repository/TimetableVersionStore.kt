@@ -135,6 +135,11 @@ internal class TimetableVersionStore(
 
     fun list(id: String): List<TimetableVersionSummary> = db.runInTransaction(Callable {
         val table = requireNotNull(db.timetableDao().getTimetableByIdSync(id))
+        // 补齐深圳内部 ID 后，打开历史不能抢先以另一个归属写入 INITIAL。
+        if (table.code.orEmpty().startsWith("SHENZHEN:")) {
+            val owners = versions.sourceOwners(id)
+            if (owners.isNotEmpty() && owner(table) !in owners) return@Callable emptyList<TimetableVersionSummary>()
+        }
         val current = requireNotNull(content(id)) { "只读课表不支持版本恢复" }
         normalizeHistory(table)
         append(table, current, "INITIAL")
@@ -251,6 +256,6 @@ internal class TimetableVersionStore(
         const val MAX_LESSONS = 5000
         fun isProjection(table: Timetable) = table.code.orEmpty().let { it.startsWith("FOLLOWED:") || it.startsWith("COURSE_PLAN:") }
         fun forApplication(app: Application, db: AppDatabase) = TimetableVersionStore(db,
-            FollowedTeachingSectionStore.ownerKey(EasPreferenceSource(app).getEasToken()))
+            EasPreferenceSource(app).teachingOwner.current)
     }
 }

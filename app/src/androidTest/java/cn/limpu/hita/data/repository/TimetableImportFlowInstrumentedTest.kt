@@ -168,6 +168,138 @@ class TimetableImportFlowInstrumentedTest {
             .applyPendingConfirmations(adopted, ignored)
     }
 
+    private fun TimetableImportFlowHarness.labAt(room: String) {
+        fetchCourses = {
+            DataState(listOf(course("【实验】查找").apply {
+                code = "EXP1"; classroom = room; dow = 2; begin = 5; weeks = mutableListOf(1)
+            }))
+        }
+    }
+
+    private suspend fun TimetableImportFlowHarness.importLab(): String {
+        preferences.saveEasToken(preferences.getEasToken().apply {
+            username = stuId; id = null; shenzhenApiRole = "01"
+        })
+        labAt("B101")
+        assertEquals(DataState.STATE.SUCCESS, import().state)
+        assertEquals("B101", events().single().place)
+        return preferences.teachingOwner.current
+    }
+
+    private suspend fun TimetableImportFlowHarness.checkRejected(room: String = "B101") {
+        val result = CompletableDeferred<AutoImportResult>()
+        withTimeout(15_000) {
+            importer.startAutoImportCurrentTimetable(true) { result.complete(it) }?.join()
+            assertEquals(AutoImportResult.FAILED, result.await())
+        }
+        assertEquals(room, events().single().place)
+        assertTrue(changes.currentState().pendingUpdates.isEmpty())
+    }
+
+    @Test fun enrichedShenzhenAccountKeepsOriginalLabBaselineUntilConfirmed() = runBlocking {
+        TimetableImportFlowHarness(EASToken.Campus.SHENZHEN).use { f ->
+            val owner = f.importLab()
+            val table = f.tables().single().id
+            val scope = f.session().scope
+            f.preferences.saveEasToken(f.preferences.getEasToken().apply { id = "record-a" })
+            assertEquals(scope, f.session().scope)
+            assertNotEquals(owner, f.preferences.teachingOwner.current)
+            assertTrue(TimetableVersionStore.forApplication(f.application, f.database).list(table).isEmpty())
+            assertEquals(listOf(owner), f.database.timetableVersionDao().removalOwners(table))
+            f.labAt("B202")
+            f.refreshShenzhen()
+            val update = f.changes.currentState().pendingUpdates.single()
+            assertEquals(owner, update.ownerKey)
+            assertEquals(PendingChangeKind.LESSON_DETAILS, update.rows.single().kind)
+            assertEquals(owner, f.preferences.teachingOwner.changes.value)
+            assertEquals("B101", f.events().single().place)
+            f.refreshShenzhen()
+            assertEquals(update.rows, f.changes.currentState().pendingUpdates.single().rows)
+            f.applyRows(PendingChangeKind.LESSON_DETAILS)
+            assertEquals("B202", f.events().single().place)
+            f.refreshShenzhen()
+            assertTrue(f.changes.currentState().pendingUpdates.isEmpty())
+            assertEquals(listOf(owner), f.database.timetableVersionDao().removalOwners(table))
+            val verified = f.preferences.getEasToken()
+            f.preferences.clearEasToken()
+            assertNotEquals(owner, f.preferences.teachingOwner.current)
+            f.preferences.saveEasToken(verified)
+            assertEquals(owner, f.preferences.teachingOwner.current)
+            f.preferences.saveEasToken(f.preferences.getEasToken().apply { id = "record-b" })
+            assertNotEquals(owner, f.preferences.teachingOwner.current)
+            f.labAt("B303")
+            f.checkRejected("B202")
+            assertEquals("B202", f.events().single().place)
+        }
+    }
+
+    @Test fun pendingIdentitySurvivesProcessRecreationButNotLogout() = runBlocking {
+        for (logout in listOf(false, true)) {
+            TimetableImportFlowHarness(EASToken.Campus.SHENZHEN).use { f ->
+                val owner = f.importLab()
+                val enriched = f.preferences.getEasToken().apply { id = "record-a" }
+                f.preferences.saveEasToken(enriched)
+                if (logout) f.preferences.clearEasToken()
+                val restored = cn.limpu.hita.data.source.preference.TeachingOwner(
+                    f.preferences.querySessionState.storage, enriched
+                )
+                assertNotEquals(owner, restored.current)
+                assertFalse(restored.confirmPreviousOwner("different"))
+                assertEquals(!logout, restored.confirmPreviousOwner(owner))
+                assertEquals(!logout, restored.current == owner)
+            }
+        }
+    }
+
+    @Test fun enrichedShenzhenAccountKeepsAlreadyIgnoredLabMoveIgnored() = runBlocking {
+        TimetableImportFlowHarness(EASToken.Campus.SHENZHEN).use { f ->
+            val owner = f.importLab()
+            f.labAt("B202")
+            f.refreshShenzhen()
+            f.applyRows()
+            f.preferences.saveEasToken(f.preferences.getEasToken().apply { id = "record-a" })
+            f.refreshShenzhen()
+            assertEquals(owner, f.preferences.teachingOwner.current)
+            assertTrue(f.changes.currentState().pendingUpdates.isEmpty())
+            assertEquals("B101", f.events().single().place)
+            f.labAt("B303")
+            f.refreshShenzhen()
+            assertEquals(owner, f.changes.currentState().pendingUpdates.single().ownerKey)
+        }
+    }
+
+    @Test fun noOwnerInheritanceOnReloginWithoutProofOrMixedHistories() = runBlocking {
+        for (mixed in listOf(false, true)) {
+            TimetableImportFlowHarness(EASToken.Campus.SHENZHEN).use { f ->
+                val owner = f.importLab()
+                val table = f.tables().single().id
+                val next = f.preferences.getEasToken().apply { id = "record-a" }
+                val store = SourceTimetableStore(f.database)
+                val original = requireNotNull(store.state(owner, table))
+                if (mixed) store.save(FollowedTeachingSectionStore.ownerKey(next), table, original)
+                else f.preferences.clearEasToken()
+                f.preferences.saveEasToken(next)
+                f.labAt("B202")
+                f.checkRejected()
+                assertNotEquals(owner, f.preferences.teachingOwner.current)
+                assertEquals(original, store.state(owner, table))
+                assertEquals(if (mixed) 2 else 1, f.database.timetableVersionDao().sourceOwners(table).size)
+            }
+        }
+    }
+
+    @Test fun otherShenzhenStudentCannotSeedAnotherBaselineForTheSameTerm() = runBlocking {
+        TimetableImportFlowHarness(EASToken.Campus.SHENZHEN).use { f ->
+            val owner = f.importLab()
+            f.preferences.saveEasToken(f.preferences.getEasToken().apply {
+                username = "different"; stuId = username; id = "record-b"; sessionGeneration++
+            })
+            f.labAt("B202")
+            f.checkRejected()
+            assertEquals(listOf(owner), f.database.timetableVersionDao().sourceOwners(f.tables().single().id))
+        }
+    }
+
     @Test fun shenzhenDetailChangesWaitForConsentAndSurviveRepeatedRefresh() = runBlocking {
         TimetableImportFlowHarness(EASToken.Campus.SHENZHEN).use { f ->
             assertEquals(DataState.STATE.SUCCESS, f.import().state)

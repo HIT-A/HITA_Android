@@ -157,7 +157,7 @@ internal fun TimetableRoute(
     val showTodayFab = todayColumn(currentPageStart, today) == null
 
     val allChangeState by viewModel.changeStateLiveData.observeAsState()
-    val sourceOwner by viewModel.timetableOwner.observeAsState()
+    val sourceOwner by viewModel.teachingOwner.observeAsState()
     val scopeIds = resolvedScope?.timetableIds.orEmpty()
     val changeState = allChangeState?.copy(
         pendingUpdates = allChangeState?.pendingUpdates.orEmpty().filter {
