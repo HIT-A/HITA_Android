@@ -315,6 +315,16 @@ class TimetableChangeStore @Inject constructor(application: Application) {
         }
     }
 
+    internal fun discardReplacedSource(owner: String, table: String) = synchronized(lock) {
+        val next = cached.pendingUpdates.filterNot { it.timetableId == table && it.ownerKey == owner }
+        val held = cached.heldBatch?.takeUnless { it.timetableId == table && it.ownerKey == owner }
+        val removed = next.size != cached.pendingUpdates.size
+        if (removed || held != cached.heldBatch) {
+            mutate { it.copy(pendingUpdates = next, heldBatch = held,
+                pendingRevision = if (removed) maxOf(System.currentTimeMillis(), it.pendingRevision + 1) else it.pendingRevision) }
+        }
+    }
+
     fun consumePendingRows(revision: Long, handled: Set<String>) = synchronized(lock) {
         if (cached.pendingRevision != revision) return@synchronized
         mutate { state -> state.copy(pendingUpdates = state.pendingUpdates.mapNotNull {

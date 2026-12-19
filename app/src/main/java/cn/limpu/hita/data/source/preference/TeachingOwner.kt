@@ -57,8 +57,10 @@ internal class TeachingOwner(private val storage: SharedPreferences, initial: EA
     }
 
     // 调用方持有账号锁、课表锁，并已在同一数据库事务内核实旧源记录及全部历史归属。
+    fun matchesPreviousOwner(old: String): Boolean = candidate == old
+
     fun confirmPreviousOwner(old: String): Boolean {
-        if (candidate != old) return false
+        if (!matchesPreviousOwner(old)) return false
         storage.edit().remove(PENDING).putString("teaching_owner_v1.$old", current).apply()
         candidate = null
         owner.value = old

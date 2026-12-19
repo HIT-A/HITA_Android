@@ -233,6 +233,64 @@ class TimetableImportFlowInstrumentedTest {
         }
     }
 
+    @Test fun manualReplacementAfterIdentityEnrichmentKeepsOneSourceAndRetiresOnlyOldChanges() = runBlocking {
+        TimetableImportFlowHarness(EASToken.Campus.SHENZHEN).use { f ->
+            val owner = f.importLab()
+            val table = f.tables().single().id
+            f.labAt("B202")
+            f.refreshShenzhen()
+            val original = f.changes.currentState().pendingUpdates.single()
+            assertEquals(owner, original.ownerKey)
+            val unrelated = listOf(original.copy(ownerKey = "different-owner"), original.copy(timetableId = "different-table"))
+            f.changes.recordPendingUpdates(unrelated + original)
+            f.preferences.saveEasToken(f.preferences.getEasToken().apply { id = "record-a" })
+            assertEquals(DataState.STATE.SUCCESS, f.import().state)
+            assertEquals(table, f.tables().single().id)
+            assertEquals(listOf(owner), f.database.timetableVersionDao().removalOwners(table))
+            assertEquals(unrelated, f.changes.currentState().pendingUpdates)
+            f.changes.recordPendingUpdates(emptyList())
+            f.labAt("B303")
+            repeat(2) { f.refreshShenzhen() }
+            assertEquals("B202", f.events().single().place)
+            val pending = f.changes.currentState().pendingUpdates.single()
+            assertEquals(owner, pending.ownerKey)
+            assertEquals(PendingChangeKind.LESSON_DETAILS, pending.rows.single().kind)
+        }
+    }
+
+    @Test fun replacingPastTermDoesNotReassignTheCurrentTermAfterEnrichment() = runBlocking {
+        TimetableImportFlowHarness(EASToken.Campus.SHENZHEN).use { f ->
+            f.preferences.saveEasToken(f.preferences.getEasToken().apply {
+                username = stuId; id = null; shenzhenApiRole = "01"
+            })
+            val old = f.preferences.teachingOwner.current
+            val past = BackgroundTermConsumerHarness.term(year = "2024-2025")
+            suspend fun replacePast() {
+                val result = f.importer.importTimetableOfTerm(f.session(), past, date(), Timetable().getDefaultTimeStructure())
+                assertEquals(DataState.STATE.SUCCESS, result.state)
+            }
+            f.labAt("B101")
+            replacePast()
+            val pastId = f.tables().single().id
+            f.preferences.saveEasToken(f.preferences.getEasToken().apply { id = "record-a" })
+            val current = f.preferences.teachingOwner.current
+            assertNotEquals(old, current)
+            f.labAt("B202")
+            assertEquals(DataState.STATE.SUCCESS, f.import().state)
+            val currentId = f.tables().single { it.id != pastId }.id
+            f.labAt("B303")
+            replacePast()
+            assertEquals(current, f.preferences.teachingOwner.current)
+            f.labAt("B404")
+            f.refreshShenzhen()
+            assertEquals(currentId, f.changes.currentState().pendingUpdates.single().timetableId)
+            assertEquals(listOf(current), f.database.timetableVersionDao().removalOwners(currentId))
+            assertEquals(listOf(old), f.database.timetableVersionDao().removalOwners(pastId))
+            assertEquals("B202", f.events().single { it.timetableId == currentId }.place)
+            assertEquals("B303", f.events().single { it.timetableId == pastId }.place)
+        }
+    }
+
     @Test fun pendingIdentitySurvivesProcessRecreationButNotLogout() = runBlocking {
         for (logout in listOf(false, true)) {
             TimetableImportFlowHarness(EASToken.Campus.SHENZHEN).use { f ->
@@ -654,6 +712,22 @@ class TimetableImportFlowInstrumentedTest {
             assertEquals(1, fixture.tables().size)
             assertEquals(2, fixture.events().size)
             assertNull(fixture.inProgress.get())
+        }
+    }
+
+    @Test fun shenzhenOptionalExamExpiryDoesNotBlockRetryOrMaskRealCourseExpiry() = runBlocking {
+        TimetableImportFlowHarness(EASToken.Campus.SHENZHEN).use { f ->
+            f.importLab()
+            f.fetchExams = { DataState(DataState.STATE.TOKEN_INVALID) }
+            f.fetchCourses = { DataState(DataState.STATE.FETCH_FAILED) }
+            f.checkRejected()
+            f.fetchCourses = { DataState(DataState.STATE.TOKEN_INVALID) }
+            val result = CompletableDeferred<AutoImportResult>()
+            withTimeout(15_000) {
+                checkNotNull(f.importer.startAutoImportCurrentTimetable(true) { result.complete(it) }).join()
+                assertEquals(AutoImportResult.NOT_LOGGED_IN, result.await())
+            }
+            assertEquals("B101", f.events().single().place)
         }
     }
 

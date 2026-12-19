@@ -171,6 +171,7 @@ internal class EASTimetableImportRepository(
                             coroutine.ensureActive()
                             session.ensureCurrent()
                             var committed: PreparedImport? = null
+                            var replacedOwner: String? = null
                             var emptyEvents = false
                             database.runInTransaction {
                                 coroutine.ensureActive()
@@ -188,19 +189,28 @@ internal class EASTimetableImportRepository(
                                 val owner = easPreferenceSource.teachingOwner
                                 if (session.campus == EASToken.Campus.SHENZHEN &&
                                     session.studentType == EASToken.TYPE.UNDERGRAD && !data.isNewTimetable &&
-                                    importOperation != null && importMode == TimetableImportMode.MERGE
+                                    (importOperation != null || importMode == TimetableImportMode.REPLACE)
                                 ) {
-                                    // 旧基线与版本必须同属唯一账号。没有证据时不能拿新课表初始化旧历史。
+                                    // 同一账号补齐网页身份后，手动覆盖也必须先核验，避免给同表写入第二份归属。
                                     val dao = database.timetableVersionDao()
                                     val owners = dao.removalOwners(timetable.id)
-                                    if (owners.isNotEmpty() && owners.singleOrNull() != owner.current) {
-                                        val old = owners.singleOrNull()
-                                        if (old == null || dao.source(old, timetable.id) == null ||
-                                            !owner.confirmPreviousOwner(old)
-                                        ) throw AmbiguousSourceOwner()
+                                    val old = owners.singleOrNull()
+                                    val verified = when {
+                                        old == null -> false
+                                        old == owner.current -> true
+                                        !owner.matchesPreviousOwner(old) || dao.source(old, timetable.id) == null -> false
+                                        // 如果其他学期已经关联新身份，仅在这次手动覆盖中复用旧表的键。
+                                        importMode == TimetableImportMode.REPLACE && timetableDao.getTimetablesSync().any {
+                                            it.id != timetable.id && owner.current in dao.removalOwners(it.id)
+                                        } -> true
+                                        else -> owner.confirmPreviousOwner(old)
                                     }
+                                    if (importOperation != null && owners.isNotEmpty() && !verified) {
+                                        throw AmbiguousSourceOwner()
+                                    }
+                                    if (verified && importMode == TimetableImportMode.REPLACE) replacedOwner = old
                                 }
-                                val snapshotOwnerKey = owner.current
+                                val snapshotOwnerKey = replacedOwner ?: owner.current
                                 val versions = TimetableVersionStore(database, snapshotOwnerKey)
                                 val beforeVersions = versions.allContent()
                                 if (importMode == TimetableImportMode.MERGE) {
@@ -237,6 +247,12 @@ internal class EASTimetableImportRepository(
                                 DataState(DataState.STATE.FETCH_FAILED, if (emptyEvents) "empty events" else "导入超时，请重试")
                             } else {
                                 // Post-commit bookkeeping must not report an already persisted import as failed.
+                                // 手动覆盖成功后，旧源差异已失效。只清理本表、本账号的记录。
+                                replacedOwner?.let { owner ->
+                                    runCatching {
+                                        timetableChangeStore.discardReplacedSource(owner, data.timetable.id)
+                                    }.onFailure { LogUtils.e("import: stale decisions cleanup failed", it) }
+                                }
                                 if (data.isNewTimetable) {
                                     runCatching { autoGroupImportedTimetable(data.timetable.id) }
                                         .onFailure { LogUtils.e("import: auto-group failed", it) }
@@ -916,8 +932,11 @@ internal class EASTimetableImportRepository(
                         if (examReads?.accepts(examTicket) == false) return@whileCurrent
                         if (examState.state != DataState.STATE.SUCCESS) examReads?.finish(examTicket, examState)
                         if (examState.state in setOf(DataState.STATE.NOT_LOGGED_IN, DataState.STATE.TOKEN_INVALID)) {
-                            // 深圳考试可走另一套会话。考试页保留重登录提示，不能否定已提交的课表。
-                            if (session.campus != EASToken.Campus.SHENZHEN || result != AutoImportResult.SUCCESS) {
+                            // 课程自身的认证失败已在上面返回。深圳本科考试可走独立会话，
+                            // 不能把课程的可重试失败升级为整次登录失效。
+                            val independentExam = session.campus == EASToken.Campus.SHENZHEN &&
+                                (session.studentType == EASToken.TYPE.UNDERGRAD || result == AutoImportResult.SUCCESS)
+                            if (!independentExam) {
                                 result = AutoImportResult.NOT_LOGGED_IN
                             }
                             return@whileCurrent
