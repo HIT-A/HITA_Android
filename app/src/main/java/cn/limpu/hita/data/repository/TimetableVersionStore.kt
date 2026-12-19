@@ -102,7 +102,12 @@ internal class TimetableVersionStore(
         tables.forEach { table ->
             if (reason == "SOURCE") {
                 val current = db.eventItemDao().versionClasses(table.id).filter { it.isTeachingCourse() }
-                db.eventItemDao().saveEvents(TeachingVisibilityStore(db).apply(before[table.id]?.events.orEmpty(), current, table.startTime.time))
+                // The import already persisted these rows. Only inherited visibility can differ.
+                val hiddenBefore = current.associate { it.id to it.hidden }
+                TeachingVisibilityStore(db).apply(before[table.id]?.events.orEmpty(), current, table.startTime.time)
+                current.filter { it.hidden != hiddenBefore[it.id] }.groupBy { it.hidden }.forEach { (hidden, rows) ->
+                    rows.map { it.id }.chunked(900).forEach { ids -> db.eventItemDao().setHiddenSync(ids, hidden) }
+                }
             }
             val next = content(table.id) ?: return@forEach
             normalizeHistory(table)
@@ -221,7 +226,8 @@ internal class TimetableVersionStore(
             val stored = requireNotNull(versions.get(owner(table), table.id, summary.id))
             val value = decode(stored.payload)
             val hash = fingerprint(value)
-            versions.normalize(stored.id, gson.toJson(value), hash)
+            val payload = gson.toJson(value)
+            if (stored.fingerprint != hash || stored.payload != payload) versions.normalize(stored.id, payload, hash)
             if (previous?.second == hash) versions.delete(requireNotNull(previous).first)
             previous = stored.id to hash
         }

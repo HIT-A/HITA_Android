@@ -34,6 +34,75 @@ class TimetableVersionsInstrumentedTest {
     }
     @After fun tearDown() { db.close() }
 
+    @Test fun unchangedSourceDoesNotRewriteEventsPreferencesOrVersionHistory() {
+        db.eventItemDao().addEvents(listOf(shifted("other", 2)))
+        db.eventItemDao().setHiddenSync(listOf("lesson"), 1) // Legacy row without a visibility record.
+        val entries = versions.list("table")
+        val preference = db.teachingVisibilityDao().all("table").single()
+        val sql = db.openHelper.writableDatabase
+        for (table in listOf("events", "teaching_visibility", "timetable_version")) {
+            for (op in listOf("INSERT", "UPDATE", "DELETE")) {
+                sql.execSQL("CREATE TRIGGER reject_${table}_$op BEFORE $op ON $table " +
+                    "BEGIN SELECT RAISE(ABORT, 'unexpected $op on $table'); END")
+            }
+        }
+
+        repeat(2) { versions.commit("SOURCE") { } }
+
+        assertEquals(entries, versions.list("table"))
+        assertEquals(preference, db.teachingVisibilityDao().all("table").single())
+        assertEquals(1, current().hidden)
+    }
+
+    @Test fun sourceMoveOnlyUpdatesChangedHiddenFlagAndRestoreKeepsThePreference() {
+        db.eventItemDao().addEvents(listOf(shifted("other", 3)))
+        val visibility = TeachingVisibilityStore(db)
+        db.runInTransaction { visibility.set(listOf(current()), true) }
+        val first = versions.list("table").single()
+        val sql = db.openHelper.writableDatabase
+        sql.execSQL("CREATE TRIGGER reject_replace BEFORE INSERT ON events BEGIN SELECT RAISE(ABORT,'replace'); END")
+        sql.execSQL("CREATE TRIGGER reject_redundant BEFORE UPDATE ON events " +
+            "WHEN NEW.id <> 'lesson' OR NEW.hidden = OLD.hidden BEGIN SELECT RAISE(ABORT,'redundant'); END")
+        versions.commit("SOURCE") { db.eventItemDao().updateEventsSync(listOf(shifted("lesson", 1))) }
+        assertEquals(1, current().hidden)
+        assertEquals(shifted("lesson", 1).from, current().from)
+        val links = db.teachingVisibilityDao().all("table")
+        assertEquals(2, links.size)
+        assertEquals(1, links.map { it.preferenceId }.distinct().size)
+        sql.execSQL("DROP TRIGGER reject_replace")
+        sql.execSQL("DROP TRIGGER reject_redundant")
+
+        val moved = versions.list("table").first()
+        assertTrue(versions.restore("table", first.id, moved.revision))
+        assertEquals(1, current().hidden)
+        db.runInTransaction { visibility.set(listOf(current()), false) }
+        assertTrue(versions.restore("table", moved.id, versions.list("table").first().revision))
+        assertEquals(0, current().hidden)
+        assertTrue(db.teachingVisibilityDao().all("table").all { it.hidden == 0 })
+    }
+
+    @Test fun mergingPreferenceIdsUpdatesHistoricalAliasesForLaterMovesInTheSameBatch() {
+        val visibility = TeachingVisibilityStore(db)
+        val other = shifted("other", 1)
+        db.eventItemDao().addEvents(listOf(other))
+        db.runInTransaction {
+            visibility.set(listOf(current()), true)
+            visibility.set(listOf(other), false)
+            // The visible second lesson was previously moved to day 2, so days 1 and 2 share a preference.
+            visibility.apply(listOf(other), listOf(shifted("other", 2)), start)
+            val before = db.teachingVisibilityDao().all("table")
+            assertEquals(2, before.map { it.preferenceId }.distinct().size)
+            val hiddenId = before.single { it.hidden == 1 }.preferenceId
+            // First row merges day 2 into the hidden preference. The next row inherits via day 1.
+            val moved = visibility.apply(listOf(current(), other),
+                listOf(shifted("lesson", 2), shifted("other", 3)), start)
+            assertEquals(listOf(1, 1), moved.map { it.hidden })
+            val after = db.teachingVisibilityDao().all("table")
+            assertEquals(4, after.size)
+            assertTrue(after.all { it.preferenceId == hiddenId && it.hidden == 1 })
+        }
+    }
+
     @Test fun successfulEditsRetainFiveVersionsIncludingCurrentAndNoOpDoesNotCommit() {
         assertEquals(1, versions.list("table").size)
         repeat(7) { i -> sourceEdit(event().apply { place = "教室$i" }) }
@@ -135,6 +204,12 @@ class TimetableVersionsInstrumentedTest {
     private fun sourceEdit(event: EventItem) = versions.commit("SOURCE") { db.eventItemDao().saveEvents(listOf(event)) }
 
     private fun current() = db.eventItemDao().getEventsInIdsIncludingHiddenSync(listOf("lesson")).single()
+    private fun shifted(eventId: String, days: Int) = event().apply {
+        id = eventId
+        from = Timestamp(from.time + days * 86_400_000L)
+        to = Timestamp(to.time + days * 86_400_000L)
+    }
+
     private fun event() = EventItem().apply {
         id = "lesson"; timetableId = "table"; subjectId = "subject"; name = "数学"; source = EventItem.SOURCE_EAS_IMPORT
         from = Timestamp(start + 3600000); to = Timestamp(start + 7200000); createdAt = Timestamp(start)
