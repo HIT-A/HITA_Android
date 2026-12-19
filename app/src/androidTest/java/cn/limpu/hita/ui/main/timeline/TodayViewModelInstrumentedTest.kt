@@ -189,6 +189,15 @@ class TodayViewModelInstrumentedTest {
                 instrumentation.waitForIdleSync()
                 assertTrue(frames.none { it.status == TodayPageStatus.LOADING })
             }
+            main { source.records.value = TodayReadState.Failed(listOf(event("lab")), IllegalStateException("fixture")) }
+            await { frames.lastOrNull()?.status == TodayPageStatus.FAILED }
+            leave()
+            subscribe(now)
+            await { frames.isNotEmpty() }
+            instrumentation.waitForIdleSync()
+            assertTrue(frames.all { it.status == TodayPageStatus.FAILED && it.agenda?.allToday?.singleOrNull()?.id == "lab" })
+            main { source.records.value = TodayReadState.Ready(listOf(event("lab"))) }
+            await { frames.lastOrNull()?.status == TodayPageStatus.READY }
             leave()
             source.session.value = TodaySession("different", 2)
             subscribe(now)

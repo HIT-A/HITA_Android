@@ -57,25 +57,28 @@ class FragmentTimelineViewModel internal constructor(
     private val summaries = combine(sources.homework, sources.grader, sources.exams, sessions, sources.geniusTa, ::Summaries)
 
     // 只保留一份课程快照。恢复订阅时由当前时钟和各自的数据源重算页面，不回放整页旧状态。
-    private var lastAgenda: TodayTimelineSnapshot? = null
+    private data class CachedAgenda(val snapshot: TodayTimelineSnapshot, val failed: Boolean)
+    private var lastAgenda: CachedAgenda? = null
     val uiState: Flow<TodayUiState> = combine(timeline, scopes, reading, summaries, sources.scopeOptions) { data, scopeState, tick, summary, options ->
         val scope = if (scopeState == TodayReadState.Loading) sources.currentScope()
             else (scopeState as? TodayReadState.Ready)?.value
         val expected = scope?.let { TodayTimelineQuery.from(it, tick.window, summary.session) }
         val fresh = snapshot(data)?.takeIf { it.query == expected }
         val pending = scopeState == TodayReadState.Loading || data == TodayReadState.Loading
-        val snapshot = when {
+        // 重新订阅时沿用同一份课程的失败标记，等新读取成功后再撤下重试入口。
+        val agendaRead = when {
             summary.session != sources.currentSession() -> null
-            fresh != null -> fresh
-            pending && data !is TodayReadState.Failed -> lastAgenda?.takeIf { it.query == expected }
+            fresh != null -> CachedAgenda(fresh, data is TodayReadState.Failed)
+            pending && data !is TodayReadState.Failed -> lastAgenda?.takeIf { it.snapshot.query == expected }
             else -> null
         }
-        lastAgenda = snapshot
+        lastAgenda = agendaRead
+        val snapshot = agendaRead?.snapshot
         val status = when {
             scopeState == TodayReadState.Loading && snapshot == null -> TodayPageStatus.LOADING
             scopeState is TodayReadState.Failed -> TodayPageStatus.FAILED
             scope == null -> TodayPageStatus.NO_TARGET
-            data is TodayReadState.Failed -> TodayPageStatus.FAILED
+            data is TodayReadState.Failed || agendaRead?.failed == true -> TodayPageStatus.FAILED
             snapshot == null -> TodayPageStatus.LOADING
             else -> TodayPageStatus.READY
         }
