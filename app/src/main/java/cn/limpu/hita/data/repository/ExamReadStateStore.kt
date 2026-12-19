@@ -83,7 +83,10 @@ internal class ExamReadStateStore(private val currentSession: () -> EasQueryScop
             latest.remove(evicted)?.let(active::remove)
             pendingBefore.remove(evicted)
         }
-        mutable.value = mutable.value.copy(terms = mutable.value.terms.filterKeys { it in latest } + (key to TodayReadState.Loading))
+        // 后台检查期间保留同一会话、同一学期的已知结果。并发控制由 active 和 latest 负责。
+        val display = if (background && retained(previous) != null) previous else null
+        mutable.value = mutable.value.copy(terms = mutable.value.terms.filterKeys { it in latest } +
+            (key to (display ?: TodayReadState.Loading)))
         return ticket
     }
 
@@ -110,7 +113,6 @@ internal class ExamReadStateStore(private val currentSession: () -> EasQueryScop
 
     @Synchronized fun cancel(ticket: Ticket?) {
         val accepted = ticket?.takeIf { accepts(it) } ?: return
-        if (mutable.value.terms[accepted.key] != TodayReadState.Loading) return
         active.remove(accepted.sequence)
         pendingBefore.remove(accepted.key)
         val terms = mutable.value.terms.toMutableMap()

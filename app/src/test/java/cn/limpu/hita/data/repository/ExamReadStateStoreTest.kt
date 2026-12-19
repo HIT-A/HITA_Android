@@ -15,6 +15,22 @@ class ExamReadStateStoreTest {
     private fun exam(name: String = "数学") = ExamItem().apply {
         courseName = name; examDate = "2026-11-17"; termId = "term"; examTime = "08:00-10:00"
     }
+    @Test fun backgroundRefreshKeepsPreviousExamUntilConfirmedAndReleasesCancelledTicket() {
+        val current = scope()
+        val store = ExamReadStateStore { current }
+        assertTrue(store.finish(store.begin(current, "term"), DataState(listOf(exam("old"))), "target"))
+        val before = store.state.value
+        val cancelled = store.begin(current, "term", background = true)
+        assertNotNull(cancelled)
+        assertEquals(before, store.state.value)
+        assertNull(store.begin(current, "term", background = true))
+        store.cancel(cancelled)
+        assertFalse(store.accepts(cancelled))
+        val next = store.begin(current, "term", background = true)
+        assertTrue(store.finish(next, DataState(emptyList()), "target"))
+        assertTrue((store.state.value.terms["term"] as TodayReadState.Ready).value.items.isEmpty())
+    }
+
     @Test fun backgroundReadCannotDisplaceForegroundExamQuery() {
         val current = scope()
         val store = ExamReadStateStore { current }

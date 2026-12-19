@@ -19,10 +19,11 @@ data class TodayTimelineQuery private constructor(
     val scopeId: String,
     val timetableIds: List<String>,
     val window: TodayDateWindow,
+    val session: TodaySession,
 ) {
     companion object {
-        fun from(scope: ResolvedDisplayScope, window: TodayDateWindow) = TodayTimelineQuery(
-            DisplayScope.typeOf(scope.scope), scope.scope.id, scope.timetableIds.distinct().sorted(), window,
+        fun from(scope: ResolvedDisplayScope, window: TodayDateWindow, session: TodaySession = TodaySession()) = TodayTimelineQuery(
+            DisplayScope.typeOf(scope.scope), scope.scope.id, scope.timetableIds.distinct().sorted(), window, session,
         )
     }
 }
