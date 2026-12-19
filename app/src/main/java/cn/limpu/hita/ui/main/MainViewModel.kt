@@ -138,8 +138,16 @@ internal class MainViewModel @Inject constructor(
         requestNotices(host)
     }
 
+    private var pendingForegroundCheck = false
+
+    fun appBackgrounded(host: Long) {
+        if (activeHost == host) pendingForegroundCheck = true
+    }
+
     fun foregroundReturn(host: Long) {
-        if (activeHost == host) execute(startup.foregroundReturn(MainSession.from(eas.getEasToken())))
+        if (activeHost != host || !pendingForegroundCheck) return
+        pendingForegroundCheck = false
+        execute(startup.foregroundReturn(MainSession.from(eas.getEasToken())))
     }
 
     fun accountChanged(token: EASToken) {

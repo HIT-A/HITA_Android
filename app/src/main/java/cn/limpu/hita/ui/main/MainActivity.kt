@@ -112,17 +112,9 @@ class MainActivity : HiltBaseActivity<MainViewBinding>(),
 
     override fun initViewBinding() = MainViewBinding(this)
 
-    // 返回二级页面或仅切换底栏不会触发进程的再次前台事件。
+    // 只有应用整体退后台才记录。若先回到登录或查询页，等主界面恢复时再检查。
     private val returnObserver = object : DefaultLifecycleObserver {
-        private var backgrounded = false
-        override fun onStop(owner: LifecycleOwner) { backgrounded = true }
-        override fun onResume(owner: LifecycleOwner) {
-            if (!backgrounded) return
-            backgrounded = false
-            if (!isFinishing && this@MainActivity.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
-                viewModel.foregroundReturn(hostId)
-            }
-        }
+        override fun onStop(owner: LifecycleOwner) = viewModel.appBackgrounded(hostId)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -329,6 +321,7 @@ class MainActivity : HiltBaseActivity<MainViewBinding>(),
 
     override fun onResume() {
         super.onResume()
+        if (!isFinishing) viewModel.foregroundReturn(hostId)
         viewModel.refreshVisibleTabs()
         if (BuildConfig.ATRUST_SDK_ENABLED) {
             lifecycleScope.launch {

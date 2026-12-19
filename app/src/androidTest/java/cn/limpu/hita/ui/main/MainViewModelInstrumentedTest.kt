@@ -82,6 +82,10 @@ class MainViewModelInstrumentedTest {
             assertTrue(h.requests.imports.isEmpty())
             h.settings.setLastAutoReimportTs("BENBU:first", true, 0L)
             h.main {
+                h.model.foregroundReturn(h.host)
+                assertTrue(h.requests.imports.isEmpty())
+                h.model.appBackgrounded(h.host)
+                h.model.appBackgrounded(h.host)
                 h.model.foregroundReturn(h.host - 1)
                 assertTrue(h.requests.imports.isEmpty())
                 h.model.foregroundReturn(h.host)
@@ -90,6 +94,27 @@ class MainViewModelInstrumentedTest {
             h.flush()
             assertFalse(h.eas.isSessionExpired())
             assertTrue(h.accepted.none { it.value is MainEffect.SilentRenewal || it.value == MainEffect.SessionExpired })
+        }
+    }
+
+    @Test fun aRealBackgroundTransitionIsConsumedOnlyOnceByTheCurrentMainHost() {
+        Harness(loggedInEas = true).use { h ->
+            h.start()
+            h.main {
+                h.requests.imports.single().complete(AutoImportResult.SKIPPED_IN_PROGRESS)
+                h.model.appBackgrounded(h.host)
+            }
+            h.flush()
+            h.replaceHost(start = true)
+            h.main {
+                assertEquals(1, h.requests.imports.size)
+                h.model.foregroundReturn(h.host)
+                assertEquals(2, h.requests.imports.size)
+                h.requests.imports.last().complete(AutoImportResult.SKIPPED_IN_PROGRESS)
+            }
+            h.flush()
+            h.main { h.model.foregroundReturn(h.host) }
+            assertEquals(2, h.requests.imports.size)
         }
     }
 
