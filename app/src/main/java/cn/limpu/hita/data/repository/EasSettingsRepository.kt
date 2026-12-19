@@ -33,11 +33,17 @@ class EasSettingsRepository @Inject constructor(application: Application) {
         return preference.getBoolean(KEY_AUTO_REIMPORT, true)
     }
 
-    fun getLastAutoReimportTs(): Long {
-        return preference.getLong(KEY_AUTO_REIMPORT_LAST_TS, 0L)
+    // 旧全局时间戳没有归属，不能让其他账号的成功记录压制第一次检查。
+    private fun syncKey(account: String, undergraduate: Boolean): String {
+        val digest = java.security.MessageDigest.getInstance("SHA-256").digest(account.toByteArray())
+        val id = digest.take(12).joinToString("") { "%02x".format(it) }
+        return "$KEY_AUTO_REIMPORT_LAST_TS.$id.$undergraduate"
     }
 
-    fun setLastAutoReimportTs(ts: Long) {
-        preference.edit().putLong(KEY_AUTO_REIMPORT_LAST_TS, ts).apply()
+    fun getLastAutoReimportTs(account: String, undergraduate: Boolean): Long =
+        preference.getLong(syncKey(account, undergraduate), 0L)
+
+    fun setLastAutoReimportTs(account: String, undergraduate: Boolean, ts: Long) {
+        preference.edit().putLong(syncKey(account, undergraduate), ts).apply()
     }
 }

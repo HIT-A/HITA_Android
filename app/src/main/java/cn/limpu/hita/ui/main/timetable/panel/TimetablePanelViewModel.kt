@@ -117,10 +117,11 @@ class TimetablePanelViewModel @Inject constructor(
     fun triggerAutoReimportNow() {
         val token = easRepository.getEasToken()
         if (!token.isLogin()) return
+        val owner = cn.limpu.hita.data.model.eas.EasQueryScope.termCacheOwnerKey(token) ?: return
         val isUndergrad = token.stutype == cn.limpu.hita.data.model.eas.EASToken.TYPE.UNDERGRAD
         easRepository.startAutoImportCurrentTimetable(isUndergrad) { result ->
             if (result == cn.limpu.hita.data.repository.AutoImportResult.SUCCESS) {
-                easSettingsRepository.setLastAutoReimportTs(System.currentTimeMillis())
+                easSettingsRepository.setLastAutoReimportTs(owner, isUndergrad, System.currentTimeMillis())
             }
         }
     }

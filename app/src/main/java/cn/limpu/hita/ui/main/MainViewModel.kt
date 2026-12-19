@@ -81,8 +81,10 @@ internal class MainViewModel @Inject constructor(
     private val promptLedger = StartupPromptLedger()
     private val startup = MainStartupCoordinator(object : MainStartupSettings {
         override fun autoImportEnabled() = settings.isAutoReimportEnabled()
-        override fun lastSuccessfulImport() = settings.getLastAutoReimportTs()
-        override fun saveSuccessfulImport(time: Long) = settings.setLastAutoReimportTs(time)
+        override fun lastSuccessfulImport(session: MainSession) =
+            settings.getLastAutoReimportTs(requireNotNull(session.key), session.undergraduate)
+        override fun saveSuccessfulImport(session: MainSession, time: Long) =
+            settings.setLastAutoReimportTs(requireNotNull(session.key), session.undergraduate, time)
     }, System::currentTimeMillis)
 
     fun initialize(name: String?, index: Int) {
@@ -136,6 +138,10 @@ internal class MainViewModel @Inject constructor(
         requestNotices(host)
     }
 
+    fun foregroundReturn(host: Long) {
+        if (activeHost == host) execute(startup.foregroundReturn(MainSession.from(eas.getEasToken())))
+    }
+
     fun accountChanged(token: EASToken) {
         refreshVisibleTabs()
         refreshUser()
@@ -184,7 +190,7 @@ internal class MainViewModel @Inject constructor(
                         val token = eas.getEasToken()
                         if (action.session != MainSession.from(token)) return@launch
                         // 深圳两个来源可以各自失效，后台同步无权触发网页验证或标记整个账号。
-                        if (token.campus == EASToken.Campus.SHENZHEN) {
+                        if (action.silent || token.campus == EASToken.Campus.SHENZHEN) {
                             startup.importFinished(action, result)
                             return@launch
                         }

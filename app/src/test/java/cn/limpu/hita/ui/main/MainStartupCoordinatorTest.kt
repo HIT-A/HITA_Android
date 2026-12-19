@@ -13,8 +13,8 @@ class MainStartupCoordinatorTest {
         var last = 0L
         val saved = mutableListOf<Long>()
         override fun autoImportEnabled() = enabled
-        override fun lastSuccessfulImport() = last
-        override fun saveSuccessfulImport(time: Long) { last = time; saved += time }
+        override fun lastSuccessfulImport(session: MainSession) = last
+        override fun saveSuccessfulImport(session: MainSession, time: Long) { last = time; saved += time }
     }
     private val settings = Settings()
     private var clock = 6_000_000L
@@ -82,12 +82,62 @@ class MainStartupCoordinatorTest {
         }
     }
 
-    @Test fun tenMinuteImportBoundaryIsInclusiveAndSuppressionDoesNotConsumeAttempt() {
-        settings.last = clock - 600_000 + 1
+    @Test fun onlyRealForegroundReturnMayRetryAtThirtyMinutesAndNeverInParallel() {
+        settings.last = clock - 1_800_000 + 1
         assertTrue(coordinator.accountChanged(account, false).imports().isEmpty())
+        assertTrue(coordinator.foregroundReturn(account).isEmpty())
         clock++
-        assertEquals(account, coordinator.start(true, 100).imports().single().session)
         assertTrue(coordinator.start(true, 100).imports().isEmpty())
+        assertTrue(coordinator.accountChanged(account, false).imports().isEmpty())
+        val retry = coordinator.foregroundReturn(account).imports().single()
+        assertTrue(retry.silent)
+        assertTrue(coordinator.foregroundReturn(account).isEmpty())
+        coordinator.importFinished(retry, AutoImportResult.SUCCESS)
+        assertTrue(coordinator.foregroundReturn(account).isEmpty())
+        assertEquals(listOf(clock), settings.saved)
+    }
+
+    @Test fun failedAttemptCoolsDownAndAuthFailureRequiresLoginWithoutLaunchingWebView() {
+        val first = coordinator.accountChanged(account, false).imports().single()
+        coordinator.importFinished(first, AutoImportResult.FAILED)
+        clock += 599_999L
+        assertTrue(coordinator.foregroundReturn(account).isEmpty())
+        clock++
+        val retry = coordinator.foregroundReturn(account).imports().single()
+        assertFalse(coordinator.silentRenewalNeeded(retry, AutoImportResult.NOT_LOGGED_IN))
+        assertFalse(coordinator.importFinished(retry, AutoImportResult.NOT_LOGGED_IN))
+        clock += 3_600_000L
+        assertTrue(coordinator.foregroundReturn(account).isEmpty())
+        assertTrue(settings.saved.isEmpty())
+        coordinator.reloginSucceeded()
+        assertFalse(coordinator.accountChanged(account, false).imports().single().silent)
+    }
+
+    @Test fun newSessionFromAnotherActivityUnlocksOnlyTheNextRealForegroundReturn() {
+        val first = coordinator.accountChanged(account, false).imports().single()
+        coordinator.importFinished(first, AutoImportResult.NOT_LOGGED_IN)
+        assertTrue(coordinator.foregroundReturn(account).isEmpty())
+        val verified = account.copy(generation = account.generation + 1)
+        assertTrue(coordinator.accountChanged(verified, false).imports().isEmpty())
+        assertTrue(coordinator.start(true, 100).imports().isEmpty())
+        assertTrue(coordinator.foregroundReturn(verified).imports().single().silent)
+    }
+
+    @Test fun disabledStaleAndClosedReturnsDoNothingAndAnInterruptedImportDoesNotCount() {
+        settings.enabled = false
+        coordinator.accountChanged(account, false)
+        assertTrue(coordinator.foregroundReturn(account).isEmpty())
+        settings.enabled = true
+        assertTrue(coordinator.foregroundReturn(account.copy(generation = 2)).isEmpty())
+        val request = coordinator.foregroundReturn(account).imports().single()
+        coordinator.importFinished(request, AutoImportResult.SKIPPED_IN_PROGRESS)
+        assertTrue(settings.saved.isEmpty())
+        val second = coordinator.foregroundReturn(account).imports().single()
+        coordinator.accountChanged(account.copy(generation = 2), false)
+        coordinator.importFinished(second, AutoImportResult.SUCCESS)
+        assertTrue(settings.saved.isEmpty())
+        coordinator.close()
+        assertTrue(coordinator.foregroundReturn(account.copy(generation = 2)).isEmpty())
     }
 
     @Test fun disabledSettingDoesNotConsumeLaterEnabledImport() {
@@ -181,8 +231,8 @@ class MainStartupCoordinatorTest {
         assertEquals(2, retry.session.generation)
         assertFalse(coordinator.importFinished(retry, AutoImportResult.SUCCESS))
         assertEquals(listOf(clock), settings.saved)
-        // The throttle still applies after a successful import: advance past the 10-minute window.
-        clock += 600_001
+        // A new account has no previous success; the one-shot renewal budget stays consumed.
+        settings.last = 0
         // Still-expired after renewal falls back to the prompt, not another silent attempt.
         val expiredRetry = coordinator.accountChanged(account.copy(key = "SHENZHEN:retry"), false).imports().single()
         assertFalse(coordinator.silentRenewalNeeded(expiredRetry, AutoImportResult.NOT_LOGGED_IN))

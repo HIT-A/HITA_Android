@@ -19,7 +19,10 @@ import androidx.compose.ui.Modifier
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.ProcessLifecycleOwner
 import androidx.lifecycle.Observer
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
@@ -109,12 +112,26 @@ class MainActivity : HiltBaseActivity<MainViewBinding>(),
 
     override fun initViewBinding() = MainViewBinding(this)
 
+    // 返回二级页面或仅切换底栏不会触发进程的再次前台事件。
+    private val returnObserver = object : DefaultLifecycleObserver {
+        private var backgrounded = false
+        override fun onStop(owner: LifecycleOwner) { backgrounded = true }
+        override fun onResume(owner: LifecycleOwner) {
+            if (!backgrounded) return
+            backgrounded = false
+            if (!isFinishing && this@MainActivity.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+                viewModel.foregroundReturn(hostId)
+            }
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         installSplashScreen()
         cropSource = savedInstanceState?.getString(STATE_CROP_SOURCE)?.let(Uri::parse)
         savedState = savedInstanceState
         super.onCreate(savedInstanceState)
         savedState = null
+        ProcessLifecycleOwner.get().lifecycle.addObserver(returnObserver)
         @Suppress("DEPRECATION")
         pendingEventTarget = if (savedInstanceState == null) intent.takeIf { WidgetDeepLink.isTargetIntent(it) }
         else savedInstanceState.getParcelable(STATE_EVENT_TARGET)
@@ -336,6 +353,7 @@ class MainActivity : HiltBaseActivity<MainViewBinding>(),
     }
     override fun onStop() { easRepository.observeEasToken().removeObserver(tokenObserver); super.onStop() }
     override fun onDestroy() {
+        ProcessLifecycleOwner.get().lifecycle.removeObserver(returnObserver)
         viewModel.detachHost(hostId)
         wallpaperLoader.close()
         noticePresenter.close()

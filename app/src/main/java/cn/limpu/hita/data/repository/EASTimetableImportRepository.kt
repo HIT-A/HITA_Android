@@ -909,7 +909,7 @@ internal class EASTimetableImportRepository(
                         val coroutine = currentCoroutineContext()
                         val timetableCode = EASTimetableCode.of(session.campus, term, session.token.stutype)
                         var committedExamTarget: String? = null
-                        val importedExamCount = synchronized(tokenStateLock) {
+                        synchronized(tokenStateLock) {
                             timetableMutationLock.exclusive {
                                 coroutine.ensureActive()
                                 session.ensureCurrent()
@@ -941,7 +941,8 @@ internal class EASTimetableImportRepository(
                                 examReads?.finish(examTicket, examState, target)
                             }
                         }
-                        if (importState.state == DataState.STATE.SUCCESS || importedExamCount > 0) result = AutoImportResult.SUCCESS
+                        // 新增考试不能代替课表成功，避免压制下次课表检查。
+                        if (importState.state == DataState.STATE.SUCCESS) result = AutoImportResult.SUCCESS
                     } catch (cancelled: CancellationException) {
                         throw cancelled
                     } catch (failure: Exception) {

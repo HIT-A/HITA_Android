@@ -24,6 +24,18 @@ class AutomaticExamCommitInstrumentedTest {
         courseName = name; examDate = "2026-03-30"; examTime = "09:00-11:00"; examLocation = "A101"
     }
 
+    @Test fun examInsertDoesNotMaskFailedTimetableCheck() = runBlocking {
+        TimetableImportFlowHarness().use { fixture ->
+            fixture.import()
+            fixture.fetchCourses = { DataState(DataState.STATE.FETCH_FAILED) }
+            fixture.fetchExams = { DataState(listOf(exam("first"))) }
+            val result = CompletableDeferred<AutoImportResult>()
+            fixture.importer.startAutoImportCurrentTimetable(true) { result.complete(it) }!!.join()
+            assertEquals(AutoImportResult.FAILED, result.await())
+            assertEquals(1, fixture.database.eventItemDao().getExamEventsSync().size)
+        }
+    }
+
     @Test fun foregroundReadSupersedesDelayedAutomaticExamWrite() = runBlocking {
         TimetableImportFlowHarness().use { fixture ->
             val started = CompletableDeferred<Unit>()

@@ -72,6 +72,27 @@ class MainViewModelInstrumentedTest {
         assertEquals(2, h.accepted.filter { it.value is MainEffect.Update }.size)
     }
 
+    @Test fun recentSuccessIsScopedAndForegroundReturnNeverOffersLogin() {
+        Harness(loggedInEas = true).use { h ->
+            h.settings.setLastAutoReimportTs("BENBU:first", true, System.currentTimeMillis())
+            assertEquals(0L, h.settings.getLastAutoReimportTs("BENBU:first", false))
+            assertEquals(0L, h.settings.getLastAutoReimportTs("BENBU:other", true))
+            assertEquals(0L, h.settings.getLastAutoReimportTs("WEIHAI:first", true))
+            h.start()
+            assertTrue(h.requests.imports.isEmpty())
+            h.settings.setLastAutoReimportTs("BENBU:first", true, 0L)
+            h.main {
+                h.model.foregroundReturn(h.host - 1)
+                assertTrue(h.requests.imports.isEmpty())
+                h.model.foregroundReturn(h.host)
+                h.requests.imports.single().complete(AutoImportResult.NOT_LOGGED_IN)
+            }
+            h.flush()
+            assertFalse(h.eas.isSessionExpired())
+            assertTrue(h.accepted.none { it.value is MainEffect.SilentRenewal || it.value == MainEffect.SessionExpired })
+        }
+    }
+
     @Test fun shenzhenStartupKeepsPartialSessionWithoutOpeningWebOrPrompt() {
         Harness(loggedInEas = true, campus = EASToken.Campus.SHENZHEN).use { h ->
             h.start()
@@ -169,7 +190,7 @@ class MainViewModelInstrumentedTest {
         h.flush()
         assertEquals(count, h.accepted.size)
         assertFalse(h.eas.isSessionExpired())
-        assertEquals(0L, h.settings.getLastAutoReimportTs())
+        assertEquals(0L, h.settings.getLastAutoReimportTs("BENBU:first", true))
     }
 
     @Test fun staleRenewalFailureCannotExpireNewAccountEvenBeforeHostObservesChange() = Harness(loggedInEas = true).use { h ->
@@ -277,7 +298,6 @@ class MainViewModelInstrumentedTest {
             val userPreference = UserPreferenceSource(isolated)
             userPreference.saveLocalUser(UserLocal().apply { username = "fixture"; token = "fixture"; publicKey = "fixture" })
             settings.setAutoReimport(loggedInEas)
-            settings.setLastAutoReimportTs(0)
             main {
                 if (loggedInEas) eas.saveEasTokenSync(token("first").apply { this.campus = campus })
                 model = MainViewModel(isolated, LocalUserRepository(userPreference, database), eas,
