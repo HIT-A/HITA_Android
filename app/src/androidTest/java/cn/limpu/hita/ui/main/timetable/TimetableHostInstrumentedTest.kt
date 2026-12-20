@@ -27,6 +27,8 @@ import cn.limpu.hita.data.repository.DisplayScopeResolver
 import cn.limpu.hita.data.repository.EasSettingsRepository
 import cn.limpu.hita.data.repository.today.TodayReadState
 import cn.limpu.hita.ui.main.MainActivity
+import cn.limpu.hita.ui.main.MainTab
+import cn.limpu.hita.ui.main.MainViewModel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -133,8 +135,22 @@ class TimetableHostInstrumentedTest {
             waitUntil { store.features().homework != before }
             assertEquals(original.info, store.features().info)
             assertEquals(original.agent, store.features().agent)
+            // 偏好先于设置页动画完成写入。待画面稳定后只点一次，保留真实触摸路径。
+            instrumentation.uiAutomation.waitForIdle(200, 3_000)
             tapTab(app.getString(R.string.today_back))
-            waitUntil { visibleBounds(app.getString(R.string.timetable_social_title)) != null }
+            var stage = "等待主界面恢复"
+            waitUntil("待办切换后未回到时间表", detail = { stage }) {
+                if (scenario.state != Lifecycle.State.RESUMED) return@waitUntil false
+                var focused = false
+                var selected: MainTab? = null
+                scenario.onActivity { activity ->
+                    focused = activity.hasWindowFocus()
+                    selected = ViewModelProvider(activity)[MainViewModel::class.java].state.value.navigation.selectedTab
+                }
+                stage = "焦点=$focused，选中页=$selected，等待分享按钮"
+                focused && selected == MainTab.TIMETABLE &&
+                    visibleBounds(app.getString(R.string.timetable_social_title)) != null
+            }
         }
         try {
             ActivityScenario.launch<MainActivity>(Intent(app, MainActivity::class.java)).use { scenario ->
@@ -364,13 +380,17 @@ class TimetableHostInstrumentedTest {
         return find(instrumentation.uiAutomation.rootInActiveWindow)
     }
 
-    private fun waitUntil(message: String = "Main did not render its timetable tab", condition: () -> Boolean) {
+    private fun waitUntil(
+        message: String = "Main did not render its timetable tab",
+        detail: (() -> String)? = null,
+        condition: () -> Boolean,
+    ) {
         val deadline = SystemClock.uptimeMillis() + 10_000
         while (SystemClock.uptimeMillis() < deadline) {
             instrumentation.waitForIdleSync()
             if (condition()) return
             SystemClock.sleep(25)
         }
-        fail(message)
+        fail(detail?.let { "$message (${it()})" } ?: message)
     }
 }
