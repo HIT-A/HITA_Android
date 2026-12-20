@@ -358,10 +358,82 @@ class TimetableImportFlowInstrumentedTest {
         }
     }
 
-    private suspend fun TimetableImportFlowHarness.manualCheck(table: String) = withTimeout(15_000) {
+    private suspend fun TimetableImportFlowHarness.manualCheck(table: String) = manualCheck(TimetableCheck(setOf(table)))
+
+    private suspend fun TimetableImportFlowHarness.manualCheck(check: TimetableCheck) = withTimeout(15_000) {
         val result = CompletableDeferred<TimetableCheckResult>()
-        importer.checkCurrentTimetable(setOf(table)) { result.complete(it) }
+        importer.checkCurrentTimetable(check) { result.complete(it) }
         result.await()
+    }
+
+    @Test fun legacyLabNeedsConsentThenItsMoveStillNeedsSeparateApproval() = runBlocking {
+        TimetableImportFlowHarness(EASToken.Campus.SHENZHEN).use { f ->
+            val old = f.importLab()
+            val table = f.tables().single().id
+            val login = f.preferences.getEasToken().apply { id = "record-a"; sessionGeneration++ }
+            f.preferences.clearEasToken()
+            f.preferences.saveEasToken(login)
+            f.labAt("B202")
+            val request = TimetableCheck(setOf(table))
+            assertEquals(TimetableCheckResult.OWNER_MISMATCH, f.manualCheck(request))
+            val offer = requireNotNull(request.offer)
+            assertNotEquals(old, f.preferences.teachingOwner.current)
+            f.checkRejected()
+            val retry = TimetableCheck(setOf(table), offer)
+            assertEquals(TimetableCheckResult.PENDING, f.manualCheck(retry))
+            assertEquals(old, f.preferences.teachingOwner.current)
+            assertEquals(listOf(old), f.database.timetableVersionDao().removalOwners(table))
+            assertEquals("B101", f.events().single().place)
+            val update = f.changes.currentState().forDisplay(old, listOf(table)).pendingUpdates.single()
+            assertEquals(PendingChangeKind.LESSON_DETAILS, update.rows.single().kind)
+            assertEquals(TimetableCheckResult.PENDING, f.manualCheck(table))
+        }
+    }
+
+    @Test fun cancellingManualRecoveryCannotBeBypassedByAutomaticRefresh() = runBlocking {
+        TimetableImportFlowHarness(EASToken.Campus.SHENZHEN).use { f ->
+            val old = f.importLab()
+            val table = f.tables().single().id
+            f.preferences.saveEasToken(f.preferences.getEasToken().apply { id = "record-a" })
+            val request = TimetableCheck(setOf(table))
+            f.labAt("B202")
+            assertEquals(TimetableCheckResult.OWNER_MISMATCH, f.manualCheck(request))
+            assertNotNull(request.offer)
+            f.checkRejected()
+            assertNotEquals(old, f.preferences.teachingOwner.current)
+        }
+    }
+
+    @Test fun mixedOrDeletedHistoryCannotReuseAnEarlierApproval() = runBlocking {
+        TimetableImportFlowHarness(EASToken.Campus.SHENZHEN).use { f ->
+            val old = f.importLab()
+            val table = f.tables().single().id
+            val login = f.preferences.getEasToken().apply { id = "record-a" }
+            f.preferences.clearEasToken()
+            f.preferences.saveEasToken(login)
+            f.labAt("B202")
+            val request = TimetableCheck(setOf(table))
+            f.manualCheck(request)
+            val offer = requireNotNull(request.offer)
+            val store = SourceTimetableStore(f.database)
+            store.save("other", table, requireNotNull(store.state(old, table)))
+            assertEquals(TimetableCheckResult.OWNER_CHANGED, f.manualCheck(TimetableCheck(setOf(table), offer)))
+            assertEquals(TimetableCheckResult.OWNER_CONFLICT, f.manualCheck(table))
+            f.database.timetableVersionDao().apply {
+                deleteVersionsForTables(listOf(table))
+                deleteSourcesForTables(listOf(table))
+            }
+            assertEquals(TimetableCheckResult.OWNER_MISSING, f.manualCheck(table))
+            f.checkRejected()
+            // 查看过版本历史后即使出现当前账号的 INITIAL，也没有可信的旧源。
+            assertTrue(TimetableVersionStore.forApplication(f.application, f.database).list(table).isNotEmpty())
+            assertEquals(TimetableCheckResult.OWNER_MISSING, f.manualCheck(table))
+            f.checkRejected()
+            assertTrue(f.database.timetableVersionDao().sourceOwners(table).isEmpty())
+            assertNotEquals(old, f.preferences.teachingOwner.current)
+            assertEquals("B101", f.events().single().place)
+            assertTrue(f.changes.currentState().pendingUpdates.isEmpty())
+        }
     }
 
     @Test fun explicitCheckAfterReloginShowsMovedLabWithoutTouchingExamsOrReplacingCourses() = runBlocking {

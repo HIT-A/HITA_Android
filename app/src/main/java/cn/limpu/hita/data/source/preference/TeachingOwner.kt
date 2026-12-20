@@ -14,6 +14,17 @@ internal fun teachingKey(token: EASToken, recordId: String? = token.id): String 
         .take(12).joinToString("") { "%02x".format(it) }
 }
 
+private fun EASToken.hasShenzhenRecord() =
+    campus == EASToken.Campus.SHENZHEN && stutype == EASToken.TYPE.UNDERGRAD &&
+        isLogin() && !stuId.isNullOrBlank() && stuId == username && username != "value" && !id.isNullOrBlank()
+
+// 只接受能从本次登录精确重算的旧键。不同的网页内部 ID、反向猜测和单凭课程相似均不成立。
+internal fun matchesLegacyTeachingKey(token: EASToken, old: String, current: String): Boolean =
+    token.hasShenzhenRecord() && !token.id.equals("null", ignoreCase = true) &&
+        !token.id.equals("value", ignoreCase = true) && !token.stuId.equals("null", ignoreCase = true) &&
+        old != current && current == teachingKey(token) &&
+        old == teachingKey(token, null)
+
 /** 只协调教务课表归属。API、网页会话、课程关注和选课草稿仍使用各自原来的身份。 */
 internal class TeachingOwner(private val storage: SharedPreferences, initial: EASToken) {
     private companion object { const val PENDING = "teaching_owner_pending_v1" }
@@ -37,10 +48,7 @@ internal class TeachingOwner(private val storage: SharedPreferences, initial: EA
         if (pending != null && (previous != null || pending != raw || !next.isLogin())) {
             storage.edit().remove(PENDING).apply()
         }
-        if (next.campus == EASToken.Campus.SHENZHEN && next.stutype == EASToken.TYPE.UNDERGRAD &&
-            next.isLogin() && !next.stuId.isNullOrBlank() && next.stuId == next.username &&
-            next.username != "value" && !next.id.isNullOrBlank()
-        ) {
+        if (next.hasShenzhenRecord()) {
             val old = teachingKey(next, null)
             when (storage.getString("teaching_owner_v1.$old", null)) {
                 raw -> { owner.value = old; return }
@@ -61,9 +69,29 @@ internal class TeachingOwner(private val storage: SharedPreferences, initial: EA
 
     fun confirmPreviousOwner(old: String): Boolean {
         if (!matchesPreviousOwner(old)) return false
+        bind(old)
+        return true
+    }
+
+    fun canRecover(token: EASToken, old: String): Boolean =
+        matchesLegacyTeachingKey(token, old, current) && !storage.contains("teaching_owner_v1.$old")
+
+    // 手动检查已要求确认，后续自动刷新不能再用连续登录候选绕过取消操作。
+    fun requireConfirmation(old: String) {
+        if (!matchesPreviousOwner(old)) return
+        candidate = null
+        storage.edit().remove(PENDING).apply()
+    }
+
+    // 仅用于手动确认。与连续登录补齐编号的自动路径分开，不能把重新登录变成自动授权。
+    fun recoverConfirmed(token: EASToken, old: String) {
+        check(canRecover(token, old))
+        bind(old)
+    }
+
+    private fun bind(old: String) {
         storage.edit().remove(PENDING).putString("teaching_owner_v1.$old", current).apply()
         candidate = null
         owner.value = old
-        return true
     }
 }

@@ -2314,7 +2314,15 @@
     <string name="timetable_check_no_pending">已检查本学期课表，暂无待确认变更</string>
     <string name="timetable_check_scope">请切换到本学期的教务课表再检查</string>
     <string name="timetable_check_batch">其他课表有整批变更待确认，请先处理后再检查</string>
-    <string name="timetable_check_owner">无法核实课表归属，请使用原教务账号和登录方式</string>
+    <string name="timetable_check_owner">当前登录信息与课表归属不匹配，已保留原表。请使用原教务账号和登录方式</string>
+    <string name="timetable_owner_missing">旧课表缺少可核实的导入记录，无法恢复关联，已保留原表</string>
+    <string name="timetable_owner_conflict">课表历史中有多份归属记录，无法安全恢复关联，已保留原表</string>
+    <string name="timetable_owner_changed">登录状态或课表记录已变化，已保留原表，请重新检查</string>
+    <string name="timetable_recovery_title">恢复旧课表关联？</string>
+    <string name="timetable_recovery_body">已核实「%1$s」与当前深圳教务学号一致。恢复后会重新检查课表，课程变更仍需单独确认。</string>
+    <string name="timetable_recovery_confirm">恢复并检查</string>
+    <string name="timetable_recovery_cancel">暂不恢复</string>
+    <string name="timetable_recovery_cancelled">未恢复关联，已保留原课表</string>
     <string name="timetable_check_login">请登录教务后再检查课表</string>
     <string name="timetable_check_denied">教务接口拒绝访问（403），已保留原课表</string>
     <string name="timetable_check_busy">课表正在同步，请稍后查看</string>

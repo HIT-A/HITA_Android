@@ -206,6 +206,9 @@ class MainActivity : HiltBaseActivity<MainViewBinding>(),
             timetableStyleRepository.wallpaperDateColorLiveData.value = title
             timetableStyleRepository.wallpaperLabelColorLiveData.value = label
         }
+        fun displayedTeachingIds() = scopeResolver.resolved.value?.timetables.orEmpty()
+            .filter { !it.code.isNullOrBlank() && !TimetableVersionStore.isProjection(it) }
+            .map { it.id }.toSet()
         val actions = MainActions(
             selectTab = viewModel::selectTab,
             openDrawer = { viewModel.setDrawer(true) }, closeDrawer = { viewModel.setDrawer(false) },
@@ -216,11 +219,9 @@ class MainActivity : HiltBaseActivity<MainViewBinding>(),
             openHomeworkActions = {
                 (tabHost.find(MainTab.HOMEWORK) as? cn.limpu.hita.ui.main.homework.HomeworkFragment)?.openActions()
             },
-            checkTimetable = {
-                val ids = scopeResolver.resolved.value?.timetables.orEmpty()
-                    .filter { !it.code.isNullOrBlank() && !TimetableVersionStore.isProjection(it) }
-                    .map { it.id }.toSet()
-                viewModel.checkTimetable(ids)
+            checkTimetable = { viewModel.checkTimetable(displayedTeachingIds()) },
+            answerRecovery = { offer, confirm ->
+                viewModel.answerRecovery(offer, confirm, displayedTeachingIds())
             },
             timetableSocial = { (tabHost.find(MainTab.TIMETABLE) as? TimetableFragment)?.openTimetableSocialSheet() },
             timetableHistory = { (tabHost.find(MainTab.TIMETABLE) as? TimetableFragment)?.openDeletionHistory() },

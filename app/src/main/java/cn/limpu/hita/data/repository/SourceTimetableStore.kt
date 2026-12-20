@@ -6,9 +6,10 @@ import com.google.gson.Gson
 
 /** Called inside the same transaction as import/adoption. Baselines are independent of version retention. */
 internal class SourceTimetableStore(private val db: AppDatabase, private val gson: Gson = Gson()) {
-    fun state(owner: String, table: String): SourceTimetableState? = db.timetableVersionDao().source(owner, table)?.let {
-        require(it.payload.toByteArray().size <= TimetableVersionStore.MAX_BYTES)
-        requireNotNull(gson.fromJson(it.payload, SourceTimetableState::class.java)).also { state -> require(state.format == 1) }
+    fun state(owner: String, table: String): SourceTimetableState? = db.timetableVersionDao().source(owner, table)?.let(::decode)
+    fun decode(source: TimetableSourceBaselineEntity): SourceTimetableState {
+        require(source.payload.toByteArray().size <= TimetableVersionStore.MAX_BYTES)
+        return requireNotNull(gson.fromJson(source.payload, SourceTimetableState::class.java)).also { state -> require(state.format == 1) }
     }
     fun save(owner: String, table: String, state: SourceTimetableState) {
         val json = gson.toJson(state)

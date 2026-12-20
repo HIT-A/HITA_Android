@@ -5,6 +5,8 @@ import android.net.Uri
 import androidx.lifecycle.LiveData
 import androidx.lifecycle.asLiveData
 import cn.limpu.hita.data.repository.TimetableCheckResult
+import cn.limpu.hita.data.repository.TimetableCheck
+import cn.limpu.hita.data.repository.TimetableRecovery
 import cn.limpu.hita.data.repository.AutoImportResult
 import androidx.lifecycle.Observer
 import androidx.lifecycle.ViewModel
@@ -159,7 +161,7 @@ internal class MainViewModel @Inject constructor(
         val session = MainSession.from(token)
         if (session != summarySession) {
             summarySession = session
-            mutableState.value = state.value.copy(manualCheckSummary = null, autoCheckSummary = null)
+            mutableState.value = state.value.copy(manualCheckSummary = null, autoCheckSummary = null, recovery = null)
         }
         refreshVisibleTabs()
         refreshUser()
@@ -205,7 +207,15 @@ internal class MainViewModel @Inject constructor(
         application.getString(message)
     )
 
-    fun checkTimetable(tableIds: Set<String>) {
+    fun answerRecovery(offer: TimetableRecovery, confirm: Boolean, tableIds: Set<String>) {
+        if (state.value.recovery !== offer) return
+        mutableState.value = state.value.copy(recovery = null, manualCheckSummary = if (confirm) null else refreshSummary(
+            R.string.timetable_check_summary, R.string.timetable_recovery_cancelled
+        ))
+        if (confirm) checkTimetable(tableIds, offer)
+    }
+
+    fun checkTimetable(tableIds: Set<String>, approved: TimetableRecovery? = null) {
         val session = MainSession.from(eas.getEasToken())
         val scope = state.value.currentScope
         fun notify(text: Int) {
@@ -214,13 +224,22 @@ internal class MainViewModel @Inject constructor(
             activeHost?.let { emit(it, MainEffect.Message(text), session) }
         }
         if (session.key == null) return notify(R.string.timetable_check_login)
+        if (approved != null && (approved.tableId !in tableIds || approved.generation != session.generation)) {
+            return notify(R.string.timetable_owner_changed)
+        }
         if (tableIds.isEmpty()) return notify(R.string.timetable_check_scope)
-        if (state.value.timetableChecking) return
+        if (state.value.timetableChecking || state.value.recovery != null) return
         mutableState.value = state.value.copy(timetableChecking = true)
         viewModelScope.launch {
             try {
+                val check = TimetableCheck(tableIds, approved)
                 val result = awaitMainCallback<TimetableCheckResult> { callback ->
-                    eas.checkCurrentTimetable(tableIds, callback)
+                    eas.checkCurrentTimetable(check, callback)
+                }
+                if (result == TimetableCheckResult.OWNER_MISMATCH && check.offer != null &&
+                    scope == state.value.currentScope && session == MainSession.from(eas.getEasToken())) {
+                    mutableState.value = state.value.copy(recovery = check.offer, manualCheckSummary = null)
+                    return@launch
                 }
                 // 这里只比对课程，不延后下一次包含考试的自动同步。
                 notify(result.messageId())
@@ -452,7 +471,7 @@ internal class MainViewModel @Inject constructor(
     fun setScopes(options: List<DisplayScopeResolver.ScopeOption>) { mutableState.value = state.value.copy(scopeOptions = options.toList()) }
     fun setScope(scope: DisplayScope?) {
         if (scope != state.value.currentScope) {
-            mutableState.value = state.value.copy(currentScope = scope, manualCheckSummary = null)
+            mutableState.value = state.value.copy(currentScope = scope, manualCheckSummary = null, recovery = null)
         }
     }
     fun setTimetableActions(teachingVersions: Boolean, deletionHistory: Boolean) {
@@ -518,6 +537,9 @@ internal fun TimetableCheckResult.messageId(): Int = when (this) {
     TimetableCheckResult.NOT_DISPLAYED -> R.string.timetable_check_scope
     TimetableCheckResult.OTHER_BATCH -> R.string.timetable_check_batch
     TimetableCheckResult.OWNER_MISMATCH -> R.string.timetable_check_owner
+    TimetableCheckResult.OWNER_MISSING -> R.string.timetable_owner_missing
+    TimetableCheckResult.OWNER_CONFLICT -> R.string.timetable_owner_conflict
+    TimetableCheckResult.OWNER_CHANGED -> R.string.timetable_owner_changed
     TimetableCheckResult.NOT_LOGGED_IN -> R.string.timetable_check_login
     TimetableCheckResult.DENIED -> R.string.timetable_check_denied
     TimetableCheckResult.BUSY -> R.string.timetable_check_busy
