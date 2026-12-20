@@ -118,7 +118,7 @@ internal class MainStartupCoordinator(
      * once a host can actually launch it, so a stopped Activity cannot swallow the one chance.
      */
     fun silentRenewalNeeded(request: MainStartupAction.Import, result: AutoImportResult): Boolean {
-        if (closed || request != activeImport || request.session != session) return false
+        if (!isCurrentImport(request)) return false
         if (request.silent || result != AutoImportResult.NOT_LOGGED_IN || silentRenewalOffered) return false
         return true
     }
@@ -128,9 +128,12 @@ internal class MainStartupCoordinator(
         silentRenewalOffered = true
     }
 
+    fun isCurrentImport(request: MainStartupAction.Import) =
+        !closed && request == activeImport && request.session == session
+
     /** Returns true exactly once when the current session needs a relogin prompt. */
     fun importFinished(request: MainStartupAction.Import, result: AutoImportResult): Boolean {
-        if (closed || request != activeImport || request.session != session) return false
+        if (!isCurrentImport(request)) return false
         activeImport = null
         when (result) {
             AutoImportResult.SUCCESS -> {

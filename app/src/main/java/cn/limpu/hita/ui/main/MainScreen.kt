@@ -198,6 +198,8 @@ internal fun MainScreen(
                     onOpenHomeworkActions = actions.openHomeworkActions,
                     onCheckTimetable = actions.checkTimetable,
                     timetableChecking = state.timetableChecking,
+                    manualCheckSummary = state.manualCheckSummary,
+                    autoCheckSummary = state.autoCheckSummary,
                     onTimetableHistory = actions.timetableHistory,
                     onTimetableVersions = actions.timetableVersions,
                     onAddEvent = onAddEvent,

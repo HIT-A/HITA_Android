@@ -21,6 +21,19 @@ class MainStartupCoordinatorTest {
     private val coordinator = MainStartupCoordinator(settings) { clock }
     private val account = MainSession("SHENZHEN:one", 1, true)
 
+    @Test fun lateResultBeforeSameAccountReloginCannotReplaceNewRefreshStatus() {
+        val old = coordinator.accountChanged(account, false).imports().single()
+        assertTrue(coordinator.isCurrentImport(old))
+        coordinator.reloginSucceeded()
+        val current = coordinator.accountChanged(account, false).imports().single()
+        assertFalse(coordinator.isCurrentImport(old))
+        assertTrue(coordinator.isCurrentImport(current))
+        assertFalse(coordinator.importFinished(old, AutoImportResult.FAILED))
+        assertTrue(coordinator.isCurrentImport(current))
+        coordinator.importFinished(current, AutoImportResult.SUCCESS)
+        assertFalse(coordinator.isCurrentImport(current))
+    }
+
     @Test fun accountReplayAndRepeatedStartsDoNotRepeatImportAttempt() {
         assertEquals(account, coordinator.accountChanged(account, false).imports().single().session)
         repeat(3) {

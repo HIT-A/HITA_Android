@@ -211,6 +211,10 @@ class TimetableHostInstrumentedTest {
                 isolateStartupPopups(scenario)
                 tapTab(app.getString(R.string.title_timetable))
                 waitUntil { visibleBounds("W0 C32") != null }
+                // 这张个人课表没有教务版本入口，仍应能找到手动刷新。
+                waitUntil("Refresh hidden on personal timetable") {
+                    visibleBounds(app.getString(R.string.timetable_check_action)) != null
+                }
                 val bounds = Rect()
                 lateinit var fragment: TimetableFragment
                 lateinit var model: TimetableViewModel

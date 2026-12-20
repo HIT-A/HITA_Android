@@ -2299,7 +2299,16 @@
     <string name="atrust_login_error_failed">通道认证失败，请重试或检查网络。</string>
     <string name="atrust_login_error_retry">重试</string>
     <string name="eas_return_to_academic">返回教务</string>
-    <string name="timetable_check_action">检查本学期课表变更</string>
+    <string name="timetable_refresh_label">刷新</string>
+    <string name="timetable_check_action">刷新课表，检查本学期变更</string>
+    <string name="timetable_check_running">正在检查本学期课表…</string>
+    <string name="timetable_check_summary">手动刷新 %1$s · %2$s</string>
+    <string name="timetable_auto_summary">自动刷新 %1$s · %2$s</string>
+    <string name="timetable_auto_not_started">本次会话暂无首页自动刷新记录</string>
+    <string name="timetable_auto_running">正在自动刷新课表…</string>
+    <string name="timetable_auto_completed">已完成，有变更时请查看待确认项</string>
+    <string name="timetable_auto_failed">未完成，可点刷新检查课表</string>
+    <string name="timetable_auto_skipped">已有同步任务，本次已跳过</string>
     <string name="timetable_check_pending">有课表变更待确认</string>
     <string name="timetable_check_observing">教务暂时少了课次，已保留原课，等待后续核实</string>
     <string name="timetable_check_baseline">首次记录教务课表，暂时没有历史数据可比对</string>

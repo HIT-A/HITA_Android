@@ -21,6 +21,8 @@ internal data class MainUiState(
     val blogDotVisible: Boolean = false,
     val timetableDotVisible: Boolean = false,
     val timetableChecking: Boolean = false,
+    val manualCheckSummary: String? = null,
+    val autoCheckSummary: String? = null,
     val showTeachingVersions: Boolean = false,
     val showDeletionHistory: Boolean = false,
     val noticeEntryVisible: Boolean = false,
