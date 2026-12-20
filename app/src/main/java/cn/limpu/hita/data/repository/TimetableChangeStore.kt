@@ -66,6 +66,19 @@ data class TimetableChangeState(
         get() = pendingUpdates.sumOf { it.rows.size } +
             decisions.size + if (heldBatch != null) 1 else 0
 
+    // 底栏提醒和课表弹窗必须使用同一组可见记录，不展示旧版缺失归属的决策。
+    internal fun forDisplay(owner: String?, tableIds: List<String>): TimetableChangeState =
+        copy(
+            pendingUpdates = pendingUpdates.filter {
+                !owner.isNullOrBlank() && it.ownerKey == owner && it.timetableId in tableIds
+            },
+            heldBatch = heldBatch?.takeIf {
+                !owner.isNullOrBlank() && it.ownerKey == owner && it.timetableId in tableIds
+            },
+            decisions = emptyList(),
+            info = null,
+        )
+
     // 每次刷新都有新 revision。按实际内容去重，部分处理后不重弹剩余项。
     internal fun promptKeys(occurrencesOnly: Boolean = false): Set<String> = buildSet {
         pendingUpdates.forEach { update ->

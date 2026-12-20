@@ -358,6 +358,75 @@ class TimetableImportFlowInstrumentedTest {
         }
     }
 
+    private suspend fun TimetableImportFlowHarness.manualCheck(table: String) = withTimeout(15_000) {
+        val result = CompletableDeferred<TimetableCheckResult>()
+        importer.checkCurrentTimetable(setOf(table)) { result.complete(it) }
+        result.await()
+    }
+
+    @Test fun explicitCheckAfterReloginShowsMovedLabWithoutTouchingExamsOrReplacingCourses() = runBlocking {
+        TimetableImportFlowHarness(EASToken.Campus.SHENZHEN).use { f ->
+            val owner = f.importLab()
+            val table = f.tables().single().id
+            val login = f.preferences.getEasToken().apply { sessionGeneration++ }
+            f.preferences.clearEasToken()
+            f.preferences.saveEasToken(login)
+            var exams = 0
+            f.fetchExams = { exams++; DataState(emptyList()) }
+            f.fetchCourses = {
+                DataState(listOf(course("【实验】查找").apply {
+                    code = "EXP1"; classroom = "B101"; dow = 2; begin = 3; weeks = mutableListOf(1)
+                }))
+            }
+            assertEquals(TimetableCheckResult.NOT_DISPLAYED, f.manualCheck("another"))
+            assertTrue(f.changes.currentState().pendingUpdates.isEmpty())
+            assertEquals(TimetableCheckResult.PENDING, f.manualCheck(table))
+            val pending = f.changes.currentState().forDisplay(owner, listOf(table))
+            val row = pending.pendingUpdates.single().rows.single()
+            assertEquals(PendingChangeKind.LESSON_MOVED, row.kind)
+            assertEquals(TimetableCheckResult.PENDING, f.manualCheck(table))
+            assertEquals(pending.promptKeys(), f.changes.currentState().forDisplay(owner, listOf(table)).promptKeys())
+            assertEquals(5, f.events().single().fromNumber)
+            f.applyRows(PendingChangeKind.LESSON_MOVED)
+            assertEquals(3, f.events().single().fromNumber)
+            assertEquals(TimetableCheckResult.NO_PENDING, f.manualCheck(table))
+            assertEquals(0, exams)
+        }
+    }
+
+    @Test fun comparingCoursesLeavesExistingPersonalSubjectLinksAlone() = runBlocking {
+        TimetableImportFlowHarness(EASToken.Campus.SHENZHEN).use { f ->
+            f.importLab()
+            val original = f.events().single()
+            f.database.eventItemDao().insertEventSync(EventItem().apply {
+                id = "personal"; timetableId = original.timetableId; source = EventItem.SOURCE_MANUAL
+                subjectId = original.subjectId; name = "Personal event"
+            })
+            f.labAt("B202")
+            assertEquals(TimetableCheckResult.PENDING, f.manualCheck(f.tables().single().id))
+            val personal = f.events().single { it.id == "personal" }
+            assertEquals(original.subjectId, personal.subjectId)
+            assertEquals("B101", f.events().single { it.isTeachingCourse() }.place)
+        }
+    }
+
+    @Test fun explicitCheckRejectsUnprovenOwnerAndReportsTermDenial() = runBlocking {
+        TimetableImportFlowHarness(EASToken.Campus.SHENZHEN).use { f ->
+            val owner = f.importLab()
+            val table = f.tables().single().id
+            val login = f.preferences.getEasToken().apply { id = "record-a" }
+            f.preferences.clearEasToken()
+            f.preferences.saveEasToken(login)
+            f.labAt("B202")
+            assertEquals(TimetableCheckResult.OWNER_MISMATCH, f.manualCheck(table))
+            f.fetchTerms = { DataState(DataState.STATE.FETCH_FAILED, "学期列表不可用（403）") }
+            assertEquals(TimetableCheckResult.DENIED, f.manualCheck(table))
+            assertEquals("B101", f.events().single().place)
+            assertEquals(listOf(owner), f.database.timetableVersionDao().sourceOwners(table))
+            assertTrue(f.changes.currentState().pendingUpdates.isEmpty())
+        }
+    }
+
     @Test fun shenzhenDetailChangesWaitForConsentAndSurviveRepeatedRefresh() = runBlocking {
         TimetableImportFlowHarness(EASToken.Campus.SHENZHEN).use { f ->
             assertEquals(DataState.STATE.SUCCESS, f.import().state)

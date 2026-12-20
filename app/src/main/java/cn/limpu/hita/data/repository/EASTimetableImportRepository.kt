@@ -96,8 +96,10 @@ internal class EASTimetableImportRepository(
         importMode: TimetableImportMode = TimetableImportMode.REPLACE,
         importOperation: EasTimetableImportGuard? = null,
         timeoutMillis: Long = 90_000L,
+        checkRequest: TimetableCheck? = null,
     ): DataState<Boolean> {
         require(timeoutMillis > 0)
+        require(checkRequest == null || (importOperation != null && importMode == TimetableImportMode.MERGE))
         val term = requestedTerm.copyForQuery()
         val startDate = (requestedDate.clone() as Calendar).apply {
             set(Calendar.HOUR_OF_DAY, 0)
@@ -186,6 +188,9 @@ internal class EASTimetableImportRepository(
                                     return@runInTransaction
                                 }
                                 val timetable = data.timetable
+                                if (checkRequest != null && !checkRequest.accepts(timetable.id, data.isNewTimetable)) {
+                                    return@runInTransaction
+                                }
                                 val owner = easPreferenceSource.teachingOwner
                                 if (session.campus == EASToken.Campus.SHENZHEN &&
                                     session.studentType == EASToken.TYPE.UNDERGRAD && !data.isNewTimetable &&
@@ -211,13 +216,18 @@ internal class EASTimetableImportRepository(
                                     if (verified && importMode == TimetableImportMode.REPLACE) replacedOwner = old
                                 }
                                 val snapshotOwnerKey = replacedOwner ?: owner.current
+                                if (checkRequest != null) {
+                                    val owners = database.timetableVersionDao().removalOwners(timetable.id)
+                                    if (!checkRequest.verifiedOwner(owners, snapshotOwnerKey)) throw AmbiguousSourceOwner()
+                                }
                                 val versions = TimetableVersionStore(database, snapshotOwnerKey)
-                                val beforeVersions = versions.allContent()
+                                // 全库快照会迁移旧个人课关联。只检查已有关联的表时不动任何本地课程。
+                                val beforeVersions = if (checkRequest == null) versions.allContent() else null
                                 if (importMode == TimetableImportMode.MERGE) {
                                     applyMergedTimetable(
                                         term, snapshotOwnerKey, timetable, data.pendingSubjects, data.events,
                                         data.maxTs, data.timetableCode, buildTimetableName(term, session.campus),
-                                        startDate.timeInMillis, data.schedule, data.isNewTimetable,
+                                        startDate.timeInMillis, data.schedule, data.isNewTimetable, checkRequest,
                                     )
                                 } else {
                                     eventItemDao.deleteCourseFromTimetable(timetable.id)
@@ -238,8 +248,10 @@ internal class EASTimetableImportRepository(
                                     SourceTimetableStore(database).save(snapshotOwnerKey, timetable.id,
                                         SourceTimetableState(accepted = courses, observed = courses))
                                 }
-                                cleanupDefaultDuplicateTimetablesAfterImport(timetable.id)
-                                versions.recordChanges(beforeVersions, "SOURCE")
+                                if (beforeVersions != null) {
+                                    cleanupDefaultDuplicateTimetablesAfterImport(timetable.id)
+                                    versions.recordChanges(beforeVersions, "SOURCE")
+                                }
                                 committed = data
                             }
                             val data = committed
@@ -537,7 +549,8 @@ internal class EASTimetableImportRepository(
         timetableName: String,
         startMillis: Long,
         schedule: List<TimePeriodInDay>,
-        isNewTimetable: Boolean
+        isNewTimetable: Boolean,
+        checkRequest: TimetableCheck?,
     ) = timetableMutationLock.exclusive {
         val existingSourceState = SourceTimetableStore(database).state(snapshotOwnerKey, timetable.id)
         val localEvents = eventItemDao.versionClasses(timetable.id).filter { it.isTeachingCourse() }
@@ -583,16 +596,21 @@ internal class EASTimetableImportRepository(
             nowMillis = System.currentTimeMillis(),
             allowInitialImport = firstImport
         )
-        timetableChangeStore.putVetoes(term.id, plan.vetoes)
+        if (checkRequest == null) timetableChangeStore.putVetoes(term.id, plan.vetoes)
 
         if (plan.holdBatch) {
+            // 整批待确认只有一个存储位置，手动检查不能挤掉其他课表或账号的提议。
+            if (checkRequest != null && !checkRequest.canHoldBatch(
+                    timetableChangeStore.currentState().heldBatch, snapshotOwnerKey, timetable.id
+                )) return
+            checkRequest?.compared(existingSourceState != null, hasPending = true, missing = false)
             timetableChangeStore.recordPendingUpdatesForTable(emptyList(), snapshotOwnerKey, timetable.id)
             LogUtils.w(
                 "merge: hold batch term=${term.id} " +
                     "local=${plan.holdLocalCount} incoming=${plan.holdIncomingCount} " +
                     "matched=${plan.holdMatchedCount}"
             )
-            timetableChangeStore.pruneResolvedDecisions(
+            if (checkRequest == null) timetableChangeStore.pruneResolvedDecisions(
                 term.id,
                 incomingCourses.map {
                     TimetableRefreshMergePolicy.courseKey(it.name, it.code)
@@ -623,7 +641,7 @@ internal class EASTimetableImportRepository(
             it.timetableId == timetable.id && (it.ownerKey.isNullOrBlank() || it.ownerKey == snapshotOwnerKey)
         }?.let { timetableChangeStore.clearHeldBatch() }
         // 课重新在源端出现后，清理它的过期待确认项（否则"采用课表源"会误删已回归的课）
-        timetableChangeStore.pruneResolvedDecisions(term.id, plan.matchedCourseKeys)
+        if (checkRequest == null) timetableChangeStore.pruneResolvedDecisions(term.id, plan.matchedCourseKeys)
 
         val sourceStore = SourceTimetableStore(database)
         val sourceEvaluation = SourceTimetableDiff.evaluate(
@@ -639,6 +657,10 @@ internal class EASTimetableImportRepository(
                     update.local.lessons.sortedBy { it.fromMillis })
         }
         timetableChangeStore.recordPendingUpdatesForTable(pending, snapshotOwnerKey, timetable.id)
+        if (checkRequest != null) {
+            checkRequest.compared(existingSourceState != null, pending.isNotEmpty(), sourceEvaluation.state.missing.isNotEmpty())
+            return
+        }
 
         database.runInTransaction {
             val replacedSubjectIds = plan.replacedLocal.mapTo(HashSet()) { it.subjectId }
@@ -846,8 +868,20 @@ internal class EASTimetableImportRepository(
     fun startAutoImportCurrentTimetable(
         isUndergraduate: Boolean,
         onResult: ((AutoImportResult) -> Unit)? = null,
+    ): Job? = startCurrentTimetable(isUndergraduate, null, onResult)
+
+    fun checkCurrentTimetable(tableIds: Set<String>, onResult: (TimetableCheckResult) -> Unit): Job? {
+        val check = TimetableCheck(tableIds)
+        return startCurrentTimetable(null, check) { onResult(check.finish(it)) }
+    }
+
+    private fun startCurrentTimetable(
+        undergraduate: Boolean?,
+        checkRequest: TimetableCheck?,
+        onResult: ((AutoImportResult) -> Unit)?,
     ): Job? = synchronized(tokenStateLock) {
         val session = captureSession()
+        val isUndergraduate = undergraduate ?: (session.studentType == EASToken.TYPE.UNDERGRAD)
         val token = session.token
         // 后台只能使用已取得的票据，不能在用户不知情时提交本研账号密码。
         token.allowShenzhenApiRelogin = false
@@ -877,7 +911,10 @@ internal class EASTimetableImportRepository(
                         result = AutoImportResult.NOT_LOGGED_IN
                         return@whileCurrent
                     }
-                    if (termsState.state != DataState.STATE.SUCCESS) return@whileCurrent
+                    if (termsState.state != DataState.STATE.SUCCESS) {
+                        checkRequest?.failed(termsState.message)
+                        return@whileCurrent
+                    }
                     val term = (termsState.data?.firstOrNull { it.isCurrent }
                         ?: termsState.data?.firstOrNull())?.copyForQuery() ?: return@whileCurrent
                     val startState = withTimeoutOrNull(remoteTimeout) {
@@ -888,7 +925,10 @@ internal class EASTimetableImportRepository(
                         result = AutoImportResult.NOT_LOGGED_IN
                         return@whileCurrent
                     }
-                    if (startState.state != DataState.STATE.SUCCESS) return@whileCurrent
+                    if (startState.state != DataState.STATE.SUCCESS) {
+                        checkRequest?.failed(startState.message)
+                        return@whileCurrent
+                    }
                     val startDate = (startState.data?.clone() as? Calendar) ?: return@whileCurrent
                     if (session.campus == EASToken.Campus.BENBU) {
                         cn.limpu.hita.data.source.preference.BenbuStartDatePreferenceSource(appContext)
@@ -911,7 +951,7 @@ internal class EASTimetableImportRepository(
                     } else scheduleState.takeIf { it.state == DataState.STATE.SUCCESS }
                         ?.data?.takeIf { it.isNotEmpty() } ?: timetablePreferenceSource.getSchedule(isUndergraduate)
                     val importState = importTimetableOfTerm(
-                        session, term, startDate, schedule, TimetableImportMode.MERGE, operation, importBudget
+                        session, term, startDate, schedule, TimetableImportMode.MERGE, operation, importBudget, checkRequest
                     )
                     session.ensureCurrent()
                     if (importState.state in setOf(DataState.STATE.NOT_LOGGED_IN, DataState.STATE.TOKEN_INVALID)) {
@@ -921,6 +961,11 @@ internal class EASTimetableImportRepository(
                     // The timetable has already committed; an optional exam request must not
                     // turn that successful write into a generic import failure.
                     if (importState.state == DataState.STATE.SUCCESS) result = AutoImportResult.SUCCESS
+                    // 手动检查只处理课程。考试同步有独立的写入与认证状态。
+                    if (checkRequest != null) {
+                        if (result != AutoImportResult.SUCCESS) checkRequest.failed(importState.message)
+                        return@whileCurrent
+                    }
                     val examTicket = examReads?.begin(session.scope, term.id, background = true)
                     if (examReads != null && examTicket == null) return@whileCurrent
                     try {
@@ -993,6 +1038,7 @@ internal class EASTimetableImportRepository(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
+                if (error is AmbiguousSourceOwner) checkRequest?.ownerMismatch()
                 LogUtils.e("autoImport: failed", error)
             }
         }
