@@ -88,7 +88,8 @@ internal fun TimetableRoute(
     val today = rememberTimetableDay()
     val thisMonday = mondayOf(today.toInstant().toEpochMilli())
     LaunchedEffect(thisMonday) { viewModel.refreshCurrentWeek(thisMonday) }
-    val scopeReadState by viewModel.scopeReadState.observeAsState(TodayReadState.Loading)
+    val screenScope by viewModel.screenScope.observeAsState()
+    val scopeReadState = screenScope?.first ?: TodayReadState.Loading
     val resolvedScope = (scopeReadState as? TodayReadState.Ready)?.value
     val creatingBlank by viewModel.creatingBlankTimetable.observeAsState(false)
     val calendarPeriods by viewModel.academicCalendarPeriods.observeAsState(emptyList())
@@ -114,7 +115,7 @@ internal fun TimetableRoute(
     }
     val windowStyle by viewModel.timetableStyleLiveData.observeAsState()
 
-    LaunchedEffect(currentPageStart, resolvedScope, calendarPeriods) {
+    LaunchedEffect(currentPageStart, screenScope, calendarPeriods) {
         onTitleState(buildTitleState(context, currentPageStart, resolvedScope, calendarPeriods))
     }
     if (resolvedScope == null) {
