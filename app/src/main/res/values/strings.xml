@@ -2299,7 +2299,6 @@
     <string name="atrust_login_error_failed">通道认证失败，请重试或检查网络。</string>
     <string name="atrust_login_error_retry">重试</string>
     <string name="eas_return_to_academic">返回教务</string>
-    <string name="timetable_refresh_label">刷新</string>
     <string name="timetable_check_action">刷新课表，检查本学期变更</string>
     <string name="timetable_check_running">正在检查本学期课表…</string>
     <string name="timetable_check_summary">手动刷新 %1$s · %2$s</string>

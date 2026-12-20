@@ -321,7 +321,17 @@ private fun TimetableToolbarTitle(
                 }
             }
             // 刷新入口不依赖版本历史是否可用。个人表和只读课表由点击后的范围检查给出说明。
-            TimetableRefreshButton(timetableChecking, titleColor, onCheckTimetable)
+            if (timetableChecking) {
+                val checkingLabel = stringResource(R.string.timetable_check_running)
+                Box(Modifier.size(48.dp).semantics { contentDescription = checkingLabel },
+                    contentAlignment = Alignment.Center) {
+                    androidx.compose.material3.CircularProgressIndicator(
+                        Modifier.size(24.dp), color = MaterialTheme.colorScheme.onSurfaceVariant, strokeWidth = 2.dp
+                    )
+                }
+            } else {
+                ToolbarIcon(R.drawable.ic_todo_refresh, R.string.timetable_check_action, onCheckTimetable, buttonSize = 48.dp)
+            }
             ToolbarIcon(R.drawable.ic_baseline_share_24, R.string.timetable_social_title, onTimetableSocial, buttonSize = 48.dp)
             Box {
                 ToolbarIcon(R.drawable.ic_timetable_settings, R.string.timetable_settings_action, { menu = TimetableToolbarMenu.Settings }, buttonSize = 48.dp)
@@ -350,28 +360,6 @@ private fun TimetableToolbarTitle(
                 }
             }
             ToolbarIcon(R.drawable.ic_baseline_add_24, R.string.ade_title, onAddEvent, iconSize = 28.dp, buttonSize = 48.dp)
-        }
-    }
-}
-
-@Composable
-private fun TimetableRefreshButton(checking: Boolean, color: Color, onClick: () -> Unit) {
-    val description = stringResource(if (checking) R.string.timetable_check_running else R.string.timetable_check_action)
-    val largeText = androidx.compose.ui.platform.LocalDensity.current.fontScale > 1.6f
-    IconButton(
-        onClick = onClick, enabled = !checking,
-        modifier = Modifier.size(48.dp).semantics { contentDescription = description },
-    ) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            if (checking) {
-                androidx.compose.material3.CircularProgressIndicator(Modifier.size(20.dp), color = color, strokeWidth = 2.dp)
-            } else if (!largeText) {
-                Icon(painterResource(R.drawable.ic_todo_refresh), null, Modifier.size(20.dp), tint = color)
-            }
-            if (!checking || !largeText) {
-                Text(stringResource(R.string.timetable_refresh_label), color = color, fontSize = 11.sp,
-                    lineHeight = 14.sp, maxLines = 1)
-            }
         }
     }
 }
