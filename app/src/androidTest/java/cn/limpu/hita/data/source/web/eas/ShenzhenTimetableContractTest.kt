@@ -531,6 +531,46 @@ class ShenzhenTimetableContractTest {
     }
 
     @Test
+    fun adjacentLabTeacherAndRoomPreserveRoomChangesAndStructuredRoomWins() {
+        weekFallback { week ->
+            when (week) {
+                1, 2 -> {
+                    val room = if (week == 1) "B101" else "B202"
+                    matrix(listOf(row(5, 6, "【实验】查找\n[教师甲][$room]").apply { remove("JSXM") }))
+                }
+                3 -> matrix(listOf(row(5, 6, "【实验】查找\n[教师甲][B202]").put("CDMC", "T2210")))
+                else -> matrix(emptyList())
+            }
+        }
+        val courses = success { source.getTimetableOfTerm(term, apiToken()) }
+        assertEquals(3, courses.size)
+        assertEquals(mapOf(1 to "B101", 2 to "B202", 3 to "T2210"),
+            courses.associate { it.weeks.single() to it.classroom })
+        assertTrue(courses.all { it.name == "【实验】查找" })
+    }
+
+    @Test
+    fun labRoomFallbackLeavesAmbiguousAndNonLabRowsAlone() {
+        val inputs = listOf(
+            "【实验】查找\n[教师甲] [T2210]" to "T2210",
+            "【实验】查找\n[教师甲]\n[B101]" to "B101",
+            "【实验】查找\n[B101][教师甲]" to "B101",
+            "【实验】查找\n[B101][B202]" to "B101",
+            "【实验】查找\n[教师甲][CS1001]" to "教师甲",
+            "【实验】查找\n[教师甲][第1组A]" to "教师甲",
+            "数据结构 [排序]\n[教师甲][B101]" to "教师甲",
+        )
+        weekFallback { week ->
+            val item = inputs.getOrNull(week - 1)
+            if (item == null) matrix(emptyList()) else matrix(listOf(row(5, 6, item.first)))
+        }
+        val courses = success { source.getTimetableOfTerm(term, apiToken()) }
+        for ((index, input) in inputs.withIndex()) {
+            assertEquals(input.first, input.second, courses.single { (index + 1) in it.weeks }.classroom)
+        }
+    }
+
+    @Test
     fun anErrorAfterEmptyWeeksStillRejectsTheImport() {
         weekFallback { week ->
             when (week) {
