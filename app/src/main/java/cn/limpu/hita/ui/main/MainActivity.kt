@@ -13,6 +13,10 @@ import androidx.activity.viewModels
 import androidx.compose.foundation.shape.CornerBasedShape
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.livedata.observeAsState
+import androidx.compose.runtime.remember
+import cn.limpu.hita.data.repository.TimetableChangeStore
+import cn.limpu.hita.data.repository.TimetableVersionStore
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -77,6 +81,7 @@ class MainActivity : HiltBaseActivity<MainViewBinding>(),
     @Inject lateinit var timetableStyleRepository: TimetableStyleRepository
     @Inject lateinit var blogRepository: BlogRepository
     @Inject lateinit var scopeResolver: DisplayScopeResolver
+    @Inject lateinit var timetableChanges: TimetableChangeStore
     private val viewModel: MainViewModel by viewModels()
     private var savedState: Bundle? = null
     private var hostId = 0L
@@ -211,6 +216,12 @@ class MainActivity : HiltBaseActivity<MainViewBinding>(),
             openHomeworkActions = {
                 (tabHost.find(MainTab.HOMEWORK) as? cn.limpu.hita.ui.main.homework.HomeworkFragment)?.openActions()
             },
+            checkTimetable = {
+                val ids = scopeResolver.resolved.value?.timetables.orEmpty()
+                    .filter { !it.code.isNullOrBlank() && !TimetableVersionStore.isProjection(it) }
+                    .map { it.id }.toSet()
+                viewModel.checkTimetable(ids)
+            },
             timetableSocial = { (tabHost.find(MainTab.TIMETABLE) as? TimetableFragment)?.openTimetableSocialSheet() },
             timetableHistory = { (tabHost.find(MainTab.TIMETABLE) as? TimetableFragment)?.openDeletionHistory() },
             timetableVersions = { (tabHost.find(MainTab.TIMETABLE) as? TimetableFragment)?.openTimetableVersions() },
@@ -242,6 +253,12 @@ class MainActivity : HiltBaseActivity<MainViewBinding>(),
         binding.composeView.setContent {
             HitaComposeTheme {
                 val state by viewModel.state.collectAsState()
+                val changes by timetableChanges.observeState().observeAsState()
+                val owner by viewModel.teachingOwner.observeAsState()
+                val scope by scopeResolver.resolved.observeAsState()
+                val showChanges = remember(changes, owner, scope) {
+                    changes?.forDisplay(owner, scope?.timetableIds.orEmpty())?.pendingCount?.let { it > 0 } == true
+                }
                 cropSource?.let { source ->
                     WallpaperCropDialog(
                         source = source,
@@ -254,7 +271,7 @@ class MainActivity : HiltBaseActivity<MainViewBinding>(),
                     )
                 }
                 MainScreen(
-                    state = state, wallpaper = wallpaper, actions = actions,
+                    state = state.copy(timetableDotVisible = showChanges), wallpaper = wallpaper, actions = actions,
                     themeIcon = when (HitaTheme.mode) {
                         ThemeTools.MODE.DARK -> R.drawable.ic_moon2
                         ThemeTools.MODE.LIGHT -> R.drawable.ic_sun

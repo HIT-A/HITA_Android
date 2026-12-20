@@ -159,14 +159,7 @@ internal fun TimetableRoute(
     val allChangeState by viewModel.changeStateLiveData.observeAsState()
     val sourceOwner by viewModel.teachingOwner.observeAsState()
     val scopeIds = resolvedScope?.timetableIds.orEmpty()
-    val changeState = allChangeState?.copy(
-        pendingUpdates = allChangeState?.pendingUpdates.orEmpty().filter {
-            it.timetableId in scopeIds && it.ownerKey == sourceOwner
-        },
-        decisions = emptyList(), // Legacy decisions have no account identity; refresh must revalidate them.
-        heldBatch = allChangeState?.heldBatch?.takeIf { it.timetableId in scopeIds && it.ownerKey == sourceOwner },
-        info = null,
-    )
+    val changeState = allChangeState?.forDisplay(sourceOwner, scopeIds)
     val batchState by viewModel.batches.state.collectAsState()
     // Capture the rendered form's identity, not the delegated State's value at callback time.
     val batchSession = batchState.session

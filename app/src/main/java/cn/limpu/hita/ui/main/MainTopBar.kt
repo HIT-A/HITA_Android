@@ -89,6 +89,8 @@ internal fun MainTopBar(
     onWallpaper: () -> Unit,
     onWallpaperLongPress: () -> Unit,
     onTimetableSetting: () -> Unit,
+    onCheckTimetable: () -> Unit,
+    timetableChecking: Boolean,
     onTimetableSocial: () -> Unit,
     onOpenHomeworkActions: () -> Unit,
     onTimetableHistory: () -> Unit = {},
@@ -147,6 +149,8 @@ internal fun MainTopBar(
                 onWallpaper = onWallpaper,
                 onWallpaperLongPress = onWallpaperLongPress,
                 onTimetableSetting = onTimetableSetting,
+                onCheckTimetable = onCheckTimetable,
+                timetableChecking = timetableChecking,
                 onTimetableSocial = onTimetableSocial,
                 onTimetableHistory = onTimetableHistory,
                 onTimetableVersions = onTimetableVersions,
@@ -250,6 +254,8 @@ private fun TimetableToolbarTitle(
     onWallpaper: () -> Unit,
     onWallpaperLongPress: () -> Unit,
     onTimetableSetting: () -> Unit,
+    onCheckTimetable: () -> Unit,
+    timetableChecking: Boolean,
     onTimetableSocial: () -> Unit,
     onTimetableHistory: () -> Unit,
     onTimetableVersions: () -> Unit,
@@ -306,6 +312,15 @@ private fun TimetableToolbarTitle(
                             onClick = { menu = null; onPickWeek(option.mondayMillis) },
                         )
                     }
+                }
+            }
+            if (showTeachingVersions) {
+                if (timetableChecking) {
+                    Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+                        androidx.compose.material3.CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
+                    }
+                } else {
+                    ToolbarIcon(R.drawable.ic_todo_refresh, R.string.timetable_check_action, onCheckTimetable, buttonSize = 48.dp)
                 }
             }
             ToolbarIcon(R.drawable.ic_baseline_share_24, R.string.timetable_social_title, onTimetableSocial, buttonSize = 48.dp)

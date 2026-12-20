@@ -195,6 +195,7 @@ internal fun DockTabBar(
     liquidGlassBackdrop: LiquidGlassBackdropHandle?,
     onSelectTab: (Int) -> Unit,
     modifier: Modifier = Modifier,
+    showTimetableDot: Boolean = false,
 ) {
     val density = LocalDensity.current
     val view = LocalView.current
@@ -212,6 +213,7 @@ internal fun DockTabBar(
     val reduced = LocalHitaReducedMotion.current
     val latestReduced = rememberUpdatedState(reduced)
     val unreadLabel = stringResource(R.string.main_info_unread)
+    val changeLabel = stringResource(R.string.timetable_check_pending)
 
     val interaction = remember {
         DockInteraction(
@@ -439,7 +441,7 @@ internal fun DockTabBar(
                 Row(modifier = Modifier.fillMaxSize()) {
                     tabs.forEachIndexed { index, tab ->
                         val active = index == selectedTab
-                        val hasUnread = showBlogDot && tab == MainTab.BLOG
+                        val hasUnread = (showBlogDot && tab == MainTab.BLOG) || (showTimetableDot && tab == MainTab.TIMETABLE)
                         Box(
                             modifier = Modifier
                                 .weight(1f)
@@ -455,7 +457,7 @@ internal fun DockTabBar(
                                     role = Role.Tab
                                     selected = index == selectedTab
                                     contentDescription = titles[index]
-                                    if (hasUnread) stateDescription = unreadLabel
+                                    if (hasUnread) stateDescription = if (tab == MainTab.TIMETABLE) changeLabel else unreadLabel
                                     onClick {
                                         onSelectTab(index)
                                         true

@@ -3,6 +3,8 @@ package cn.limpu.hita.ui.main
 import android.app.Application
 import android.net.Uri
 import androidx.lifecycle.LiveData
+import androidx.lifecycle.asLiveData
+import cn.limpu.hita.data.repository.TimetableCheckResult
 import androidx.lifecycle.Observer
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -187,6 +189,33 @@ internal class MainViewModel @Inject constructor(
             EASToken.Campus.WEIHAI -> R.string.eas_campus_weihai
         }
     )
+
+    internal val teachingOwner = timetableRepository.observeTeachingOwner().asLiveData()
+
+    fun checkTimetable(tableIds: Set<String>) {
+        val session = MainSession.from(eas.getEasToken())
+        fun notify(text: Int) { activeHost?.let { emit(it, MainEffect.Message(text), session) } }
+        if (session.key == null) return notify(R.string.timetable_check_login)
+        if (tableIds.isEmpty()) return notify(R.string.timetable_check_scope)
+        if (state.value.timetableChecking) return
+        mutableState.value = state.value.copy(timetableChecking = true)
+        viewModelScope.launch {
+            try {
+                val result = awaitMainCallback<TimetableCheckResult> { callback ->
+                    eas.checkCurrentTimetable(tableIds, callback)
+                }
+                if (session != MainSession.from(eas.getEasToken())) return@launch
+                // 这里只比对课程，不延后下一次包含考试的自动同步。
+                notify(result.messageId())
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                notify(R.string.timetable_check_failed)
+            } finally {
+                mutableState.value = state.value.copy(timetableChecking = false)
+            }
+        }
+    }
 
     private fun execute(actions: List<MainStartupAction>) {
         actions.forEach { action ->
@@ -447,4 +476,18 @@ internal suspend fun <T> LiveData<T>.awaitMainValue(): T = suspendCancellableCor
         else android.os.Handler(android.os.Looper.getMainLooper()).post { removeObserver(observer) }
     }
     if (continuation.isActive) observeForever(observer)
+}
+
+internal fun TimetableCheckResult.messageId(): Int = when (this) {
+    TimetableCheckResult.PENDING -> R.string.timetable_check_pending
+    TimetableCheckResult.OBSERVING -> R.string.timetable_check_observing
+    TimetableCheckResult.BASELINE_CREATED -> R.string.timetable_check_baseline
+    TimetableCheckResult.NO_PENDING -> R.string.timetable_check_no_pending
+    TimetableCheckResult.NOT_DISPLAYED -> R.string.timetable_check_scope
+    TimetableCheckResult.OTHER_BATCH -> R.string.timetable_check_batch
+    TimetableCheckResult.OWNER_MISMATCH -> R.string.timetable_check_owner
+    TimetableCheckResult.NOT_LOGGED_IN -> R.string.timetable_check_login
+    TimetableCheckResult.DENIED -> R.string.timetable_check_denied
+    TimetableCheckResult.BUSY -> R.string.timetable_check_busy
+    TimetableCheckResult.FAILED -> R.string.timetable_check_failed
 }

@@ -2299,4 +2299,16 @@
     <string name="atrust_login_error_failed">通道认证失败，请重试或检查网络。</string>
     <string name="atrust_login_error_retry">重试</string>
     <string name="eas_return_to_academic">返回教务</string>
+    <string name="timetable_check_action">检查本学期课表变更</string>
+    <string name="timetable_check_pending">有课表变更待确认</string>
+    <string name="timetable_check_observing">教务暂时少了课次，已保留原课，等待后续核实</string>
+    <string name="timetable_check_baseline">首次记录教务课表，暂时没有历史数据可比对</string>
+    <string name="timetable_check_no_pending">已检查本学期课表，暂无待确认变更</string>
+    <string name="timetable_check_scope">请切换到本学期的教务课表再检查</string>
+    <string name="timetable_check_batch">其他课表有整批变更待确认，请先处理后再检查</string>
+    <string name="timetable_check_owner">无法核实课表归属，请使用原教务账号和登录方式</string>
+    <string name="timetable_check_login">请登录教务后再检查课表</string>
+    <string name="timetable_check_denied">教务接口拒绝访问（403），已保留原课表</string>
+    <string name="timetable_check_busy">课表正在同步，请稍后查看</string>
+    <string name="timetable_check_failed">未完成课表检查，已保留原课表，请稍后重试</string>
 </resources>
