@@ -10,9 +10,9 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebResourceResponse
 import java.io.ByteArrayInputStream
-import androidx.appcompat.app.AppCompatActivity
-import androidx.appcompat.app.AppCompatDelegate
+import androidx.activity.ComponentActivity
 import android.graphics.Typeface
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
@@ -29,6 +29,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -43,7 +44,7 @@ import cn.limpu.hita.data.model.blog.BlogArticle
 import cn.limpu.hita.data.repository.BlogRepository
 import cn.limpu.hita.ui.design.HitaComposeTheme
 import cn.limpu.hita.ui.design.HitaTheme
-import com.limpu.style.ThemeTools
+import androidx.core.view.WindowCompat
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
 import android.content.Context
@@ -61,18 +62,12 @@ import androidx.compose.ui.platform.ComposeView
 import cn.limpu.hita.ui.main.blog.returnFromArticle
 
 @AndroidEntryPoint
-class BlogReaderActivity : AppCompatActivity() {
+class BlogReaderActivity : ComponentActivity() {
 
     @Inject lateinit var blogRepository: BlogRepository
     @Inject lateinit var easRepository: EASRepository
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        val mode = when (ThemeTools.getThemeMode(this)) {
-            ThemeTools.MODE.DARK -> AppCompatDelegate.MODE_NIGHT_YES
-            ThemeTools.MODE.LIGHT -> AppCompatDelegate.MODE_NIGHT_NO
-            else -> AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM
-        }
-        AppCompatDelegate.setDefaultNightMode(mode)
         super.onCreate(savedInstanceState)
         installArticleBack(ArticleSection.BLOG)
         if (!MainTab.showsBlog(easRepository.getEasToken())) {
@@ -86,11 +81,10 @@ class BlogReaderActivity : AppCompatActivity() {
             return
         }
 
-        // A restored AppCompat window may have no android.R.id.content yet.
-        // Install our own view without probing the previous window's content.
+        // 直接挂载到 ComponentActivity，重建时不再依赖 AppCompat 的旧内容容器。
         val reader = ComposeView(this)
         reader.setContent {
-            HitaComposeTheme {
+            ReaderTheme {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator()
                 }
@@ -103,7 +97,7 @@ class BlogReaderActivity : AppCompatActivity() {
                 if (isFinishing || isDestroyed) return@runOnUiThread
                 if (article != null) blogRepository.markArticleRead(article.guid)
                 reader.setContent {
-                    HitaComposeTheme {
+                    ReaderTheme {
                         val launch = rememberArticleLauncher()
                         BlogReaderScreen(
                             article = article,
@@ -116,6 +110,21 @@ class BlogReaderActivity : AppCompatActivity() {
                     }
                 }
             }
+        }
+    }
+
+    @Composable
+    private fun ReaderTheme(content: @Composable () -> Unit) {
+        HitaComposeTheme {
+            val dark = HitaTheme.isDark
+            LaunchedEffect(dark) {
+                WindowCompat.getInsetsController(window, window.decorView).apply {
+                    isAppearanceLightStatusBars = !dark
+                    isAppearanceLightNavigationBars = !dark
+                }
+            }
+            // 加载、缺失提示和透明的正文视图都使用应用自己的背景色。
+            Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) { content() }
         }
     }
 
