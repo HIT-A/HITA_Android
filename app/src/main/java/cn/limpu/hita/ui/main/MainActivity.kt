@@ -13,13 +13,20 @@ import androidx.activity.viewModels
 import androidx.compose.foundation.shape.CornerBasedShape
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.livedata.observeAsState
+import androidx.compose.runtime.remember
+import cn.limpu.hita.data.repository.TimetableChangeStore
+import cn.limpu.hita.data.repository.TimetableVersionStore
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.ProcessLifecycleOwner
 import androidx.lifecycle.Observer
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
@@ -74,6 +81,7 @@ class MainActivity : HiltBaseActivity<MainViewBinding>(),
     @Inject lateinit var timetableStyleRepository: TimetableStyleRepository
     @Inject lateinit var blogRepository: BlogRepository
     @Inject lateinit var scopeResolver: DisplayScopeResolver
+    @Inject lateinit var timetableChanges: TimetableChangeStore
     private val viewModel: MainViewModel by viewModels()
     private var savedState: Bundle? = null
     private var hostId = 0L
@@ -109,12 +117,18 @@ class MainActivity : HiltBaseActivity<MainViewBinding>(),
 
     override fun initViewBinding() = MainViewBinding(this)
 
+    // 只有应用整体退后台才记录。若先回到登录或查询页，等主界面恢复时再检查。
+    private val returnObserver = object : DefaultLifecycleObserver {
+        override fun onStop(owner: LifecycleOwner) = viewModel.appBackgrounded(hostId)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         installSplashScreen()
         cropSource = savedInstanceState?.getString(STATE_CROP_SOURCE)?.let(Uri::parse)
         savedState = savedInstanceState
         super.onCreate(savedInstanceState)
         savedState = null
+        ProcessLifecycleOwner.get().lifecycle.addObserver(returnObserver)
         @Suppress("DEPRECATION")
         pendingEventTarget = if (savedInstanceState == null) intent.takeIf { WidgetDeepLink.isTargetIntent(it) }
         else savedInstanceState.getParcelable(STATE_EVENT_TARGET)
@@ -192,6 +206,9 @@ class MainActivity : HiltBaseActivity<MainViewBinding>(),
             timetableStyleRepository.wallpaperDateColorLiveData.value = title
             timetableStyleRepository.wallpaperLabelColorLiveData.value = label
         }
+        fun displayedTeachingIds() = scopeResolver.resolved.value?.timetables.orEmpty()
+            .filter { !it.code.isNullOrBlank() && !TimetableVersionStore.isProjection(it) }
+            .map { it.id }.toSet()
         val actions = MainActions(
             selectTab = viewModel::selectTab,
             openDrawer = { viewModel.setDrawer(true) }, closeDrawer = { viewModel.setDrawer(false) },
@@ -201,6 +218,10 @@ class MainActivity : HiltBaseActivity<MainViewBinding>(),
             timetableSetting = { FragmentTimetablePanel().show(supportFragmentManager, "panel") },
             openHomeworkActions = {
                 (tabHost.find(MainTab.HOMEWORK) as? cn.limpu.hita.ui.main.homework.HomeworkFragment)?.openActions()
+            },
+            checkTimetable = { viewModel.checkTimetable(displayedTeachingIds()) },
+            answerRecovery = { offer, confirm ->
+                viewModel.answerRecovery(offer, confirm, displayedTeachingIds())
             },
             timetableSocial = { (tabHost.find(MainTab.TIMETABLE) as? TimetableFragment)?.openTimetableSocialSheet() },
             timetableHistory = { (tabHost.find(MainTab.TIMETABLE) as? TimetableFragment)?.openDeletionHistory() },
@@ -233,6 +254,12 @@ class MainActivity : HiltBaseActivity<MainViewBinding>(),
         binding.composeView.setContent {
             HitaComposeTheme {
                 val state by viewModel.state.collectAsState()
+                val changes by timetableChanges.observeState().observeAsState()
+                val owner by viewModel.teachingOwner.observeAsState()
+                val scope by scopeResolver.resolved.observeAsState()
+                val showChanges = remember(changes, owner, scope) {
+                    changes?.forDisplay(owner, scope?.timetableIds.orEmpty())?.pendingCount?.let { it > 0 } == true
+                }
                 cropSource?.let { source ->
                     WallpaperCropDialog(
                         source = source,
@@ -245,7 +272,7 @@ class MainActivity : HiltBaseActivity<MainViewBinding>(),
                     )
                 }
                 MainScreen(
-                    state = state, wallpaper = wallpaper, actions = actions,
+                    state = state.copy(timetableDotVisible = showChanges), wallpaper = wallpaper, actions = actions,
                     themeIcon = when (HitaTheme.mode) {
                         ThemeTools.MODE.DARK -> R.drawable.ic_moon2
                         ThemeTools.MODE.LIGHT -> R.drawable.ic_sun
@@ -312,6 +339,7 @@ class MainActivity : HiltBaseActivity<MainViewBinding>(),
 
     override fun onResume() {
         super.onResume()
+        if (!isFinishing) viewModel.foregroundReturn(hostId)
         viewModel.refreshVisibleTabs()
         if (BuildConfig.ATRUST_SDK_ENABLED) {
             lifecycleScope.launch {
@@ -336,6 +364,7 @@ class MainActivity : HiltBaseActivity<MainViewBinding>(),
     }
     override fun onStop() { easRepository.observeEasToken().removeObserver(tokenObserver); super.onStop() }
     override fun onDestroy() {
+        ProcessLifecycleOwner.get().lifecycle.removeObserver(returnObserver)
         viewModel.detachHost(hostId)
         wallpaperLoader.close()
         noticePresenter.close()

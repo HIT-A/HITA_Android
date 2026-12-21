@@ -236,6 +236,7 @@ private class SessionStore(context: Context, coordination: SharedPreferences) {
         snapshot = initial.second
     }
 
+    val teachingOwner = TeachingOwner(coordination, snapshot)
     val state = EasQuerySessionState.forPreferences(coordination) { snapshot }
 }
 
@@ -246,6 +247,7 @@ class EasPreferenceSource(context: Context) {
     }
     private val preference get() = store.preference
     internal val querySessionState get() = store.state
+    internal val teachingOwner get() = store.teachingOwner
 
     /** False means a service callback returned the exact same persisted session. */
     fun saveEasToken(token: EASToken): Boolean = synchronized(querySessionState.lock) {
@@ -259,6 +261,7 @@ class EasPreferenceSource(context: Context) {
         val changed = preference.writeChanges(previous, next)
         token.shenzhenWebRevision = next.shenzhenWebRevision
         if (changed && preference is InMemorySharedPreferences) invalidateUnavailableSession()
+        store.teachingOwner.update(previous, next)
         store.snapshot = next
         querySessionState.publish(next)
         changed
@@ -284,6 +287,7 @@ class EasPreferenceSource(context: Context) {
         // Credentials live separately. An unavailable key must not undo an explicit logout on restart.
         if (!preference.clearSession() || preference is InMemorySharedPreferences) invalidateUnavailableSession()
         val empty = EASToken().apply { grade = "" }
+        store.teachingOwner.update(store.snapshot, empty)
         store.snapshot = empty
         querySessionState.publish(empty)
     }

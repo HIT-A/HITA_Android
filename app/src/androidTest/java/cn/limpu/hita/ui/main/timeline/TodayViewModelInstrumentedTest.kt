@@ -155,6 +155,72 @@ class TodayViewModelInstrumentedTest {
         await { source.geniusReads == initialReads + 2 }
     }
 
+    @Test fun returningToTodayRetainsOnlyTheSameSessionAndWindowUntilTheNextRead() {
+        val source = Sources()
+        val store = ViewModelStore()
+        val frames = java.util.concurrent.CopyOnWriteArrayList<TodayUiState>()
+        lateinit var model: FragmentTimelineViewModel
+        lateinit var job: Job
+        fun subscribe(at: Long) = main {
+            model.onVisible(at, zone)
+            job = CoroutineScope(Dispatchers.Main.immediate).launch { model.uiState.collect { frames.add(it) } }
+        }
+        fun leave() {
+            main { job.cancel(); model.onHidden() }
+            instrumentation.waitForIdleSync()
+            frames.clear()
+            source.records.value = TodayReadState.Loading
+        }
+        main {
+            source.scopes.value = TodayReadState.Ready(scope("a"))
+            source.records.value = TodayReadState.Ready(listOf(event("lab")))
+            model = FragmentTimelineViewModel(source, Clock.fixed(Instant.ofEpochMilli(now), zone))
+            store.put("today", model)
+        }
+        subscribe(now)
+        try {
+            await { frames.lastOrNull()?.agenda?.allToday?.size == 1 }
+            repeat(30) {
+                leave()
+                subscribe(now + 120_000)
+                await { frames.isNotEmpty() }
+                assertTrue(frames.all { it.status == TodayPageStatus.READY && it.agenda?.ended?.singleOrNull()?.id == "lab" })
+                main { source.records.value = TodayReadState.Ready(listOf(event("lab"))) }
+                instrumentation.waitForIdleSync()
+                assertTrue(frames.none { it.status == TodayPageStatus.LOADING })
+            }
+            main { source.records.value = TodayReadState.Failed(listOf(event("lab")), IllegalStateException("fixture")) }
+            await { frames.lastOrNull()?.status == TodayPageStatus.FAILED }
+            leave()
+            subscribe(now)
+            await { frames.isNotEmpty() }
+            instrumentation.waitForIdleSync()
+            assertTrue(frames.all { it.status == TodayPageStatus.FAILED && it.agenda?.allToday?.singleOrNull()?.id == "lab" })
+            main { source.records.value = TodayReadState.Ready(listOf(event("lab"))) }
+            await { frames.lastOrNull()?.status == TodayPageStatus.READY }
+            leave()
+            source.session.value = TodaySession("different", 2)
+            subscribe(now)
+            await { frames.isNotEmpty() }
+            assertTrue(frames.none { it.agenda != null })
+            main { source.records.value = TodayReadState.Ready(listOf(event("new"))) }
+            await { frames.lastOrNull()?.agenda?.allToday?.singleOrNull()?.id == "new" }
+            leave()
+            source.scopes.value = TodayReadState.Ready(scope("a", listOf("a", "b")))
+            subscribe(now)
+            await { frames.isNotEmpty() }
+            assertTrue(frames.none { it.agenda != null })
+            main { source.records.value = TodayReadState.Ready(listOf(event("new"))) }
+            await { frames.lastOrNull()?.agenda != null }
+            leave()
+            subscribe(now + 86_400_000)
+            await { frames.isNotEmpty() }
+            assertTrue(frames.none { it.agenda != null })
+            main { source.records.value = TodayReadState.Ready(emptyList()) }
+            await { frames.lastOrNull()?.agenda?.allToday?.isEmpty() == true }
+        } finally { main { job.cancel(); model.onHidden(); store.clear() } }
+    }
+
     @Test fun hiddenPageDoesNotStartExplicitSummaryRetries() = harness { source, model, _ ->
         main { model.onHidden() }
         Thread.sleep(100)

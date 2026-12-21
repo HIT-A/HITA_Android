@@ -89,6 +89,10 @@ internal fun MainTopBar(
     onWallpaper: () -> Unit,
     onWallpaperLongPress: () -> Unit,
     onTimetableSetting: () -> Unit,
+    onCheckTimetable: () -> Unit,
+    timetableChecking: Boolean,
+    manualCheckSummary: String?,
+    autoCheckSummary: String?,
     onTimetableSocial: () -> Unit,
     onOpenHomeworkActions: () -> Unit,
     onTimetableHistory: () -> Unit = {},
@@ -147,6 +151,10 @@ internal fun MainTopBar(
                 onWallpaper = onWallpaper,
                 onWallpaperLongPress = onWallpaperLongPress,
                 onTimetableSetting = onTimetableSetting,
+                onCheckTimetable = onCheckTimetable,
+                timetableChecking = timetableChecking,
+                manualCheckSummary = manualCheckSummary,
+                autoCheckSummary = autoCheckSummary,
                 onTimetableSocial = onTimetableSocial,
                 onTimetableHistory = onTimetableHistory,
                 onTimetableVersions = onTimetableVersions,
@@ -250,6 +258,10 @@ private fun TimetableToolbarTitle(
     onWallpaper: () -> Unit,
     onWallpaperLongPress: () -> Unit,
     onTimetableSetting: () -> Unit,
+    onCheckTimetable: () -> Unit,
+    timetableChecking: Boolean,
+    manualCheckSummary: String?,
+    autoCheckSummary: String?,
     onTimetableSocial: () -> Unit,
     onTimetableHistory: () -> Unit,
     onTimetableVersions: () -> Unit,
@@ -308,6 +320,18 @@ private fun TimetableToolbarTitle(
                     }
                 }
             }
+            // 刷新入口不依赖版本历史是否可用。个人表和只读课表由点击后的范围检查给出说明。
+            if (timetableChecking) {
+                val checkingLabel = stringResource(R.string.timetable_check_running)
+                Box(Modifier.size(48.dp).semantics { contentDescription = checkingLabel },
+                    contentAlignment = Alignment.Center) {
+                    androidx.compose.material3.CircularProgressIndicator(
+                        Modifier.size(24.dp), color = MaterialTheme.colorScheme.onSurfaceVariant, strokeWidth = 2.dp
+                    )
+                }
+            } else {
+                ToolbarIcon(R.drawable.ic_todo_refresh, R.string.timetable_check_action, onCheckTimetable, buttonSize = 48.dp)
+            }
             ToolbarIcon(R.drawable.ic_baseline_share_24, R.string.timetable_social_title, onTimetableSocial, buttonSize = 48.dp)
             Box {
                 ToolbarIcon(R.drawable.ic_timetable_settings, R.string.timetable_settings_action, { menu = TimetableToolbarMenu.Settings }, buttonSize = 48.dp)
@@ -322,6 +346,17 @@ private fun TimetableToolbarTitle(
                         onClick = { menu = null; onWallpaperLongPress() })
                     DropdownMenuItem(text = { Text(stringResource(R.string.comparison_display_settings)) },
                         onClick = { menu = null; onTimetableSetting() })
+                    Column(Modifier.width(248.dp).padding(horizontal = 16.dp, vertical = 8.dp)) {
+                        val label = MaterialTheme.typography.bodySmall
+                        val color = MaterialTheme.colorScheme.onSurfaceVariant
+                        if (timetableChecking) {
+                            Text(stringResource(R.string.timetable_check_running), style = label, color = color)
+                        } else if (manualCheckSummary != null) {
+                            Text(manualCheckSummary, style = label, color = color)
+                        }
+                        Text(autoCheckSummary ?: stringResource(R.string.timetable_auto_not_started),
+                            style = label, color = color)
+                    }
                 }
             }
             ToolbarIcon(R.drawable.ic_baseline_add_24, R.string.ade_title, onAddEvent, iconSize = 28.dp, buttonSize = 48.dp)

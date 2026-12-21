@@ -17,8 +17,9 @@ internal class TeachingVisibilityStore(private val db: AppDatabase) {
     fun rememberExisting(events: List<EventItem>) {
         events.filter { it.isTeachingCourse() && it.hidden != 0 }.groupBy { it.timetableId }.forEach { (table, rows) ->
             val known = dao.all(table).mapTo(hashSetOf()) { it.occurrenceKey }
-            rows.filter { key(it) !in known }.forEach {
-                dao.save(TeachingVisibilityEntity(key(it), table, UUID.randomUUID().toString(), 1))
+            rows.forEach {
+                val occurrence = key(it)
+                if (known.add(occurrence)) dao.save(TeachingVisibilityEntity(occurrence, table, UUID.randomUUID().toString(), 1))
             }
         }
     }
@@ -42,21 +43,42 @@ internal class TeachingVisibilityStore(private val db: AppDatabase) {
         fun lesson(e: EventItem) = VersionLesson(e.id, e.subjectId, e.name, e.source, e.from.time,
             e.to.time, e.place.orEmpty(), e.teacher.orEmpty(), e.fromNumber, e.lastNumber,
             Math.floorDiv(e.from.time - start, WEEK_MILLS).toInt() + 1)
-        val movedFrom = TimetableVersionDiff.compare(old.map(::lesson), next.map(::lesson)).changes
-            .mapNotNull { change -> change.after?.let { a -> change.before?.let { b -> a.id to b.id } } }.toMap()
+        val movedFrom by lazy(LazyThreadSafetyMode.NONE) {
+            TimetableVersionDiff.compare(old.map(::lesson), next.map(::lesson)).changes
+                .mapNotNull { change -> change.after?.let { a -> change.before?.let { b -> a.id to b.id } } }.toMap()
+        }
         val byId = old.associateBy { it.id }
         val byKey = old.associateBy(::key)
+        val byTable = mutableMapOf<String, MutableMap<String, TeachingVisibilityEntity>>()
         next.forEach { event ->
-            val preferences = dao.all(event.timetableId).associateBy { it.occurrenceKey }
-            val previous = byId[event.id] ?: byKey[key(event)] ?: movedFrom[event.id]?.let(byId::get)
+            val preferences = byTable.getOrPut(event.timetableId) {
+                dao.all(event.timetableId).associateByTo(mutableMapOf()) { it.occurrenceKey }
+            }
+            if (preferences.isEmpty()) {
+                event.hidden = 0
+                return@forEach
+            }
+            val occurrence = key(event)
+            val previous = byId[event.id] ?: byKey[occurrence] ?: movedFrom[event.id]?.let(byId::get)
             val inherited = previous?.let { preferences[key(it)] }
-            val exact = preferences[key(event)]
+            val exact = preferences[occurrence]
             val selected = inherited ?: exact
             if (selected != null) {
                 if (exact != null && exact.preferenceId != selected.preferenceId) {
                     dao.merge(exact.preferenceId, selected.preferenceId, selected.hidden)
+                    // Later rows can inherit from any historical occurrence of the merged preference.
+                    byTable.values.forEach { index ->
+                        index.replaceAll { _, row ->
+                            if (row.preferenceId == exact.preferenceId)
+                                row.copy(preferenceId = selected.preferenceId, hidden = selected.hidden)
+                            else row
+                        }
+                    }
+                } else if (exact == null || exact.hidden != selected.hidden) {
+                    val linked = selected.copy(occurrenceKey = occurrence, timetableId = event.timetableId)
+                    dao.save(linked)
+                    preferences[occurrence] = linked
                 }
-                dao.save(TeachingVisibilityEntity(key(event), event.timetableId, selected.preferenceId, selected.hidden))
             }
             event.hidden = selected?.hidden ?: 0
         }

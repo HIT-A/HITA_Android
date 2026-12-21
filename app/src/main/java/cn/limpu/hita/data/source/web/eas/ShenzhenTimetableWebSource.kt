@@ -555,7 +555,7 @@ internal class ShenzhenTimetableWebSource(
                     val fallbackName = kc.optString("KCMC", "").trim().ifBlank { normalizedCourseName(kbxx) }
                     require(fallbackName.isNotBlank()) { "课表缺少课程名称" }
 
-                    val classroom = kc.optString("CDMC", "").trim().ifBlank { extractClassroomFromKbxx(kbxx).orEmpty() }
+                    val classroom = weeklyClassroom(kbxx, kc.optString("CDMC", ""))
                     val sessionHint = extractSessionHint(kbxx)
 
                     val needsEnrichment = needsDayDetail(kc, kbxx)
@@ -686,10 +686,19 @@ internal class ShenzhenTimetableWebSource(
         return ShenzhenAcademicWeekResolver.resolveWeekDates(dates, week = 1)
     }
 
-    internal fun extractClassroomFromKbxx(kbxx: String): String? {
+    // 实验课的末行有时把教师与房号并排写在一起。仅接受单一明确房号，保留歧义行的原规则。
+    private val labTeacherAndRoom = Regex("""\[[^\[\]\d]+]\s*\[([A-Za-z]\d{3,4})]""")
+
+    internal fun weeklyClassroom(kbxx: String, cdmc: String): String =
+        cdmc.trim().ifBlank { extractClassroomFromKbxx(kbxx).orEmpty() }
+
+    private fun extractClassroomFromKbxx(kbxx: String): String? {
         if (kbxx.isBlank()) return null
         val lines = kbxx.split("\n").map { it.trim() }.filter { it.isNotBlank() }
         val bracket = Regex("\\[([^\\]]+)]")
+        if (lines.size > 1 && lines.first().startsWith("【实验】")) {
+            labTeacherAndRoom.matchEntire(lines.last())?.let { return it.groupValues[1] }
+        }
         for (line in lines.asReversed()) {
             val hit = bracket.find(line)?.groupValues?.getOrNull(1)?.trim()
             if (!hit.isNullOrBlank()) return hit

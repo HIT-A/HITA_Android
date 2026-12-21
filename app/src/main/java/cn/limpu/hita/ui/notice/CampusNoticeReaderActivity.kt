@@ -14,7 +14,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.appcompat.app.AppCompatActivity
+import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -64,7 +64,7 @@ import androidx.compose.ui.platform.ComposeView
 import cn.limpu.hita.ui.main.blog.returnFromArticle
 
 @AndroidEntryPoint
-class CampusNoticeReaderActivity : AppCompatActivity() {
+class CampusNoticeReaderActivity : ComponentActivity() {
     private val model by viewModels<CampusNoticeReaderViewModel>()
     private val login = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         if (it.resultCode == RESULT_OK) {
@@ -82,8 +82,7 @@ class CampusNoticeReaderActivity : AppCompatActivity() {
         val title = intent.getStringExtra(EXTRA_TITLE).orEmpty()
         installArticleBack(ArticleSection.NOTICES)
         enableEdgeToEdge()
-        // A restored AppCompat window may have no android.R.id.content yet.
-        // Install our own view without probing the previous window's content.
+        // 直接挂载到 ComponentActivity，重建时不再依赖 AppCompat 的旧内容容器。
         val reader = ComposeView(this)
         reader.setContent {
             HitaComposeTheme {

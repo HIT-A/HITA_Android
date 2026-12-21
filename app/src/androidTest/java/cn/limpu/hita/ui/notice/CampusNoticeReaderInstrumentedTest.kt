@@ -337,9 +337,16 @@ class CampusNoticeReaderInstrumentedTest {
                         instrumentation.waitForIdleSync()
                         assertEquals(url, originals.last())
                         switchOutAndBack(reader)
-                        instrumentation.runOnMainSync { reader.recreate() }
-                        await { current.get() !== reader && current.get()?.hasWindowFocus() == true }
-                        awaitTable(current, campus)
+                        repeat(2) {
+                            val previous = requireNotNull(current.get())
+                            instrumentation.runOnMainSync { previous.recreate() }
+                            await { current.get() !== previous && current.get()?.hasWindowFocus() == true }
+                            awaitTable(current, campus)
+                            instrumentation.runOnMainSync {
+                                val restored = requireNotNull(current.get())
+                                assertTrue(restored.findViewById<View>(android.R.id.content)?.isAttachedToWindow == true)
+                            }
+                        }
                         if (campus == "BENBU") {
                             val up = By.desc(app.getString(R.string.campus_notice_reader_back))
                             requireNotNull(device.wait(Until.findObject(up), 5_000)).click()
@@ -452,7 +459,10 @@ class CampusNoticeReaderInstrumentedTest {
                     assertTrue(device.wait(Until.hasObject(missing), 8_000))
                     val open = By.text(app.getString(R.string.campus_notice_reader_open_original))
                     assertTrue(device.hasObject(open))
-                    scenario.onActivity { assertTrue(it !== original && !it.isFinishing) }
+                    scenario.onActivity {
+                        assertTrue(it !== original && !it.isFinishing)
+                        assertTrue(it.findViewById<View>(android.R.id.content)?.isAttachedToWindow == true)
+                    }
                 }
             } finally {
                 app.unregisterActivityLifecycleCallbacks(lifecycle)

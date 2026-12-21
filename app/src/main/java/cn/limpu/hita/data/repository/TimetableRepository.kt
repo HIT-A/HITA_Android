@@ -301,6 +301,8 @@ class TimetableRepository @Inject internal constructor(
         return dedupeDisplayEventsForOwner(rows, ownerKey)
     }
 
+    internal fun observeTeachingOwner(): Flow<String> = easPreferenceSource.teachingOwner.changes
+
     internal fun observeTimetableOwner(): Flow<String> = flow {
         emitAll(easPreferenceSource.querySessionState.changes)
     }.map {
@@ -484,7 +486,7 @@ class TimetableRepository @Inject internal constructor(
                         val versions = database.timetableVersionDao()
                         val sources = targets.associateWith { versions.removalOwners(it.id).toSet() }
                         val token = easPreferenceSource.getEasToken()
-                        val requester = FollowedTeachingSectionStore.ownerKey(token)
+                        val requester = easPreferenceSource.teachingOwner.current
                         if (confirmation != null) {
                             if (!confirmation.matches(requester, token.sessionGeneration, sources)) {
                                 throw RemovalTargetChanged()
@@ -1256,7 +1258,7 @@ class TimetableRepository @Inject internal constructor(
         require(!TimetableVersionStore.isProjection(table)) { "投影课表只能在来源页面修改" }
         if (!table.code.isNullOrBlank()) {
             val owners = database.timetableVersionDao().sourceOwners(id)
-            require(owners.isEmpty() || FollowedTeachingSectionStore.ownerKey(easPreferenceSource.getEasToken()) in owners) {
+            require(owners.isEmpty() || easPreferenceSource.teachingOwner.current in owners) {
                 "此教务课表属于其他账号"
             }
         }

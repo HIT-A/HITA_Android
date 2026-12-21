@@ -124,6 +124,9 @@ class TimetableSnapshotFlowInstrumentedTest {
             assertEquals("The compatibility file is not appended by a restore", 1,
                 TimetableSnapshotStore(fixture.application, fixture.database).snapshots(
                     FollowedTeachingSectionStore.ownerKey(fixture.preferences.getEasToken()), term.id).size)
+            // 恢复回调先于后台快照读取。等到第二份结果，再核验次数和内容。
+            val refreshed = requireNotNull(arrivals.poll(5, TimeUnit.SECONDS)) { "Missing restore refresh" }
+            assertEquals(snapshot.id, refreshed.data?.single()?.id)
             InstrumentationRegistry.getInstrumentation().waitForIdleSync()
             assertEquals("One initial list plus exactly one successful restore refresh", 2, seen.size)
             assertTrue(fixture.dates.isEmpty()); assertTrue(fixture.schedules.isEmpty())

@@ -82,6 +82,7 @@ internal fun MainPillTabBar(
     liquidGlassBackdrop: LiquidGlassBackdropHandle?,
     onSelectTab: (Int) -> Unit,
     modifier: Modifier = Modifier,
+    showTimetableDot: Boolean = false,
 ) {
     val tabs = visibleTabs
     val view = LocalView.current
@@ -222,8 +223,10 @@ internal fun MainPillTabBar(
             Row(Modifier.selectableGroup(), verticalAlignment = Alignment.CenterVertically) {
                 tabs.forEachIndexed { index, tab ->
                     val active = index == selectedTab
-                    val hasUnread = showBlogDot && tab == MainTab.BLOG
-                    val unreadLabel = if (hasUnread) stringResource(R.string.main_info_unread) else null
+                    val hasUnread = (showBlogDot && tab == MainTab.BLOG) || (showTimetableDot && tab == MainTab.TIMETABLE)
+                    val unreadLabel = if (hasUnread) stringResource(
+                        if (tab == MainTab.TIMETABLE) R.string.timetable_check_pending else R.string.main_info_unread
+                    ) else null
 
                     val tint by animateColorAsState(
                         targetValue = if (active) activeColor else MaterialTheme.colorScheme.onSurface,

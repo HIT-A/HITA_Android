@@ -1184,6 +1184,9 @@ class EASRepository @Inject internal constructor(
         schedule: List<TimePeriodInDay>,
         importMode: TimetableImportMode = TimetableImportMode.REPLACE,
     ) = timetableImportRepository.importTimetableOfTerm(session, term, startDate, schedule, importMode)
+    internal fun checkCurrentTimetable(check: TimetableCheck, onResult: (TimetableCheckResult) -> Unit) =
+        timetableImportRepository.checkCurrentTimetable(check, onResult)
+
     fun startAutoImportCurrentTimetable(isUndergraduate: Boolean,
         onResult: ((AutoImportResult) -> Unit)? = null) = timetableImportRepository.startAutoImportCurrentTimetable(isUndergraduate, onResult = onResult)
 

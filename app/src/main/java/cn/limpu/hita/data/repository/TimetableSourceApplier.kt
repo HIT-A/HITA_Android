@@ -85,7 +85,7 @@ class TimetableSourceApplier internal constructor(
     private fun checkedBatch(expected: TimetableHeldBatch?): TimetableHeldBatch {
         val batch = changeStore.currentState().heldBatch ?: error("没有待处理的课表源数据")
         if (!batch.ownerKey.isNullOrBlank()) {
-            check(batch.ownerKey == FollowedTeachingSectionStore.ownerKey(easPreferenceSource.getEasToken()))
+            check(batch.ownerKey == easPreferenceSource.teachingOwner.current)
         }
         if (expected != null) {
             check(batch.ownerKey == expected.ownerKey && batch.timetableId == expected.timetableId &&
@@ -122,7 +122,7 @@ class TimetableSourceApplier internal constructor(
                     applyPendingGroup(timetableId, group, adopted)
                 }
                 SourceTimetableStore(database).resolve(state.pendingUpdates, adopted + remember,
-                    FollowedTeachingSectionStore.ownerKey(easPreferenceSource.getEasToken()))
+                    easPreferenceSource.teachingOwner.current)
                 changeStore.consumePendingRows(state.pendingRevision, adopted + remember)
             }
             changeStore.rememberIgnored(remember)
@@ -142,7 +142,7 @@ class TimetableSourceApplier internal constructor(
         var maxTo = timetable.endTime.time
         for (update in updates) {
             if (update.rows.none { it.fingerprint in adopted }) continue
-            if (!update.ownerKey.isNullOrBlank()) check(update.ownerKey == FollowedTeachingSectionStore.ownerKey(easPreferenceSource.getEasToken()))
+            if (!update.ownerKey.isNullOrBlank()) check(update.ownerKey == easPreferenceSource.teachingOwner.current)
             val currentLessons = eventItemDao.versionClasses(timetable.id).filter { it.isTeachingCourse() }
                 .filter { it.subjectId == update.subjectId }.map { it.toMergeLesson(timetable.startTime.time) }
             val actual = update.local?.copy(lessons = currentLessons)

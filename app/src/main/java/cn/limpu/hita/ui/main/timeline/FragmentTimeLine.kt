@@ -68,6 +68,7 @@ class FragmentTimeLine : HiltBaseFragmentWithReceiver<ComposeViewBinding>() {
         viewLifecycleOwner.lifecycleScope.launch {
             viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
                 updateHomeworkVisibility()
+                rendered.value = rendered.value?.takeIf(viewModel::canKeepFrame)
                 try {
                     viewModel.uiState.collectLatest { state ->
                         rendered.value = state

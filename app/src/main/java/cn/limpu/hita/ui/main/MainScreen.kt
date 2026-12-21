@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.windowInsetsTopHeight
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -196,6 +197,10 @@ internal fun MainScreen(
                     onTimetableSetting = onTimetableSetting,
                     onTimetableSocial = onTimetableSocial,
                     onOpenHomeworkActions = actions.openHomeworkActions,
+                    onCheckTimetable = actions.checkTimetable,
+                    timetableChecking = state.timetableChecking,
+                    manualCheckSummary = state.manualCheckSummary,
+                    autoCheckSummary = state.autoCheckSummary,
                     onTimetableHistory = actions.timetableHistory,
                     onTimetableVersions = actions.timetableVersions,
                     onAddEvent = onAddEvent,
@@ -220,6 +225,7 @@ internal fun MainScreen(
                     selectedTab = selectedTab,
                     tabs = visibleTabs,
                     showBlogDot = showBlogDot,
+                    showTimetableDot = state.timetableDotVisible,
                     alpha = tabBarAlpha,
                     themeStyle = themeStyle,
                     hazeState = null,
@@ -235,6 +241,7 @@ internal fun MainScreen(
                     selectedTab = selectedTab,
                     visibleTabs = visibleTabs,
                     showBlogDot = showBlogDot,
+                    showTimetableDot = state.timetableDotVisible,
                     alpha = tabBarAlpha,
                     themeStyle = themeStyle,
                     hazeState = null,
@@ -288,7 +295,23 @@ internal fun MainScreen(
             )
         }
 
-        if (showRewardCode) {
+        val recovery = state.recovery
+        if (selectedTabId == MainTab.TIMETABLE && recovery != null) {
+            val cancel = { actions.answerRecovery(recovery, false) }
+            AlertDialog(
+                onDismissRequest = cancel,
+                title = { Text(stringResource(R.string.timetable_recovery_title)) },
+                text = { Text(stringResource(R.string.timetable_recovery_body, recovery.name.ifBlank { recovery.termId })) },
+                confirmButton = {
+                    TextButton(onClick = { actions.answerRecovery(recovery, true) }) {
+                        Text(stringResource(R.string.timetable_recovery_confirm))
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = cancel) { Text(stringResource(R.string.timetable_recovery_cancel)) }
+                },
+            )
+        } else if (showRewardCode) {
             AlertDialog(
                 onDismissRequest = { showRewardCode = false },
                 title = { Text(stringResource(R.string.about_reward_code_title)) },

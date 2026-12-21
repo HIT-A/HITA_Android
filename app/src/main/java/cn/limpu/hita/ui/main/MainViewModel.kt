@@ -3,6 +3,11 @@ package cn.limpu.hita.ui.main
 import android.app.Application
 import android.net.Uri
 import androidx.lifecycle.LiveData
+import androidx.lifecycle.asLiveData
+import cn.limpu.hita.data.repository.TimetableCheckResult
+import cn.limpu.hita.data.repository.TimetableCheck
+import cn.limpu.hita.data.repository.TimetableRecovery
+import cn.limpu.hita.data.repository.AutoImportResult
 import androidx.lifecycle.Observer
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -81,8 +86,10 @@ internal class MainViewModel @Inject constructor(
     private val promptLedger = StartupPromptLedger()
     private val startup = MainStartupCoordinator(object : MainStartupSettings {
         override fun autoImportEnabled() = settings.isAutoReimportEnabled()
-        override fun lastSuccessfulImport() = settings.getLastAutoReimportTs()
-        override fun saveSuccessfulImport(time: Long) = settings.setLastAutoReimportTs(time)
+        override fun lastSuccessfulImport(session: MainSession) =
+            settings.getLastAutoReimportTs(requireNotNull(session.key), session.undergraduate)
+        override fun saveSuccessfulImport(session: MainSession, time: Long) =
+            settings.setLastAutoReimportTs(requireNotNull(session.key), session.undergraduate, time)
     }, System::currentTimeMillis)
 
     fun initialize(name: String?, index: Int) {
@@ -136,10 +143,29 @@ internal class MainViewModel @Inject constructor(
         requestNotices(host)
     }
 
+    private var pendingForegroundCheck = false
+
+    fun appBackgrounded(host: Long) {
+        if (activeHost == host) pendingForegroundCheck = true
+    }
+
+    fun foregroundReturn(host: Long) {
+        if (activeHost != host || !pendingForegroundCheck) return
+        pendingForegroundCheck = false
+        execute(startup.foregroundReturn(MainSession.from(eas.getEasToken())))
+    }
+
+    private var summarySession: MainSession? = null
+
     fun accountChanged(token: EASToken) {
+        val session = MainSession.from(token)
+        if (session != summarySession) {
+            summarySession = session
+            mutableState.value = state.value.copy(manualCheckSummary = null, autoCheckSummary = null, recovery = null)
+        }
         refreshVisibleTabs()
         refreshUser()
-        execute(startup.accountChanged(MainSession.from(token), MainTab.BLOG in state.value.navigation.visibleTabs))
+        execute(startup.accountChanged(session, MainTab.BLOG in state.value.navigation.visibleTabs))
     }
 
     /** 底部功能开关变化后立刻重算底栏。今日、时间表、更多始终保留。 */
@@ -174,17 +200,74 @@ internal class MainViewModel @Inject constructor(
         }
     )
 
+    internal val teachingOwner = timetableRepository.observeTeachingOwner().asLiveData()
+
+    private fun refreshSummary(format: Int, message: Int): String = application.getString(
+        format, java.time.LocalTime.now().format(java.time.format.DateTimeFormatter.ofPattern("HH:mm:ss")),
+        application.getString(message)
+    )
+
+    fun answerRecovery(offer: TimetableRecovery, confirm: Boolean, tableIds: Set<String>) {
+        if (state.value.recovery !== offer) return
+        mutableState.value = state.value.copy(recovery = null, manualCheckSummary = if (confirm) null else refreshSummary(
+            R.string.timetable_check_summary, R.string.timetable_recovery_cancelled
+        ))
+        if (confirm) checkTimetable(tableIds, offer)
+    }
+
+    fun checkTimetable(tableIds: Set<String>, approved: TimetableRecovery? = null) {
+        val session = MainSession.from(eas.getEasToken())
+        val scope = state.value.currentScope
+        fun notify(text: Int) {
+            if (scope != state.value.currentScope || session != MainSession.from(eas.getEasToken())) return
+            mutableState.value = state.value.copy(manualCheckSummary = refreshSummary(R.string.timetable_check_summary, text))
+            activeHost?.let { emit(it, MainEffect.Message(text), session) }
+        }
+        if (session.key == null) return notify(R.string.timetable_check_login)
+        if (approved != null && (approved.tableId !in tableIds || approved.generation != session.generation)) {
+            return notify(R.string.timetable_owner_changed)
+        }
+        if (tableIds.isEmpty()) return notify(R.string.timetable_check_scope)
+        if (state.value.timetableChecking || state.value.recovery != null) return
+        mutableState.value = state.value.copy(timetableChecking = true)
+        viewModelScope.launch {
+            try {
+                val check = TimetableCheck(tableIds, approved)
+                val result = awaitMainCallback<TimetableCheckResult> { callback ->
+                    eas.checkCurrentTimetable(check, callback)
+                }
+                if (result == TimetableCheckResult.OWNER_MISMATCH && check.offer != null &&
+                    scope == state.value.currentScope && session == MainSession.from(eas.getEasToken())) {
+                    mutableState.value = state.value.copy(recovery = check.offer, manualCheckSummary = null)
+                    return@launch
+                }
+                // 这里只比对课程，不延后下一次包含考试的自动同步。
+                notify(result.messageId())
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                notify(R.string.timetable_check_failed)
+            } finally {
+                mutableState.value = state.value.copy(timetableChecking = false)
+            }
+        }
+    }
+
     private fun execute(actions: List<MainStartupAction>) {
         actions.forEach { action ->
             when (action) {
                 is MainStartupAction.Import -> {
                     viewModelScope.launch {
+                        mutableState.value = state.value.copy(autoCheckSummary = application.getString(R.string.timetable_auto_running))
                         val result = requests.importTimetable(action.session.undergraduate)
                         // Re-read account identity even while the Activity is stopped and observes no token.
                         val token = eas.getEasToken()
-                        if (action.session != MainSession.from(token)) return@launch
+                        if (action.session != MainSession.from(token) || !startup.isCurrentImport(action)) return@launch
+                        mutableState.value = state.value.copy(
+                            autoCheckSummary = refreshSummary(R.string.timetable_auto_summary, result.summaryId())
+                        )
                         // 深圳两个来源可以各自失效，后台同步无权触发网页验证或标记整个账号。
-                        if (token.campus == EASToken.Campus.SHENZHEN) {
+                        if (action.silent || token.campus == EASToken.Campus.SHENZHEN) {
                             startup.importFinished(action, result)
                             return@launch
                         }
@@ -386,7 +469,11 @@ internal class MainViewModel @Inject constructor(
     fun setTimetableTitle(title: String, showName: Boolean) { mutableState.value = state.value.copy(timetableTitle = title, showTimetableName = showName) }
     fun setTimetableName(name: String) { mutableState.value = state.value.copy(timetableName = name, showTimetableName = true) }
     fun setScopes(options: List<DisplayScopeResolver.ScopeOption>) { mutableState.value = state.value.copy(scopeOptions = options.toList()) }
-    fun setScope(scope: DisplayScope?) { mutableState.value = state.value.copy(currentScope = scope) }
+    fun setScope(scope: DisplayScope?) {
+        if (scope != state.value.currentScope) {
+            mutableState.value = state.value.copy(currentScope = scope, manualCheckSummary = null, recovery = null)
+        }
+    }
     fun setTimetableActions(teachingVersions: Boolean, deletionHistory: Boolean) {
         mutableState.value = state.value.copy(
             showTeachingVersions = teachingVersions,
@@ -433,4 +520,28 @@ internal suspend fun <T> LiveData<T>.awaitMainValue(): T = suspendCancellableCor
         else android.os.Handler(android.os.Looper.getMainLooper()).post { removeObserver(observer) }
     }
     if (continuation.isActive) observeForever(observer)
+}
+
+internal fun AutoImportResult.summaryId(): Int = when (this) {
+    AutoImportResult.SUCCESS -> R.string.timetable_auto_completed
+    AutoImportResult.FAILED -> R.string.timetable_auto_failed
+    AutoImportResult.NOT_LOGGED_IN -> R.string.timetable_check_login
+    AutoImportResult.SKIPPED_IN_PROGRESS -> R.string.timetable_auto_skipped
+}
+
+internal fun TimetableCheckResult.messageId(): Int = when (this) {
+    TimetableCheckResult.PENDING -> R.string.timetable_check_pending
+    TimetableCheckResult.OBSERVING -> R.string.timetable_check_observing
+    TimetableCheckResult.BASELINE_CREATED -> R.string.timetable_check_baseline
+    TimetableCheckResult.NO_PENDING -> R.string.timetable_check_no_pending
+    TimetableCheckResult.NOT_DISPLAYED -> R.string.timetable_check_scope
+    TimetableCheckResult.OTHER_BATCH -> R.string.timetable_check_batch
+    TimetableCheckResult.OWNER_MISMATCH -> R.string.timetable_check_owner
+    TimetableCheckResult.OWNER_MISSING -> R.string.timetable_owner_missing
+    TimetableCheckResult.OWNER_CONFLICT -> R.string.timetable_owner_conflict
+    TimetableCheckResult.OWNER_CHANGED -> R.string.timetable_owner_changed
+    TimetableCheckResult.NOT_LOGGED_IN -> R.string.timetable_check_login
+    TimetableCheckResult.DENIED -> R.string.timetable_check_denied
+    TimetableCheckResult.BUSY -> R.string.timetable_check_busy
+    TimetableCheckResult.FAILED -> R.string.timetable_check_failed
 }

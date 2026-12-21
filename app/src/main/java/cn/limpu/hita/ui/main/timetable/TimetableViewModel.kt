@@ -17,6 +17,7 @@ import cn.limpu.hita.data.model.timetable.DisplayScope
 import cn.limpu.hita.data.repository.DisplayScopeResolver
 import cn.limpu.hita.data.repository.DisplayScopeSelector
 import cn.limpu.hita.data.repository.ResolvedDisplayScope
+import cn.limpu.hita.data.repository.TimetableCalendarTitle
 import cn.limpu.hita.data.repository.TimetableChangeStore
 import cn.limpu.hita.data.repository.TimetableChangeState
 import cn.limpu.hita.data.repository.TimetableHeldBatch
@@ -107,9 +108,12 @@ class TimetableViewModel @Inject constructor(
      */
     fun weekOptions(): List<WeekOption> {
         val start = pageStart.value ?: return emptyList()
-        val table = TimetableTargetPolicy.hitTimetable(currentResolvedScope()?.timetables.orEmpty(), start)
-            ?: return emptyList()
-        return weekOptions(mondayOf(table.startTime.time), table.endTime.time)
+        val periods = academicCalendarPeriods.value.orEmpty()
+        for (table in currentResolvedScope()?.timetables.orEmpty()) {
+            val end = TimetableCalendarTitle.displayEndMillis(table, periods)
+            if (start in table.startTime.time..end) return weekOptions(mondayOf(table.startTime.time), end)
+        }
+        return emptyList()
     }
 
     fun navigateToWeek(mondayMillis: Long) {
@@ -131,6 +135,11 @@ class TimetableViewModel @Inject constructor(
     /** 当前显示目标（独立课表或组合课表）；主课表/标题/添加事件的归属都经它。 */
     val resolvedScope: LiveData<ResolvedDisplayScope?> = scopeResolver.resolved
     val scopeReadState = scopeResolver.readState
+    // Timetable.equals 不含起止时间。同一张课表采纳跨周调课后，标题也要重新计算。
+    internal val screenScope = scopeReadState.map { state ->
+        val tables = (state as? TodayReadState.Ready)?.value?.timetables.orEmpty()
+        state to tables.map { it.startTime.time to it.endTime.time }
+    }
     internal fun currentResolvedScope(): ResolvedDisplayScope? =
         (scopeReadState.value as? TodayReadState.Ready)?.value
     private val creatingBlank = MutableLiveData(false)
@@ -160,6 +169,7 @@ class TimetableViewModel @Inject constructor(
 
     fun selectScope(scope: DisplayScope) = scopeSelector.select(scope)
 
+    internal val teachingOwner = timetableRepository.observeTeachingOwner().asLiveData()
     internal val timetableOwner = timetableRepository.observeTimetableOwner().asLiveData()
 
     internal val localCacheKey = MediatorLiveData<TimetableLocalCacheKey?>().apply {

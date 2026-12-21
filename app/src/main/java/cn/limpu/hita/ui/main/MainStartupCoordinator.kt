@@ -1,17 +1,16 @@
 package cn.limpu.hita.ui.main
 
 import cn.limpu.hita.data.model.eas.EASToken
+import cn.limpu.hita.data.model.eas.EasQueryScope
 import cn.limpu.hita.data.repository.AutoImportResult
 
 /** Immutable identity: cookie refreshes keep the attempt, logout/account changes invalidate it. */
 internal data class MainSession(val key: String?, val generation: Long, val undergraduate: Boolean) {
     companion object {
         fun from(token: EASToken): MainSession {
-            val account = token.username?.takeIf(String::isNotBlank)
-                ?: token.stuId?.takeIf(String::isNotBlank)
-                ?: token.id?.takeIf(String::isNotBlank) ?: "authenticated"
+            val account = EasQueryScope.termCacheOwnerKey(token)
             return MainSession(
-                if (token.isLogin()) "${token.campus.name}:$account" else null,
+                if (token.isLogin()) account else null,
                 token.sessionGeneration,
                 token.stutype == EASToken.TYPE.UNDERGRAD,
             )
@@ -21,12 +20,12 @@ internal data class MainSession(val key: String?, val generation: Long, val unde
 
 internal interface MainStartupSettings {
     fun autoImportEnabled(): Boolean
-    fun lastSuccessfulImport(): Long
-    fun saveSuccessfulImport(time: Long)
+    fun lastSuccessfulImport(session: MainSession): Long
+    fun saveSuccessfulImport(session: MainSession, time: Long)
 }
 
 internal sealed interface MainStartupAction {
-    data class Import(val session: MainSession, val sequence: Long) : MainStartupAction
+    data class Import(val session: MainSession, val sequence: Long, val silent: Boolean = false) : MainStartupAction
     data object SyncBlog : MainStartupAction
     data class CheckUpdate(val versionCode: Long) : MainStartupAction
 }
@@ -38,6 +37,8 @@ internal class MainStartupCoordinator(
 ) {
     private var session = MainSession(null, 0, true)
     private var attempted = false
+    private var lastFailure: Long? = null
+    private var blockedByAuth = false
     private var importAfterRelogin = false
     private var importSequence = 0L
     private var activeImport: MainStartupAction.Import? = null
@@ -52,11 +53,15 @@ internal class MainStartupCoordinator(
     fun accountChanged(next: MainSession, showsBlogTab: Boolean): List<MainStartupAction> {
         if (closed) return emptyList()
         if (next.key == null) importAfterRelogin = false
-        if (next.key != session.key) {
+        if (next.key != session.key || next.undergraduate != session.undergraduate) {
             attempted = false
+            lastFailure = null
+            blockedByAuth = false
             expiredPromptShown = false
         }
-        if (next.key != session.key || next.generation != session.generation) activeImport = null
+        // 其他教务页完成同账号登录时，主界面只收到新会话，不会收到登录页的回调。
+        if (next.generation != session.generation) blockedByAuth = false
+        if (next != session) activeImport = null
         session = next
         if (!blogVisible && showsBlogTab) blogAttempted = false
         blogVisible = showsBlogTab
@@ -78,22 +83,27 @@ internal class MainStartupCoordinator(
         return actions
     }
 
-    // 首页只在本账号首次满足条件时尝试一次。切窗、Cookie 轮换和停留都不重启同步。
-    private fun recentlyImported(): Boolean {
-        val last = settings.lastSuccessfulImport()
-        return last > 0 && now() - last in 0L until 10 * 60 * 1000L
+    // 只接受真实的应用回前台事件。普通 Activity 重开及 Cookie 通知不解除首次检查限制。
+    fun foregroundReturn(current: MainSession): List<MainStartupAction> {
+        if (closed || session != current || blockedByAuth) return emptyList()
+        return listOfNotNull(nextImport(silent = true))
+    }
+
+    private fun nextImport(silent: Boolean): MainStartupAction.Import? {
+        if (activeImport != null || !settings.autoImportEnabled() || session.key == null) return null
+        if (attempted && !silent) return null
+        attempted = true
+        if (!importAfterRelogin) {
+            val last = settings.lastSuccessfulImport(session)
+            if (last > 0 && now() - last in 0L until 30 * 60 * 1000L) return null
+            if (lastFailure?.let { now() - it in 0L until 10 * 60 * 1000L } == true) return null
+        }
+        importAfterRelogin = false
+        return MainStartupAction.Import(session, ++importSequence, silent).also { activeImport = it }
     }
 
     private fun initialActions(): List<MainStartupAction> = buildList {
-        if (settings.autoImportEnabled() && session.key != null && !attempted &&
-            (importAfterRelogin || !recentlyImported())
-        ) {
-            importAfterRelogin = false
-            attempted = true
-            val request = MainStartupAction.Import(session, ++importSequence)
-            activeImport = request
-            add(request)
-        }
+        nextImport(silent = false)?.let { add(it) }
         if (blogVisible && !blogAttempted) {
             blogAttempted = true
             add(MainStartupAction.SyncBlog)
@@ -108,8 +118,8 @@ internal class MainStartupCoordinator(
      * once a host can actually launch it, so a stopped Activity cannot swallow the one chance.
      */
     fun silentRenewalNeeded(request: MainStartupAction.Import, result: AutoImportResult): Boolean {
-        if (closed || request != activeImport || request.session != session) return false
-        if (result != AutoImportResult.NOT_LOGGED_IN || silentRenewalOffered) return false
+        if (!isCurrentImport(request)) return false
+        if (request.silent || result != AutoImportResult.NOT_LOGGED_IN || silentRenewalOffered) return false
         return true
     }
 
@@ -118,12 +128,23 @@ internal class MainStartupCoordinator(
         silentRenewalOffered = true
     }
 
+    fun isCurrentImport(request: MainStartupAction.Import) =
+        !closed && request == activeImport && request.session == session
+
     /** Returns true exactly once when the current session needs a relogin prompt. */
     fun importFinished(request: MainStartupAction.Import, result: AutoImportResult): Boolean {
-        if (closed || request != activeImport || request.session != session) return false
+        if (!isCurrentImport(request)) return false
         activeImport = null
-        if (result == AutoImportResult.SUCCESS) settings.saveSuccessfulImport(now())
-        if (result != AutoImportResult.NOT_LOGGED_IN || expiredPromptShown) return false
+        when (result) {
+            AutoImportResult.SUCCESS -> {
+                lastFailure = null
+                settings.saveSuccessfulImport(session, now())
+            }
+            AutoImportResult.FAILED -> lastFailure = now()
+            AutoImportResult.NOT_LOGGED_IN -> blockedByAuth = true
+            AutoImportResult.SKIPPED_IN_PROGRESS -> Unit
+        }
+        if (request.silent || result != AutoImportResult.NOT_LOGGED_IN || expiredPromptShown) return false
         expiredPromptShown = true
         return true
     }
@@ -134,6 +155,8 @@ internal class MainStartupCoordinator(
      */
     fun reloginSucceeded() {
         importAfterRelogin = true
+        blockedByAuth = false
+        lastFailure = null
         expiredPromptShown = false
         attempted = false
         activeImport = null

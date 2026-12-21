@@ -5,6 +5,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import cn.limpu.hita.data.model.timetable.DisplayScope
 import cn.limpu.hita.data.repository.DisplayScopeResolver
+import cn.limpu.hita.data.repository.TimetableRecovery
 
 internal data class MainUiState(
     val navigation: MainNavigationState = MainNavigationState.restore(MainTab.visibleFor(null)),
@@ -19,6 +20,11 @@ internal data class MainUiState(
     val scopeOptions: List<DisplayScopeResolver.ScopeOption> = emptyList(),
     val currentScope: DisplayScope? = null,
     val blogDotVisible: Boolean = false,
+    val timetableDotVisible: Boolean = false,
+    val timetableChecking: Boolean = false,
+    val recovery: TimetableRecovery? = null,
+    val manualCheckSummary: String? = null,
+    val autoCheckSummary: String? = null,
     val showTeachingVersions: Boolean = false,
     val showDeletionHistory: Boolean = false,
     val noticeEntryVisible: Boolean = false,
@@ -51,6 +57,8 @@ internal data class MainActions(
     val timetableSetting: () -> Unit,
     val timetableSocial: () -> Unit,
     val openHomeworkActions: () -> Unit,
+    val checkTimetable: () -> Unit,
+    val answerRecovery: (TimetableRecovery, Boolean) -> Unit,
     val timetableHistory: () -> Unit = {},
     val timetableVersions: () -> Unit = {},
     val notices: () -> Unit = {},

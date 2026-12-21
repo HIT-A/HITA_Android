@@ -8,10 +8,25 @@ import cn.limpu.hita.data.source.web.eas.AcademicCalendarPeriod
 import cn.limpu.hita.data.source.web.eas.PublicAcademicCalendarParser
 import com.google.gson.Gson
 import org.jsoup.Jsoup
+import org.jsoup.nodes.Document
 import java.net.URI
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Inject
 import javax.inject.Singleton
+
+// 深圳官网的 HTTPS 首页仍可能给出 HTTP 校历地址。只升级同站链接，不发起明文请求。
+internal fun shenzhenCalendarUrl(home: Document): String? =
+    home.select("a[href]").asSequence().filter { it.text().trim() == "校历周历" }
+        .mapNotNull { link ->
+            // 先校验原始地址，避免 absUrl 归一化时丢失用户信息等字段。
+            val uri = runCatching { URI(link.baseUri()).resolve(link.attr("href").trim()) }
+                .getOrNull() ?: return@mapNotNull null
+            if (!uri.host.equals("www.hitsz.edu.cn", ignoreCase = true) ||
+                uri.userInfo != null || uri.port != -1 ||
+                uri.scheme?.lowercase() !in setOf("http", "https") || uri.rawPath.isNullOrBlank()
+            ) return@mapNotNull null
+            "https://www.hitsz.edu.cn" + uri.rawPath + (uri.rawQuery?.let { "?$it" } ?: "")
+        }.firstOrNull()
 
 /** Official calendars are cached separately by campus; a missing source never borrows another campus. */
 @Singleton
@@ -72,10 +87,9 @@ class AcademicCalendarRepository @Inject constructor(application: Application) {
 
     private fun fetchShenzhen(): List<AcademicCalendarPeriod> = runCatching {
         val home = Jsoup.connect("https://www.hitsz.edu.cn/").timeout(10_000).maxBodySize(1_000_000).get()
-        val url = home.select("a[href]").firstOrNull { it.text().trim() == "校历周历" }?.absUrl("href")
-        if (url != null && URI(url).host == "www.hitsz.edu.cn" && URI(url).scheme == "https") {
-            PublicAcademicCalendarParser.parseShenzhen(Jsoup.connect(url).timeout(10_000).maxBodySize(1_000_000).get().outerHtml())
-        } else emptyList()
+        val url = shenzhenCalendarUrl(home) ?: return@runCatching emptyList()
+        val page = Jsoup.connect(url).followRedirects(false).timeout(10_000).maxBodySize(1_000_000).get()
+        PublicAcademicCalendarParser.parseShenzhen(page.outerHtml())
     }.getOrDefault(emptyList())
 
     private fun fetchWeihai(): List<AcademicCalendarPeriod> = runCatching {

@@ -88,7 +88,8 @@ internal fun TimetableRoute(
     val today = rememberTimetableDay()
     val thisMonday = mondayOf(today.toInstant().toEpochMilli())
     LaunchedEffect(thisMonday) { viewModel.refreshCurrentWeek(thisMonday) }
-    val scopeReadState by viewModel.scopeReadState.observeAsState(TodayReadState.Loading)
+    val screenScope by viewModel.screenScope.observeAsState()
+    val scopeReadState = screenScope?.first ?: TodayReadState.Loading
     val resolvedScope = (scopeReadState as? TodayReadState.Ready)?.value
     val creatingBlank by viewModel.creatingBlankTimetable.observeAsState(false)
     val calendarPeriods by viewModel.academicCalendarPeriods.observeAsState(emptyList())
@@ -114,7 +115,7 @@ internal fun TimetableRoute(
     }
     val windowStyle by viewModel.timetableStyleLiveData.observeAsState()
 
-    LaunchedEffect(currentPageStart, resolvedScope, calendarPeriods) {
+    LaunchedEffect(currentPageStart, screenScope, calendarPeriods) {
         onTitleState(buildTitleState(context, currentPageStart, resolvedScope, calendarPeriods))
     }
     if (resolvedScope == null) {
@@ -157,16 +158,9 @@ internal fun TimetableRoute(
     val showTodayFab = todayColumn(currentPageStart, today) == null
 
     val allChangeState by viewModel.changeStateLiveData.observeAsState()
-    val sourceOwner by viewModel.timetableOwner.observeAsState()
+    val sourceOwner by viewModel.teachingOwner.observeAsState()
     val scopeIds = resolvedScope?.timetableIds.orEmpty()
-    val changeState = allChangeState?.copy(
-        pendingUpdates = allChangeState?.pendingUpdates.orEmpty().filter {
-            it.timetableId in scopeIds && it.ownerKey == sourceOwner
-        },
-        decisions = emptyList(), // Legacy decisions have no account identity; refresh must revalidate them.
-        heldBatch = allChangeState?.heldBatch?.takeIf { it.timetableId in scopeIds && it.ownerKey == sourceOwner },
-        info = null,
-    )
+    val changeState = allChangeState?.forDisplay(sourceOwner, scopeIds)
     val batchState by viewModel.batches.state.collectAsState()
     // Capture the rendered form's identity, not the delegated State's value at callback time.
     val batchSession = batchState.session

@@ -66,6 +66,19 @@ data class TimetableChangeState(
         get() = pendingUpdates.sumOf { it.rows.size } +
             decisions.size + if (heldBatch != null) 1 else 0
 
+    // 底栏提醒和课表弹窗必须使用同一组可见记录，不展示旧版缺失归属的决策。
+    internal fun forDisplay(owner: String?, tableIds: List<String>): TimetableChangeState =
+        copy(
+            pendingUpdates = pendingUpdates.filter {
+                !owner.isNullOrBlank() && it.ownerKey == owner && it.timetableId in tableIds
+            },
+            heldBatch = heldBatch?.takeIf {
+                !owner.isNullOrBlank() && it.ownerKey == owner && it.timetableId in tableIds
+            },
+            decisions = emptyList(),
+            info = null,
+        )
+
     // 每次刷新都有新 revision。按实际内容去重，部分处理后不重弹剩余项。
     internal fun promptKeys(occurrencesOnly: Boolean = false): Set<String> = buildSet {
         pendingUpdates.forEach { update ->
@@ -312,6 +325,16 @@ class TimetableChangeStore @Inject constructor(application: Application) {
             val next = state.pendingUpdates.filterNot { it.timetableId == table && (it.ownerKey == owner || it.ownerKey.isNullOrBlank()) } + updates
             if (next == state.pendingUpdates) state else state.copy(pendingUpdates = next,
                 pendingRevision = maxOf(System.currentTimeMillis(), state.pendingRevision + 1))
+        }
+    }
+
+    internal fun discardReplacedSource(owner: String, table: String) = synchronized(lock) {
+        val next = cached.pendingUpdates.filterNot { it.timetableId == table && it.ownerKey == owner }
+        val held = cached.heldBatch?.takeUnless { it.timetableId == table && it.ownerKey == owner }
+        val removed = next.size != cached.pendingUpdates.size
+        if (removed || held != cached.heldBatch) {
+            mutate { it.copy(pendingUpdates = next, heldBatch = held,
+                pendingRevision = if (removed) maxOf(System.currentTimeMillis(), it.pendingRevision + 1) else it.pendingRevision) }
         }
     }
 

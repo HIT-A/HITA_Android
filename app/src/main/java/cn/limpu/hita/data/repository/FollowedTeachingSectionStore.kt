@@ -10,8 +10,7 @@ import cn.limpu.hita.data.model.eas.TermItem
 import cn.limpu.hita.data.model.timetable.TimeInDay
 import cn.limpu.hita.data.model.timetable.TimePeriodInDay
 import com.google.gson.Gson
-import java.nio.charset.StandardCharsets
-import java.security.MessageDigest
+import cn.limpu.hita.data.source.preference.teachingKey
 
 data class FollowedTeachingSectionSnapshot(
     val id: String,
@@ -148,16 +147,6 @@ internal class FollowedTeachingSectionStore(context: Context) {
         private const val PREFERENCES = "followed_teaching_sections"
         private const val KEY_PAYLOAD = "payload_v1"
 
-        fun ownerKey(token: EASToken): String {
-            val identity = listOf(
-                token.campus.name,
-                token.stuId.orEmpty(),
-                token.username.orEmpty(),
-                token.id.orEmpty()
-            ).joinToString("::")
-            val bytes = MessageDigest.getInstance("SHA-256")
-                .digest(identity.toByteArray(StandardCharsets.UTF_8))
-            return bytes.take(12).joinToString("") { "%02x".format(it) }
-        }
+        fun ownerKey(token: EASToken): String = teachingKey(token)
     }
 }
