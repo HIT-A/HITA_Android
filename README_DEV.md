@@ -43,6 +43,42 @@ app 通过项目依赖使用 timetable-core 产出的 JAR；分享协议与比�
 - **课表与课程资料智能体**：`TimetableAgentEngine` / `SubjectReadmeAgentEngine` 实现 `AgentEngine`，工具实现泛型 `AgentTool<I, O>`，由 `AgentToolRegistry` 注册；`AgentOrchestrator` 将调用委托给引擎，`AgentToolExecutor` 处理超时、重试和结果回调。这套接口与聊天用 `ReActTool` 不同。
 - **数据来源**：课表等本地能力使用 Android 数据层，教务查询使用 `EASRepository`；课程资源使用 `PrServerClient`，搜索、RAG 和网页抓取使用 `AgentBackendClient`。聊天入口当前未启用后端 ReAct 循环。
 
+## 本地模拟教务（MockJW）
+
+### 离线回放
+
+在 Android 仓库根目录执行以下命令即可测试深圳本科课表的变更比对，无需账号、设备或模拟服务。Windows 使用 `gradlew.bat`。
+
+```bash
+./gradlew :app:testDebugUnitTest --tests '*MockJwReplayTest' --max-workers=2 --no-parallel
+```
+
+[回放用例](app/src/test/java/cn/limpu/hita/data/repository/MockJwReplayTest.kt)读取[合成学期快照](app/src/test/resources/mock_jw/term.json)，检查第 17 周周三调至周五、跨周换教室、换教师、部分采纳、课程暂时消失和全量替换后再应用旧提醒。用例直接推进模拟时间。旧提醒由测试显式构造，仅验证不会覆盖新课程。更新快照时对照独立 MockJW 仓库的 `fixtures/term.json`，仅提交虚构数据。
+
+### 可选设备联调
+
+[Android 联调用例](app/src/androidTest/java/cn/limpu/hita/data/repository/MockJwLoopbackTest.kt)默认跳过。只有显式传入 `mockJw=true` 才会用测试身份访问本机模拟服务。测试调用深圳本科的解析、导入、刷新和确认逻辑，在隔离的内存数据库中检查结果，不操作正式版或自动点击界面。
+
+1. 在团队维护的独立 MockJW 仓库根目录运行 `python -B server.py --port 18765`，保持终端开启。确认地址为 `http://127.0.0.1:18765/`。服务支持固定场景路径 `/case/<场景>/...`，运行时无需切换网页按钮。
+2. 只连接一台专用 Android 测试设备。Gradle 会安装测试组件，避免使用存有日常诊断数据的设备。确认 ADB 可用，在 Android 仓库根目录另开 PowerShell 运行以下命令。
+
+```powershell
+$rules = adb reverse --list
+if ($LASTEXITCODE -ne 0 -or $rules -match 'tcp:18765\s') { throw "请检查设备和已有的 18765 转发" }
+adb reverse tcp:18765 tcp:18765
+if ($LASTEXITCODE -ne 0) { throw "未能建立测试转发" }
+try {
+    .\gradlew.bat :app:connectedDebugAndroidTest --max-workers=2 --no-parallel `
+        "-Pandroid.testInstrumentationRunnerArguments.class=cn.limpu.hita.data.repository.MockJwLoopbackTest" `
+        "-Pandroid.testInstrumentationRunnerArguments.mockJw=true"
+    if ($LASTEXITCODE -ne 0) { throw "联调执行失败" }
+} finally {
+    adb reverse --remove tcp:18765
+}
+```
+
+3. 在 `app/build/reports/androidTests/connected/` 检查该用例实际执行 1 项、跳过 0 项、失败 0 项。预期首次导入 7 个课次，接口拒绝或数据残缺时保留原表，同时调课、换教室和更换教师时出现 6 条待确认记录，采纳后再次检查无待确认记录。普通 CI 的跳过结果不能代替设备联调。
+
 ## 构建
 
 ```bash
