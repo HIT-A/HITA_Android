@@ -87,6 +87,16 @@ object CampusDefaultSchedule {
             EASToken.Campus.SHENZHEN -> copy(SHENZHEN_UNDERGRADUATE)
         }
 
+    /** 仅补齐逐节匹配的默认作息。自定义钟点及扩展节次原样保留。 */
+    internal fun completeDefaultPrefix(
+        campus: EASToken.Campus,
+        current: List<TimePeriodInDay>,
+    ): MutableList<TimePeriodInDay>? {
+        if (current.size !in 1..11) return null
+        val defaults = undergraduate(campus)
+        return defaults.takeIf { current == it.subList(0, current.size) }
+    }
+
     /**
      * 无明确校区但已知当前上下文时的兜底：直接返回该校区本科生作息。
      *

@@ -53,7 +53,7 @@ class HApplication : Application() {
                     try {
                         cn.limpu.hita.data.repository.TimetableScheduleStructureMigration.run(
                             this@HApplication,
-                            database.timetableDao()
+                            database
                         )
                     } catch (e: Exception) {
                         LogUtils.e("Timetable schedule structure migration failed", e)

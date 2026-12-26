@@ -15,6 +15,7 @@ import cn.limpu.hita.data.source.dao.TimetableDao
 import cn.limpu.hita.data.source.dao.TimetableGroupDao
 import cn.limpu.hita.data.source.preference.EasPreferenceSource
 import cn.limpu.hita.data.source.preference.TimetablePreferenceSource
+import cn.limpu.hita.data.source.web.eas.CampusDefaultSchedule
 import cn.limpu.hita.utils.ColorTools
 import cn.limpu.hita.utils.CourseCodeUtils
 import cn.limpu.hita.utils.CourseNameUtils
@@ -217,6 +218,7 @@ internal class EASTimetableImportRepository(
                                         term, snapshotOwnerKey, timetable, data.pendingSubjects, data.events,
                                         data.maxTs, data.timetableCode, buildTimetableName(term, session.campus),
                                         startDate.timeInMillis, data.schedule, data.isNewTimetable, checkRequest,
+                                        session.campus.takeIf { session.studentType == EASToken.TYPE.UNDERGRAD },
                                     )
                                     // 若另一张表已有整批变更，本轮比对未完成，不提交暂存的来源选择。
                                     if (checkRequest?.result == TimetableCheckResult.OTHER_BATCH) throw AmbiguousSourceOwner()
@@ -415,7 +417,10 @@ internal class EASTimetableImportRepository(
         val maxPeriod = courseItems.maxOfOrNull { item ->
             (item.begin + item.last - 1).coerceAtLeast(item.begin)
         } ?: 0
-        val safeSchedule = buildSafeSchedule(schedule, maxPeriod)
+        val complete = if (easToken.stutype == EASToken.TYPE.UNDERGRAD) {
+            CampusDefaultSchedule.completeDefaultPrefix(easToken.campus, schedule)
+        } else null
+        val safeSchedule = buildSafeSchedule(complete ?: schedule, maxPeriod)
         LogUtils.d(
             "import: processing term=${term.getCode()} campus=${easToken.campus} code=$timetableCode courseCount=${courseItems.size} maxPeriod=$maxPeriod schedule=${describeSchedule(safeSchedule)}"
         )
@@ -648,6 +653,7 @@ internal class EASTimetableImportRepository(
         schedule: List<TimePeriodInDay>,
         isNewTimetable: Boolean,
         checkRequest: TimetableCheck?,
+        undergraduateCampus: EASToken.Campus?,
     ) = timetableMutationLock.exclusive {
         val existingSourceState = SourceTimetableStore(database).state(snapshotOwnerKey, timetable.id)
         val localEvents = eventItemDao.versionClasses(timetable.id).filter { it.isTeachingCourse() }
@@ -757,6 +763,14 @@ internal class EASTimetableImportRepository(
         val pending = sourceEvaluation.updates
         timetableChangeStore.recordPendingUpdatesForTable(pending, snapshotOwnerKey, timetable.id)
         if (checkRequest != null) {
+            // 只在已核验归属、完整比对成功后补齐旧表。即使没有课程变动也要能选晚课。
+            if (existingSourceState != null && undergraduateCampus != null && timetable.code == timetableCode) {
+                val full = CampusDefaultSchedule.completeDefaultPrefix(undergraduateCampus, timetable.scheduleStructure)
+                if (full != null && schedule == full) {
+                    timetable.scheduleStructure = full
+                    timetableDao.saveTimetableSync(timetable)
+                }
+            }
             checkRequest.compared(existingSourceState != null, pending.isNotEmpty(), sourceEvaluation.state.missing.isNotEmpty())
             return
         }
