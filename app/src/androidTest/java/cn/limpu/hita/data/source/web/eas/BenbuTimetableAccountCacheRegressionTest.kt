@@ -16,7 +16,7 @@ class BenbuTimetableAccountCacheRegressionTest : TimetableRemoteContractHarness(
             } else defaultResponse(request)
         }
         val source = legacySource(EASToken.Campus.BENBU)
-        assertEquals(2, success(awaitLegacy { source.getScheduleStructure(term, true, token(owner = "student-a")) }).size)
+        assertEquals(12, success(awaitLegacy { source.getScheduleStructure(term, true, token(owner = "student-a")) }).size)
         val courses = success(awaitLegacy { source.getTimetableOfTerm(term, token(owner = "student-b")) })
 
         assertEquals("Schedule cache must not cross accounts", "乙课程", courses.single().name)

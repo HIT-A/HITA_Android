@@ -187,7 +187,7 @@ internal fun TimetableRoute(
                     if (cachedWeek == null) cachedWeek = localWeeks?.week(date, today.zone)
                 }
                 val events = cachedWeek?.events.orEmpty()
-                val schedule = remember(resolvedScope.timetables, date) {
+                val schedule = remember(screenScope, date) {
                     TimetableTargetPolicy.scheduleTimetable(resolvedScope.timetables, date)?.scheduleStructure
                         ?: Timetable().scheduleStructure
                 }

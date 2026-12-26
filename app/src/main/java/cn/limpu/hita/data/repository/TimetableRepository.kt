@@ -39,6 +39,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.CancellationException
 import cn.limpu.hita.data.source.preference.EasPreferenceSource
+import cn.limpu.hita.data.source.preference.TimetablePreferenceSource
 import cn.limpu.hita.data.model.timetable.WEEK_MILLS
 import cn.limpu.hita.utils.TimeTools
 import cn.limpu.hita.utils.ColorTools
@@ -1144,6 +1145,12 @@ class TimetableRepository @Inject internal constructor(
             }
         }
         val newTable = Timetable()
+        val token = easPreferenceSource.getEasToken()
+        // 登录本科账号后新建空表也使用本校完整作息，已保存的个人时间优先。
+        if (token.isLogin() && token.stutype == EASToken.TYPE.UNDERGRAD) {
+            newTable.scheduleStructure = TimetablePreferenceSource(application, easPreferenceSource)
+                .getSchedule(isUndergraduate = true)
+        }
         val c = TimeTools.getMonday(System.currentTimeMillis())
         newTable.startTime.time = c.timeInMillis
         // 空表代表一个学期，不是一周：只写一周会让今日显示「第1周」而时间表显示

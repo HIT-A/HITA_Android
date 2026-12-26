@@ -3,9 +3,8 @@ package cn.limpu.hita.data.repository
 import android.content.Context
 import cn.limpu.hita.data.model.eas.EASToken
 import cn.limpu.hita.data.model.timetable.TimePeriodInDay
-import cn.limpu.hita.data.source.dao.TimetableDao
+import cn.limpu.hita.data.AppDatabase
 import cn.limpu.hita.data.source.web.eas.CampusDefaultSchedule
-import cn.limpu.hita.utils.LogUtils
 
 /**
  * 一次性迁移：修正**已导入**课表中残留的作废旧作息结构。
@@ -18,7 +17,7 @@ import cn.limpu.hita.utils.LogUtils
  * - 只有整份结构与某个已知旧特征**逐节匹配**时才替换；
  * - 未命中一律不动，避免误伤用户手动编辑过的作息；
  * - 研究生作息不在迁移范围（其常量本次未改动）；
- * - **深圳校区一律不迁移**：深圳真实作息第 1 节即 08:30 起，与“作废版”特征撞车，
+ * - **深圳校区跳过旧作息替换**：深圳真实作息第 1 节即 08:30 起，与“作废版”特征撞车，
  *   若纳入会被误改成本部/威海时间（这正是上一轮回归的成因）。
  *
  * 另有 `resolveShenzhenRepair` 补救：上一轮错误迁移已把部分深圳用户作息改成本部/威海版本，
@@ -27,6 +26,8 @@ import cn.limpu.hita.utils.LogUtils
 object TimetableScheduleStructureMigration {
 
     private const val SP_NAME = "timetable_structure_migration"
+    private const val KEY_FULL_DAY = "undergraduate_full_day_v1_done"
+    private val termCode = Regex("""(BENBU|WEIHAI|SHENZHEN):\d{4}-\d{4}-?\d+""")
     private const val KEY_DONE = "obsolete_structure_v1_done"
     private const val KEY_SHENZHEN_REPAIR_DONE = "shenzhen_repair_v1_done"
 
@@ -136,57 +137,41 @@ object TimetableScheduleStructureMigration {
      *
      * 注意：本方法做磁盘 IO，必须在后台线程调用。
      */
-    fun run(context: Context, timetableDao: TimetableDao) {
+    fun run(context: Context, database: AppDatabase) {
         val preference = context.getSharedPreferences(SP_NAME, Context.MODE_PRIVATE)
         val migrationDone = preference.getBoolean(KEY_DONE, false)
         val repairDone = preference.getBoolean(KEY_SHENZHEN_REPAIR_DONE, false)
-        if (migrationDone && repairDone) return
+        val fullDayDone = preference.getBoolean(KEY_FULL_DAY, false)
+        if (migrationDone && repairDone && fullDayDone) return
 
-        val timetables = try {
-            timetableDao.getTimetablesSync()
-        } catch (e: Exception) {
-            LogUtils.e("TimetableScheduleStructureMigration: failed to read timetables", e)
-            return
-        }
-
-        var migrated = 0
-        var repaired = 0
-        for (timetable in timetables) {
-            val current = timetable.scheduleStructure
-            // 补救优先：先看是否需要把深圳记录改回深圳表。
-            var target: List<TimePeriodInDay>? = null
-            if (!repairDone) {
-                target = resolveShenzhenRepair(current, timetable.code)
-            }
-            if (target == null && !migrationDone) {
-                target = resolveTargetSchedule(current, timetable.code)
-            }
-            if (target == null) continue
-
-            try {
-                timetable.scheduleStructure = target.toMutableList()
-                timetableDao.saveTimetableSync(timetable)
-                if (campusOf(timetable.code) == EASToken.Campus.SHENZHEN) repaired++ else migrated++
-                LogUtils.d(
-                    "TimetableScheduleStructureMigration: migrated timetable id=${timetable.id} " +
-                        "code=${timetable.code}"
-                )
-            } catch (e: Exception) {
-                LogUtils.e(
-                    "TimetableScheduleStructureMigration: failed for id=${timetable.id}",
-                    e
-                )
+        // 在同一事务内读取和回写，避免覆盖并发修改。失败时不记完成，留待下次启动重试。
+        val dao = database.timetableDao()
+        database.runInTransaction {
+            for (table in dao.getTimetablesSync()) {
+                val current = table.scheduleStructure
+                var target = if (repairDone) null else resolveShenzhenRepair(current, table.code)
+                if (target == null && !migrationDone) target = resolveTargetSchedule(current, table.code)
+                if (target == null && !fullDayDone) target = completeImportedSchedule(current, table.code)
+                if (target == null) continue
+                table.scheduleStructure = target
+                dao.saveTimetableSync(table)
             }
         }
-
-        // 即使本轮没有命中，也打标记：避免每次启动都全表扫描。
         preference.edit()
             .putBoolean(KEY_DONE, true)
             .putBoolean(KEY_SHENZHEN_REPAIR_DONE, true)
+            .putBoolean(KEY_FULL_DAY, true)
             .apply()
-        LogUtils.d(
-            "TimetableScheduleStructureMigration: done, migrated=$migrated " +
-                "repaired=$repaired total=${timetables.size}"
-        )
+    }
+
+    private fun completeImportedSchedule(
+        current: List<TimePeriodInDay>,
+        code: String?,
+    ): List<TimePeriodInDay>? {
+        if (code == null || !termCode.matches(code)) return null
+        val campus = campusOf(code) ?: return null
+        // 本部本研共用前缀和前四节，无法区分的短表等本人用本科身份检查更新。
+        if (campus == EASToken.Campus.BENBU && current.size <= 4) return null
+        return CampusDefaultSchedule.completeDefaultPrefix(campus, current)
     }
 }

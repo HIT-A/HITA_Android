@@ -325,8 +325,10 @@ abstract class AbstractEASWebSource(
             try {
                 val courses = loadCoursesForSchedule(selected, token, account) { context.ensureActive() }
                 context.ensureActive()
-                val maxPeriod = courses.maxOfOrNull { it.begin + it.last - 1 } ?: 0
                 val schedule = defaultScheduleStructure(undergraduate)
+                // 本科的空节次也可选课、调课。保留上面的预取和取消检查，本部会复用课程缓存。
+                if (undergraduate) return@withContext DataState(schedule, DataState.STATE.SUCCESS)
+                val maxPeriod = courses.maxOfOrNull { it.begin + it.last - 1 } ?: 0
                 DataState(if (maxPeriod in 1 until schedule.size) schedule.take(maxPeriod).toMutableList() else schedule, DataState.STATE.SUCCESS)
             } catch (cancelled: CancellationException) {
                 throw cancelled

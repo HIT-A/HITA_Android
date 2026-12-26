@@ -80,6 +80,11 @@ class MockJwUndergraduateSyncTest {
     }
 
     private fun eveningPeriodSelection(campus: Campus) = replayUndergraduate(campus) {
+        // 初次导入最晚到第 8 节。即便没有晚课，也应能直接选到第 12 节。
+        val initial = f.tables().single()
+        assertEquals(CampusDefaultSchedule.undergraduate(campus), initial.scheduleStructure)
+        assertEquals(12, initial.scheduleStructure.size)
+        assertTrue(f.events().first().subjectEditCopy().applyPeriodTime(initial, 5, 11, 12))
         checkSync("moved", TimetableCheckResult.PENDING)
         decide(adopt = true)
         checkSync("moved", TimetableCheckResult.NO_PENDING)
@@ -97,9 +102,25 @@ class MockJwUndergraduateSyncTest {
         val evening = f.events().single { it.place == "A212" && it.fromNumber == 9 }
         val editable = evening.subjectEditCopy().applyPeriodTime(table, 5, 9, 10)
         val evidence = "$campus periods=${schedule.size}, 18:50 hit=$hit, editable=$editable"
+        assertEquals(evidence, expected, schedule)
         assertEquals(evidence, expected[8], hit)
         assertEquals(evidence, expected[9], schedule.getOrNull(9))
         assertTrue(evidence, editable)
+    }
+
+    @Test fun harbinShortMorningTableNeedsVerifiedUndergraduateRefresh() = replayUndergraduate(Campus.BENBU) {
+        val original = stored()
+        val dao = f.database.timetableDao()
+        val table = f.tables().single()
+        table.scheduleStructure = table.scheduleStructure.take(4)
+        dao.saveTimetableSync(table)
+        TimetableScheduleStructureMigration.run(f.application, f.database)
+        assertEquals(4, f.tables().single().scheduleStructure.size)
+        checkSync("unavailable", TimetableCheckResult.FAILED)
+        assertEquals(4, f.tables().single().scheduleStructure.size)
+        checkSync("before", TimetableCheckResult.NO_PENDING)
+        assertEquals(CampusDefaultSchedule.undergraduate(Campus.BENBU), f.tables().single().scheduleStructure)
+        assertEquals(original, stored())
     }
 
     private fun acceptMove(campus: Campus) = replayUndergraduate(campus) {
@@ -164,6 +185,7 @@ class MockJwUndergraduateSyncTest {
         for (scenario in listOf("terms403", "week403", "unavailable", "broken", "empty")) {
             checkSync(scenario, if (scenario.endsWith("403")) denied else TimetableCheckResult.FAILED)
             assertEquals(scenario, original, stored())
+            assertEquals(scenario, 12, f.tables().single().scheduleStructure.size)
             assertEquals(scenario, 0, f.changes.currentState().pendingCount)
         }
         checkSync("missing", TimetableCheckResult.OBSERVING)
