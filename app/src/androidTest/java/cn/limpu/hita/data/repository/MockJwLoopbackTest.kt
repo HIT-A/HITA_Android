@@ -1,72 +1,30 @@
 package cn.limpu.hita.data.repository
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import androidx.test.platform.app.InstrumentationRegistry
-import cn.limpu.hita.data.model.eas.CourseItem
-import cn.limpu.hita.data.model.eas.EASToken
-import cn.limpu.hita.data.source.web.eas.EASWebSource
+import cn.limpu.hita.data.model.eas.EASToken.Campus
 import cn.limpu.hita.ui.main.timetable.TimetableChangeReview
-import com.limpu.component.data.DataState
-import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withTimeout
 import org.junit.Assert.*
-import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 
-/** Explicit opt-in only. See README_DEV.md. Never read an account from the app. */
 @RunWith(AndroidJUnit4::class)
-class MockJwLoopbackTest {
+class MockJwHarbinLoopbackTest : MockJwLoopbackTest() {
+    override val campus = Campus.BENBU
+}
+
+@RunWith(AndroidJUnit4::class)
+class MockJwWeihaiLoopbackTest : MockJwLoopbackTest() {
+    override val campus = Campus.WEIHAI
+}
+
+/** Keep the original Shenzhen entry point. Each campus runs the same 14 scenarios. */
+@RunWith(AndroidJUnit4::class)
+open class MockJwLoopbackTest {
+    protected open val campus = Campus.SHENZHEN
+
     private fun replay(test: suspend (
         TimetableImportFlowHarness, suspend (String) -> TimetableCheckResult, suspend () -> Unit,
-    ) -> Unit) {
-        assumeTrue(
-            "Requires the standalone MockJW service and mockJw=true (see README_DEV.md)",
-            InstrumentationRegistry.getArguments().getString("mockJw") == "true",
-        )
-        runBlocking {
-            TimetableImportFlowHarness(EASToken.Campus.SHENZHEN).use { f ->
-                // Do not use even the harness's session cookies on the wire.
-                val fake = EASToken().apply {
-                    campus = EASToken.Campus.SHENZHEN
-                    accessToken = "mock-jw"
-                    shenzhenApiRole = "01"
-                    allowShenzhenApiRelogin = false
-                }
-                fun source(case: String): EASWebSource {
-                    val host = "http://127.0.0.1:18765/case/$case"
-                    return EASWebSource(apiHostOverride = host, webHostOverride = host,
-                        examApiHostOverride = host, courseSelectionHostOverride = host)
-                }
-                var api = source("before")
-                val term = requireNotNull(api.getAllTermsOnce(fake).data) {
-                    "Check the MockJW service and adb reverse on port 18765 (see README_DEV.md)"
-                }.single { it.isCurrent }
-                val date = requireNotNull(api.getStartDateOnce(fake, term).data)
-                val periods = requireNotNull(api.getScheduleStructureOnce(term, true, fake).data)
-                f.fetchTerms = { api.getAllTermsOnce(fake) }
-                f.fetchDate = { api.getStartDateOnce(fake, term) }
-                f.fetchSchedule = { api.getScheduleStructureOnce(term, true, fake) }
-                f.fetchSubjects = { api.getSubjectsOfTermOnce(fake, term) }
-                f.fetchCourses = { api.getTimetableOfTermOnce(it, fake) }
-                suspend fun replace() {
-                    assertEquals(DataState.STATE.SUCCESS,
-                        f.importer.importTimetableOfTerm(f.session(), term, date, periods).state)
-                }
-                replace()
-                val table = f.tables().single().id
-                assertEquals(7, f.events().size)
-                suspend fun refresh(case: String): TimetableCheckResult {
-                    api = source(case)
-                    val result = CompletableDeferred<TimetableCheckResult>()
-                    f.importer.checkCurrentTimetable(TimetableCheck(setOf(table))) { result.complete(it) }
-                    return withTimeout(30_000L) { result.await() }
-                }
-                test(f, ::refresh, ::replace)
-            }
-        }
-    }
+    ) -> Unit) = replayUndergraduate(campus) { test(f, this::refresh, replace) }
 
     @Test fun replayWithRealParserAndIsolatedDatabase() = replay { f, refresh, _ ->
         fun storedCourses() = f.events().associate { event ->
@@ -74,9 +32,10 @@ class MockJwLoopbackTest {
         }
         val original = storedCourses()
         assertEquals(7, original.size)
+        val denied = if (campus == Campus.SHENZHEN) TimetableCheckResult.DENIED else TimetableCheckResult.NOT_LOGGED_IN
         for ((case, expected) in listOf(
-            "terms403" to TimetableCheckResult.DENIED,
-            "week403" to TimetableCheckResult.DENIED,
+            "terms403" to denied,
+            "week403" to denied,
             "broken" to TimetableCheckResult.FAILED,
             "empty" to TimetableCheckResult.FAILED,
             "unavailable" to TimetableCheckResult.FAILED,
@@ -252,26 +211,13 @@ class MockJwLoopbackTest {
         fun mathTimes() = f.events().filter { it.place == "A212" }.map { it.from.time }.sorted()
         val original = mathTimes()
         assertEquals(2, original.size)
-        val load = f.fetchCourses
-        lateinit var friday: CourseItem
-        f.fetchCourses = { term ->
-            load(term).also { response ->
-                friday = requireNotNull(response.data).single { it.classroom == "A212" && it.begin == 9 }
-            }
-        }
         assertEquals(TimetableCheckResult.PENDING, refresh("moved"))
         val fridayTime = requireNotNull(f.changes.currentState().pendingUpdates.single().rows.single().afterLesson).fromMillis
         f.decide(adopt = false)
 
-        // 合并两份 MockJW 解析结果。教务保留周五，又把周一调到周三，或额外增加周三。
-        f.fetchCourses = { term ->
-            load(term).also { response ->
-                response.data = requireNotNull(response.data).filterNot {
-                    !add && it.classroom == "A212" && it.dow == 1
-                } + friday
-            }
-        }
-        assertEquals(TimetableCheckResult.PENDING, refresh("before"))
+        // 直接重取完整课表，让节次范围和周五课程来自同一份教务响应。
+        val next = if (add) "monwedfri" else "wedfri"
+        assertEquals(TimetableCheckResult.PENDING, refresh(next))
         val update = f.changes.currentState().pendingUpdates.single()
         assertTrue(update.localChanged)
         assertEquals(fridayTime, update.rows.single().afterLesson?.fromMillis)
@@ -284,7 +230,7 @@ class MockJwLoopbackTest {
         }
         assertEquals(expected, mathTimes())
         assertEquals(5 + expected.size, f.events().size)
-        assertEquals(TimetableCheckResult.NO_PENDING, refresh("before"))
+        assertEquals(TimetableCheckResult.NO_PENDING, refresh(next))
         assertEquals(expected, mathTimes())
     }
 
