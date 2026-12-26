@@ -742,7 +742,9 @@ class ShenzhenTimetableContractTest {
 
         val schedule = success { source.getScheduleStructure(term, true, token) }
 
-        assertEquals(listOf(listOf(8, 30, 9, 20), listOf(9, 25, 10, 15)), schedule.map(::period))
+        assertEquals(12, schedule.size)
+        assertEquals(CampusDefaultSchedule.undergraduate(EASToken.Campus.SHENZHEN), schedule)
+        assertEquals(listOf(listOf(8, 30, 9, 20), listOf(9, 25, 10, 15)), schedule.take(2).map(::period))
         assertEquals("/app/Kbcx/query", apiRequests.single().path)
         assertTrue(webRequests.isEmpty())
     }
@@ -765,11 +767,22 @@ class ShenzhenTimetableContractTest {
 
         val schedule = success { source.getScheduleStructure(term, true, webToken()) }
 
-        assertEquals(listOf(listOf(8, 30, 9, 20), listOf(9, 25, 10, 15)), schedule.map(::period))
+        assertEquals(12, schedule.size)
+        assertEquals(CampusDefaultSchedule.undergraduate(EASToken.Campus.SHENZHEN), schedule)
+        assertEquals(listOf(listOf(8, 30, 9, 20), listOf(9, 25, 10, 15)), schedule.take(2).map(::period))
         val request = webRequests.single()
         assertEquals("/component/queryKbjg", request.path)
         assertEquals(mapOf("xn" to "2026-2027", "xq" to "1", "pylx" to "1"), form(request))
         assertEquals(web.url("/authentication/main").toString(), request.getHeader("Referer"))
+    }
+
+    @Test
+    fun webStructureKeepsNonstandardHoursInsteadOfApplyingDefaultPeriods() {
+        webResponse = { json(fixture("periods.json").replace("08:30", "08:25")) }
+
+        val schedule = success { source.getScheduleStructure(term, true, webToken()) }
+
+        assertEquals(listOf(listOf(8, 25, 9, 20), listOf(9, 25, 10, 15)), schedule.map(::period))
     }
 
     @Test

@@ -135,10 +135,10 @@ class TimetableViewModel @Inject constructor(
     /** 当前显示目标（独立课表或组合课表）；主课表/标题/添加事件的归属都经它。 */
     val resolvedScope: LiveData<ResolvedDisplayScope?> = scopeResolver.resolved
     val scopeReadState = scopeResolver.readState
-    // Timetable.equals 不含起止时间。同一张课表采纳跨周调课后，标题也要重新计算。
+    // Timetable.equals 不含起止时间和作息。即使课次不变，补齐空节次后周视图也要刷新。
     internal val screenScope = scopeReadState.map { state ->
         val tables = (state as? TodayReadState.Ready)?.value?.timetables.orEmpty()
-        state to tables.map { it.startTime.time to it.endTime.time }
+        state to tables.map { Triple(it.startTime.time, it.endTime.time, it.scheduleStructure) }
     }
     internal fun currentResolvedScope(): ResolvedDisplayScope? =
         (scopeReadState.value as? TodayReadState.Ready)?.value

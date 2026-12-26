@@ -1198,7 +1198,7 @@ internal class ShenzhenTimetableWebSource(
             currentCoroutineContext().ensureActive()
             readUsingWeek(token, selected,
                 api = { requestSchedule(token, selected, undergraduate) },
-                web = { requestWebSchedule(token, selected, studentType) }
+                web = { requestWebSchedule(token, selected, studentType, undergraduate) }
             )
         }
     }
@@ -1222,7 +1222,7 @@ internal class ShenzhenTimetableWebSource(
                     isUndergraduate
                 )
                 if (maxPeriod <= defaults.size) {
-                    return DataState(defaults.take(maxPeriod).toMutableList())
+                    return DataState(if (isUndergraduate) defaults else defaults.take(maxPeriod).toMutableList())
                 }
                 while (slots.size < maxPeriod) slots.add(null)
                 for (j in 0 until jcList.length()) {
@@ -1284,7 +1284,9 @@ internal class ShenzhenTimetableWebSource(
         }
     }
 
-    private suspend fun requestWebSchedule(token: EASToken, term: TermItem, studentType: String): DataState<MutableList<TimePeriodInDay>> {
+    private suspend fun requestWebSchedule(
+        token: EASToken, term: TermItem, studentType: String, undergraduate: Boolean,
+    ): DataState<MutableList<TimePeriodInDay>> {
         try {
             val response = checkedJwFormPost(token, "/component/queryKbjg", mapOf(
                     "xn" to term.yearCode,
@@ -1297,9 +1299,11 @@ internal class ShenzhenTimetableWebSource(
             val schedule = ShenzhenWebAcademicParser.parseScheduleStructure(response.body())
             if (response.statusCode() != 200 || schedule == null) {
                 return DataState(DataState.STATE.FETCH_FAILED, "节次结构解析失败")
-            } else {
-                return DataState(schedule, DataState.STATE.SUCCESS)
             }
+            val full = if (undergraduate) {
+                CampusDefaultSchedule.completeDefaultPrefix(EASToken.Campus.SHENZHEN, schedule)
+            } else null
+            return DataState(full ?: schedule, DataState.STATE.SUCCESS)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {

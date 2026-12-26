@@ -72,9 +72,9 @@ app 通过项目依赖使用 timetable-core 产出的 JAR；分享协议与比�
 
 ### 可选设备联调
 
-[Android 联调用例](app/src/androidTest/java/cn/limpu/hita/data/repository/MockJwLoopbackTest.kt)默认跳过。只有显式传入 `mockJw=true` 才会用测试身份访问本机模拟服务。测试调用深圳本科的解析、导入、刷新和确认逻辑，在隔离的内存数据库中检查结果，不操作正式版或自动点击界面。
+[三校区本科同步测试](app/src/androidTest/java/cn/limpu/hita/data/repository/MockJwUndergraduateSyncTest.kt)和[课次回放测试](app/src/androidTest/java/cn/limpu/hita/data/repository/MockJwLoopbackTest.kt)只在显式传入 `mockJw=true` 时运行。本部、威海分别解析各自的学期和整学期 HTML，深圳解析分周 JSON。测试通过实际的课表导入、检查和确认逻辑写入隔离的内存数据库。登录身份是虚构的，考试查询固定返回空，不会操作正式版或自动点击界面。
 
-1. 在团队维护的独立 MockJW 仓库根目录运行 `python -B server.py --port 18765`，保持终端开启。确认地址为 `http://127.0.0.1:18765/`。服务支持固定场景路径 `/case/<场景>/...`，运行时无需切换网页按钮。
+1. 在团队维护的独立 MockJW 仓库根目录运行 `python -B server.py --port 18765`，保持终端开启。确认地址为 `http://127.0.0.1:18765/`。服务支持固定场景路径 `/case/<场景>/...`，运行时无需切换网页按钮。请确认 `/state` 含 `campusPeriods.harbin`、`campusPeriods.weihai`、`campusPeriods.shenzhen` 和 `wedfri`、`monwedfri` 两个连续调课场景。
 2. 只连接一台专用 Android 测试设备。Gradle 会安装测试组件，避免使用存有日常诊断数据的设备。确认 ADB 可用，在 Android 仓库根目录另开 PowerShell 运行以下命令。
 
 ```powershell
@@ -83,8 +83,10 @@ if ($LASTEXITCODE -ne 0 -or $rules -match 'tcp:18765\s') { throw "请检查设�
 adb reverse tcp:18765 tcp:18765
 if ($LASTEXITCODE -ne 0) { throw "未能建立测试转发" }
 try {
+    $tests = @("MockJwUndergraduateSyncTest", "MockJwHarbinLoopbackTest", "MockJwWeihaiLoopbackTest", "MockJwLoopbackTest")
+    $classes = ($tests | ForEach-Object { "cn.limpu.hita.data.repository.$_" }) -join ","
     .\gradlew.bat :app:connectedDebugAndroidTest --max-workers=2 --no-parallel `
-        "-Pandroid.testInstrumentationRunnerArguments.class=cn.limpu.hita.data.repository.MockJwLoopbackTest" `
+        "-Pandroid.testInstrumentationRunnerArguments.class=$classes" `
         "-Pandroid.testInstrumentationRunnerArguments.mockJw=true"
     if ($LASTEXITCODE -ne 0) { throw "联调执行失败" }
 } finally {
@@ -92,7 +94,10 @@ try {
 }
 ```
 
-3. 在 `app/build/reports/androidTests/connected/` 核对 `MockJwLoopbackTest` 实际执行 14 项、跳过 0 项、失败 0 项。普通 CI 默认跳过这组联调。下表的同周碰撞用例组合了两份 MockJW 解析结果。旧提醒用例在解析后修改教室，模拟新教室尚未同步的情况。
+3. 在 `app/build/reports/androidTests/connected/` 核对 64 个用例的实际结果，检查有没有跳过或失败。普通 CI 默认跳过这组联调。也可缩小 `$tests` 只跑其中一组。
+
+- `MockJwUndergraduateSyncTest` 每校区 7 项，另有 1 项验证本部旧表在核实本科归属后补齐作息。三校区共同用例比较首次导入的时间和校区、接受调课、保留后撤回、换教室、自动刷新、异常恢复、新晚课的节次选择及退出后查看历史再登录的影响。接受周三第 7–8 节调至周五第 9–10 节后，除核对事件起止时间，还用周视图的时间定位函数检查 18:50，并在事件副本上试选第 9–10 节。尚无晚课时也要能选第 11–12 节。
+- 本部 `MockJwHarbinLoopbackTest`、威海 `MockJwWeihaiLoopbackTest` 和深圳 `MockJwLoopbackTest` 各跑下表 14 项。同周碰撞用例从 `moved` 切换至 `wedfri` 或 `monwedfri`，确保作息和课程来自同一份完整课表。旧提醒用例在解析后修改教室，模拟新教室尚未同步的情况。
 
 | 用例 | 操作与预期 |
 | --- | --- |
