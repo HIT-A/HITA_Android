@@ -41,7 +41,7 @@ class BenbuEASWebSource internal constructor(
 ) : AbstractEASWebSource(onCookiesUpdated) {
     constructor(onCookiesUpdated: ((EASToken) -> Unit)? = null) : this(null, onCookiesUpdated)
 
-    override val hostName = "http://jwts-hit-edu-cn.vpn.hit.edu.cn:1080"
+    override val hostName = BenbuGateway.TEACHING_BASE
     override val teachingBuildingsHostName: String
         get() = teachingBuildingsHostOverride?.trimEnd('/') ?: hostName
     override val termsHostName: String
@@ -59,11 +59,10 @@ class BenbuEASWebSource internal constructor(
         getCachedOrFetchCourses(term, token, account, checkCancelled)
 
 
-    // 2026-10 学校把零信任网关的应用域名从 ivpn.hit.edu.cn 换成了 vpn.hit.edu.cn，别名与端口不变
-    private val experimentHostName = "http://sjjx-hit-edu-cn.vpn.hit.edu.cn:1080"
-    private val electronicExpHostName = "http://eelabinfo-hit-edu-cn.vpn.hit.edu.cn:1080"
-    private val graduateHostName = "http://yjsgl-hit-edu-cn.vpn.hit.edu.cn:1080"
-    private val graduateCourseHostName = "http://gcourse-hit-edu-cn.vpn.hit.edu.cn:1080"
+    private val experimentHostName = BenbuGateway.PRACTICE_BASE
+    private val electronicExpHostName = BenbuGateway.ELECTRONIC_BASE
+    private val graduateHostName = BenbuGateway.GRADUATE_BASE
+    private val graduateCourseHostName = BenbuGateway.GRADUATE_COURSE_BASE
 
     // Cache to avoid double-fetching in import flow (getScheduleStructure + getTimetableOfTerm)
     private data class CourseCacheKey(val term: String, val current: Boolean, val account: TimetableCourseAccount)

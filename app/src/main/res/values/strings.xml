@@ -39,6 +39,7 @@
     <string name="eas_campus_weihai">威海</string>
     <string name="webview_login">浏览器登录</string>
     <string name="webview_login_title">教务网页登录</string>
+    <string name="benbu_gateway_load_failed">本部登录页面加载失败。请点右上角“重试”重新打开校园门户。</string>
     <!-- 教务服务端「浏览器已过时」拦截页的特征文案，用于 WebView 内探测该页，非界面文案 -->
     <string name="eas_outdated_browser_marker">你使用的浏览器已经过时</string>
     <string name="eas_outdated_browser_marker_en">outdated browser</string>

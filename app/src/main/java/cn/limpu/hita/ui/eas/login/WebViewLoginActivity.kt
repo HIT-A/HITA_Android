@@ -26,6 +26,7 @@ import android.net.http.SslError
 import cn.limpu.hita.data.model.eas.EASToken
 import cn.limpu.hita.data.source.web.atrust.ShenzhenATrustGate
 import cn.limpu.hita.data.source.web.eas.HttpCampusReachabilityProbe
+import cn.limpu.hita.data.source.web.eas.BenbuGateway
 import cn.limpu.hita.data.source.web.eas.WeihaiEasEntryPolicy
 import cn.limpu.hita.data.source.web.eas.WeihaiUndergraduateLogin
 import androidx.lifecycle.lifecycleScope
@@ -122,22 +123,7 @@ class WebViewLoginActivity : AppCompatActivity() {
 
         // 校园网络URL常量
         private object CampusUrls {
-            // 2026-10 起本部零信任网关应用域名由 ivpn.hit.edu.cn 改为 vpn.hit.edu.cn（别名、端口不变）
-            private const val BENBU_VPN_DOMAIN = "vpn.hit.edu.cn"
-
-            // 本部校区URL
-            private const val BENBU_BASE = "http://i-hit-edu-cn.$BENBU_VPN_DOMAIN:1080"
-            private const val JWTS_BASE = "http://jwts-hit-edu-cn.$BENBU_VPN_DOMAIN:1080"
-
             const val WEIHAI_EAS_PREFIX = WeihaiEasEntryPolicy.VPN_EAS_PREFIX
-
-            val BENBU_LOGIN = "$BENBU_BASE/portal/home/"
-            val BENBU_JWTS = "$JWTS_BASE/loginCAS"
-            val BENBU_PROBE_URLS = listOf(
-                "$JWTS_BASE/loginCAS",
-                "$BENBU_BASE/",
-                "$BENBU_BASE/portal/home/"
-            )
 
             val WEIHAI_PROBE_URLS = listOf(
                 "$WEIHAI_EAS_PREFIX${WeihaiUndergraduateLogin.TIMETABLE_PATH}",
@@ -156,7 +142,7 @@ class WebViewLoginActivity : AppCompatActivity() {
                 directBaseUrl = SHENZHEN_DIRECT_BASE
             )
 
-            const val EELABINFO_URL = "http://eelabinfo-hit-edu-cn.$BENBU_VPN_DOMAIN:1080"
+            const val EELABINFO_URL = BenbuGateway.ELECTRONIC_BASE
         }
 
         private const val COOKIE_RETRY_COUNT = 30
@@ -208,10 +194,6 @@ class WebViewLoginActivity : AppCompatActivity() {
 
         /** 「浏览器已过时」拦截页兜底：第 1 次退回登录入口，第 2 次明确失败收尾。 */
         private const val MAX_OUTDATED_BROWSER_FALLBACK = 1
-        private val BENBU_PORTAL_HOSTS = setOf(
-            "i-hit-edu-cn.vpn.hit.edu.cn",
-            "i-hit-edu-cn.ivpn.hit.edu.cn"
-        )
         private const val WEIHAI_TICKET_COOKIE_PREFIX = "wengine_vpn_ticket"
     }
 
@@ -242,7 +224,7 @@ class WebViewLoginActivity : AppCompatActivity() {
     private var navigatingToEelab = false
     private var collectedEasCookies: Map<String, String>? = null
     private var eelabTokenFetching = false
-    private var lastPageHadError = false
+    private var benbuPageFailed by mutableStateOf(false)
     private lateinit var webView: WebView
     private var progressVisible by mutableStateOf(false)
     private var progressValue by mutableIntStateOf(0)
@@ -317,6 +299,7 @@ class WebViewLoginActivity : AppCompatActivity() {
                     progressVisible = progressVisible,
                     progressValue = progressValue,
                     showBenbuMfaHint = showBenbuMfaHint,
+                    benbuPageFailed = benbuPageFailed,
                     mfaState = mfaState,
                     mfaError = mfaError,
                     mfaInputValue = mfaInputValue,
@@ -327,7 +310,11 @@ class WebViewLoginActivity : AppCompatActivity() {
                     onMfaDismiss = { dismissNativeMfa() },
                     onBack = { onBackPressedDispatcher.onBackPressed() },
                     showReturnToAcademic = shenzhenPortalVisible,
-                    onRetry = if (campus == EASToken.Campus.SHENZHEN) ::retryShenzhenLogin else null,
+                    onRetry = when {
+                        campus == EASToken.Campus.SHENZHEN -> ::retryShenzhenLogin
+                        benbuPageFailed -> ::retryBenbuLogin
+                        else -> null
+                    },
                     onWebViewReady = { createdWebView ->
                         webView = createdWebView
                         initViews()
@@ -430,9 +417,9 @@ class WebViewLoginActivity : AppCompatActivity() {
         return when (campus) {
             EASToken.Campus.BENBU -> CampusWebConfig(
                 campus = campus,
-                loginUrl = CampusUrls.BENBU_LOGIN,
-                jwtsUrl = CampusUrls.BENBU_JWTS,
-                cookieProbeUrls = CampusUrls.BENBU_PROBE_URLS
+                loginUrl = BenbuGateway.PORTAL_HOME,
+                jwtsUrl = BenbuGateway.TEACHING_LOGIN,
+                cookieProbeUrls = BenbuGateway.cookieUrls
             )
             EASToken.Campus.WEIHAI -> {
                 // 校园网内直连教务，校外回落 WebVPN：两者的登录页、教务入口与
@@ -627,6 +614,10 @@ class WebViewLoginActivity : AppCompatActivity() {
 
                 override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
                     super.onPageStarted(view, url, favicon)
+                    if (config.campus == EASToken.Campus.BENBU) {
+                        benbuPageFailed = false
+                        stopCookiePolling()
+                    }
                     credentialPageState.navigated()
                     shenzhenAutoAdvanceGeneration++
                     if (config.campus == EASToken.Campus.SHENZHEN) {
@@ -668,6 +659,12 @@ class WebViewLoginActivity : AppCompatActivity() {
 
                 override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
                     super.doUpdateVisitedHistory(view, url, isReload)
+                    if (config.campus == EASToken.Campus.BENBU && !isReload &&
+                        BenbuLoginNavigation.isConnectedVpnPage(url)
+                    ) {
+                        view.post { resumeAcademicLoginAfterVpn(view, url) }
+                        return
+                    }
                     if (config.campus != EASToken.Campus.SHENZHEN || finished || isReload) return
                     // SPA 验证结束可能只换路由，没有第二次 onPageFinished。
                     // 门户未给出明确的已连接路由时，等完整页面加载，不抢在登录表单前跳转。
@@ -685,6 +682,9 @@ class WebViewLoginActivity : AppCompatActivity() {
 
                 override fun onPageCommitVisible(view: WebView, url: String) {
                     super.onPageCommitVisible(view, url)
+                    if (config.campus == EASToken.Campus.BENBU &&
+                        (benbuPageFailed || !BenbuLoginNavigation.isCurrentPage(view.url, url))
+                    ) return
                     // 服务端重定向可能只在提交时给出最终地址。
                     if (config.campus == EASToken.Campus.SHENZHEN) {
                         if (finished || url != view.url) return
@@ -705,7 +705,10 @@ class WebViewLoginActivity : AppCompatActivity() {
 
                 override fun onPageFinished(view: WebView, url: String) {
                     super.onPageFinished(view, url)
-                    if (shenzhenPageFailed) return
+                    if (shenzhenPageFailed || benbuPageFailed) return
+                    if (config.campus == EASToken.Campus.BENBU &&
+                        !BenbuLoginNavigation.isCurrentPage(view.url, url)
+                    ) return
                     // A delayed callback for the previous portal can otherwise reload it over MFA.
                     if (config.campus == EASToken.Campus.SHENZHEN && url != view.url) return
                     progressVisible = false
@@ -798,9 +801,7 @@ class WebViewLoginActivity : AppCompatActivity() {
                             stopCookiePolling()
                             if (resumeAcademicLoginAfterVpn(view, url)) {
                                 LogUtils.d("benbu vpn connected, opening academic login")
-                            } else if (silentMode) {
-                                LogUtils.d("ivpn redirect page in silent mode, need user interaction")
-                                finishWithCancelledResult()
+
                             } else {
                                 LogUtils.d("ivpn redirect page, waiting for CAS login: path=${uri.path}")
                             }
@@ -884,6 +885,7 @@ class WebViewLoginActivity : AppCompatActivity() {
                 ) {
                     super.onReceivedError(view, request, error)
                     if (request?.isForMainFrame == true) {
+                        if (markBenbuLoadFailure(view, request)) return
                         markShenzhenLoadFailure(view, request)
                         progressVisible = false
                         if (view != null && request.method == "GET" &&
@@ -917,6 +919,7 @@ class WebViewLoginActivity : AppCompatActivity() {
                 ) {
                     super.onReceivedHttpError(view, request, errorResponse)
                     if (request?.isForMainFrame == true) {
+                        if (markBenbuLoadFailure(view, request)) return
                         markShenzhenLoadFailure(view, request)
                         if (view != null && request.method == "GET" &&
                             request.url.toString() == config.loginUrl && fallBackFromWeihaiUndergraduateDirect(view)
@@ -953,6 +956,36 @@ class WebViewLoginActivity : AppCompatActivity() {
         shenzhenAutoAdvanceGeneration++
         progressVisible = false
         stopCookiePolling()
+    }
+
+    private fun markBenbuLoadFailure(view: WebView?, request: WebResourceRequest): Boolean {
+        if (config.campus != EASToken.Campus.BENBU || finished ||
+            !BenbuLoginNavigation.isCurrentPage(view?.url, request.url.toString())
+        ) return false
+        stopCookiePolling()
+        progressVisible = false
+        benbuPageFailed = true
+        showBenbuMfaHint = false
+        mfaDetectionGeneration++
+        credentialPageState.navigated()
+        credentialCaptureState.discard()
+        // 电子实验是已取得教务会话后的附加步骤，出错时仍可完成原有教务验证。
+        if (navigatingToEelab) {
+            navigatingToEelab = false
+            collectedEasCookies?.let { finishWithCookies(it) } ?: finishWithCancelledResult()
+        } else if (silentMode) {
+            finishWithCancelledResult()
+        }
+        return true
+    }
+
+    private fun retryBenbuLogin() {
+        if (finished || !benbuPageFailed || !::webView.isInitialized) return
+        autoOpeningJwts = false
+        vpnResumeAttempted = false
+        leftForExternalVpn = false
+        // 只重新打开固定入口，绝不重放带临时参数的认证回调。
+        webView.loadUrl(BenbuGateway.PORTAL_HOME)
     }
 
     private fun retryShenzhenLogin() {
@@ -1975,11 +2008,8 @@ class WebViewLoginActivity : AppCompatActivity() {
     }
 
     private fun isPortalHomePage(url: String): Boolean {
-        val uri = Uri.parse(url)
-        val normalizedPath = uri.path?.trimEnd('/') ?: ""
         return when (config.campus) {
-            EASToken.Campus.BENBU -> uri.host in BENBU_PORTAL_HOSTS &&
-                (normalizedPath == "/portal/home" || normalizedPath == "/portal")
+            EASToken.Campus.BENBU -> BenbuLoginNavigation.isPortalHome(url)
             EASToken.Campus.WEIHAI -> WebLoginSuccessPolicy.shouldOpenWeihaiTeachingEntry(
                 url,
                 if (isWeihaiGraduate) cn.limpu.hita.data.source.web.eas.WeihaiGraduateSessionPolicy.BASE_URL
@@ -2018,10 +2048,10 @@ class WebViewLoginActivity : AppCompatActivity() {
         // Silent renewal must walk the same VPN/portal hop; it only gives up on pages that
         // actually demand credentials (checked by the callers). The one-shot guard below keeps
         // portal <-> entry bouncing bounded.
-        if (finished || view.url != url || isSuccessPage(url)) return false
+        if (finished || benbuPageFailed || view.url != url || isSuccessPage(url)) return false
         if (isAuthenticationPage(url) || isMfaPage(url)) return false
         val connected = when (config.campus) {
-            EASToken.Campus.BENBU -> isIvpnRedirectPage(url)
+            EASToken.Campus.BENBU -> BenbuLoginNavigation.isConnectedVpnPage(url)
             EASToken.Campus.WEIHAI -> isWeihaiVpnShell(url)
             // 深圳由 watchShenzhenHandoff 等待验证码和 SPA 更新，不走 URL 直接续跳。
             EASToken.Campus.SHENZHEN -> false
@@ -3133,6 +3163,7 @@ private fun WebViewLoginScreen(
     progressVisible: Boolean,
     progressValue: Int,
     showBenbuMfaHint: Boolean,
+    benbuPageFailed: Boolean,
     mfaState: MfaOverlayState,
     mfaError: String?,
     mfaInputValue: String,
@@ -3196,6 +3227,15 @@ private fun WebViewLoginScreen(
                     )
                 }
             }
+        }
+        if (!silentMode && benbuPageFailed) {
+            Text(
+                text = stringResource(R.string.benbu_gateway_load_failed),
+                color = MaterialTheme.colorScheme.onErrorContainer,
+                modifier = Modifier.fillMaxWidth()
+                    .background(MaterialTheme.colorScheme.errorContainer)
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+            )
         }
         if (!silentMode && showBenbuMfaHint) {
             Text(

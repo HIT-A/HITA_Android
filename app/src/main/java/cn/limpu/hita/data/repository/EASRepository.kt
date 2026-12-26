@@ -24,6 +24,7 @@ import com.limpu.component.data.DataState
 import cn.limpu.hita.R
 import cn.limpu.hita.BuildConfig
 import cn.limpu.hita.data.AppDatabase
+import cn.limpu.hita.data.source.web.eas.BenbuGateway
 import cn.limpu.hita.data.model.eas.*
 import cn.limpu.hita.data.model.timetable.EventItem
 import cn.limpu.hita.data.model.timetable.TermSubject
@@ -232,6 +233,8 @@ class EASRepository @Inject internal constructor(
             "https://jw.hitsz.edu.cn" to listOf("SESSION", "JSESSIONID", "route")
         ),
         EASToken.Campus.BENBU to listOf(
+            BenbuGateway.TEACHING_BASE to listOf("JSESSIONID", "HIT"),
+            BenbuGateway.PORTAL_BASE to listOf("JSESSIONID", "HIT"),
             "https://vpn.hit.edu.cn" to listOf("JSESSIONID", "HIT"),
             "https://ivpn.hit.edu.cn" to listOf("JSESSIONID", "HIT")
         ),

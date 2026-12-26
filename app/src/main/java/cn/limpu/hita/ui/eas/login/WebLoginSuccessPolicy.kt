@@ -2,13 +2,14 @@ package cn.limpu.hita.ui.eas.login
 
 import android.webkit.WebViewClient
 import cn.limpu.hita.data.model.eas.EASToken
+import cn.limpu.hita.data.source.web.eas.BenbuGateway
 import java.net.URI
 
 /** Pure URL and cookie rules shared by the WebView login flow and its tests. */
 internal object WebLoginSuccessPolicy {
 
     private val benbuTeachingHosts = setOf(
-        "jwts.hit.edu.cn", "jwts-hit-edu-cn.vpn.hit.edu.cn", "jwts-hit-edu-cn.ivpn.hit.edu.cn",
+        "jwts.hit.edu.cn", BenbuGateway.TEACHING_HOST, "jwts-hit-edu-cn.ivpn.hit.edu.cn",
     )
     private val benbuIdentityHosts = setOf(
         "ids.hit.edu.cn", "ids-hit-edu-cn-s.vpn.hit.edu.cn", "ids-hit-edu-cn-s.ivpn.hit.edu.cn",

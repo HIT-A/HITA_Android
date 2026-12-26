@@ -4,6 +4,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.webkit.CookieManager
+import cn.limpu.hita.data.source.web.eas.BenbuGateway
 import cn.limpu.hita.utils.LogUtils
 
 /**
@@ -38,9 +39,8 @@ class EasSessionDebugReceiver : BroadcastReceiver() {
 
         /** Mirrors WebViewLoginActivity.CampusUrls, which is private to the login activity. */
         private val probeUrls = listOf(
-            // Benbu zero-trust gateway (application domain moved to vpn.hit.edu.cn in 2026-10).
-            "http://jwts-hit-edu-cn.vpn.hit.edu.cn:1080/loginCAS",
-            "http://i-hit-edu-cn.vpn.hit.edu.cn:1080/portal/home/",
+            BenbuGateway.TEACHING_LOGIN,
+            BenbuGateway.PORTAL_HOME,
             // Weihai WebVPN ticket + EAS session.
             "https://webvpn.hitwh.edu.cn/",
             "https://webvpn.hitwh.edu.cn/http/77726476706e69737468656265737421fae0558f693861446900c7a99c406d3667/loginCAS",
