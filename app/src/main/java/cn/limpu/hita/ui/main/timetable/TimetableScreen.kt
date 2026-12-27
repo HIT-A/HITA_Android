@@ -261,6 +261,10 @@ internal fun TimetableChangePrompt(
     }
     // 在弹窗外保存用户调整，切后台或重取同一批数据时不重置勾选。
     val choices = remember { mutableStateMapOf<Pair<String, Boolean>, Boolean>() }
+    // 弹窗暂停显示时也要淘汰撤回或变为冲突的选择，避免同一指纹再次出现时恢复旧决定。
+    LaunchedEffect(state.pendingUpdates) {
+        if (choices.isNotEmpty()) TimetableChangeReview(state.pendingUpdates, choices).discardStaleChoices()
+    }
     var open by remember { mutableStateOf(false) }
     var shownHere by remember(keys) { mutableStateOf(false) }
     val hasNew = !shownHere && keys.any { it !in state.shownPromptKeys }

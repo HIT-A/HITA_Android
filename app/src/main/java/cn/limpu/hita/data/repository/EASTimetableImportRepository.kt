@@ -757,6 +757,7 @@ internal class EASTimetableImportRepository(
         val sourceEvaluation = SourceTimetableDiff.compareForImport(
             existingSourceState, incomingCourses, System.currentTimeMillis(),
             snapshotOwnerKey, timetable.id, term.id, localCourses, timetableChangeStore.ignoredFingerprints(),
+            hidden = localEvents.filter { it.hidden != 0 }.groupBy({ it.subjectId }, { it.toMergeLesson(startMillis) }),
         )
         sourceStore.save(snapshotOwnerKey, timetable.id, sourceEvaluation.state)
         // 课次按已处理的教务记录去重。旧忽略指纹不能永久拦住撤回后再次发生的相同调课。

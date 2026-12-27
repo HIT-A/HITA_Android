@@ -16,9 +16,9 @@ internal class SourceTimetableStore(private val db: AppDatabase, private val gso
         require(json.toByteArray().size <= TimetableVersionStore.MAX_BYTES) { "课表源数据超过存储容量" }
         db.timetableVersionDao().saveSource(TimetableSourceBaselineEntity(owner, table, json))
     }
-    private fun localLessons(table: String): Map<String, List<MergeLesson>> {
+    private fun localLessons(table: String, hidden: Boolean = false): Map<String, List<MergeLesson>> {
         val start = requireNotNull(db.timetableDao().getTimetableByIdSync(table)).startTime.time
-        return db.eventItemDao().versionClasses(table).filter { it.isTeachingCourse() }
+        return db.eventItemDao().versionClasses(table).filter { it.isTeachingCourse() && (it.hidden != 0) == hidden }
             .groupBy({ it.subjectId }, { it.toMergeLesson(start) })
     }
 
@@ -41,7 +41,9 @@ internal class SourceTimetableStore(private val db: AppDatabase, private val gso
                 } }
             }
             if (affected.isEmpty()) continue
-            val result = SourceTimetableDiff.compareWithLocal(state.copy(retained = links), affected, local)
+            val hidden = localLessons(table, hidden = true)
+            val all = (local.keys + hidden.keys).associateWith { local[it].orEmpty() + hidden[it].orEmpty() }
+            val result = SourceTimetableDiff.compareWithLocal(state.copy(retained = links), affected, all, hidden)
             save(currentOwner, table, result.state)
             val fresh = result.updates.associateBy { it.courseKey }
             for (old in affected) {

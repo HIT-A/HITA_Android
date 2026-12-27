@@ -194,12 +194,15 @@ class TimetableSourceApplier internal constructor(
             val events = if (occurrences) {
                 // applyRows 已对事务里的当前快照核对原值和目标重叠。只写入勾选项，
                 // 保留同科其他课次的主键、隐藏状态、创建时间和用户自己的课程资料。
-                val remaining = currentLessons.indices.toMutableList()
+                // 旧版提醒也要在写入时核对原课唯一且仍可见。手改会隐藏原课并生成个人副本。
+                val originals = currentLessons.indices.groupBy { currentLessons[it] }
                 val removed = mutableListOf<String>()
                 val changed = update.rows.filter { it.fingerprint in adopted }.mapNotNull { row ->
                     val original = row.expectedBefore?.let { before ->
-                        val index = remaining.first { currentLessons[it] == before }
-                        remaining.remove(index)
+                        val index = originals[before]?.singleOrNull()
+                        check(index != null && currentEvents[index].hidden == 0) {
+                            "本地课程已修改，请重新比较后决定"
+                        }
                         currentEvents[index]
                     }
                     val replacement = row.afterLesson?.toEventItem(subject.id, timetable.id)
@@ -297,8 +300,8 @@ class TimetableSourceApplier internal constructor(
         timetable.scheduleStructure = batch.schedule
         timetable.endTime = Timestamp(events.maxOfOrNull { it.to.time } ?: batch.startMillis)
         timetableDao.saveTimetableSync(timetable)
-        // 本地已被源端整体替换：该学期的 veto 记忆与待确认项作废
-        changeStore.clearTerm(batch.termId)
+        // 只结清本次整批替换对应的课表，保留同学期其他表的待确认项。
+        changeStore.clearReplacedTable(batch)
     }
 
     private fun MergeLesson.toEventItem(subjectId: String, timetableId: String): EventItem {

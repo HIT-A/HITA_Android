@@ -104,7 +104,8 @@ internal class TimetableVersionStore(
                 val current = db.eventItemDao().versionClasses(table.id).filter { it.isTeachingCourse() }
                 // The import already persisted these rows. Only inherited visibility can differ.
                 val hiddenBefore = current.associate { it.id to it.hidden }
-                TeachingVisibilityStore(db).apply(before[table.id]?.events.orEmpty(), current, table.startTime.time)
+                TeachingVisibilityStore(db).apply(before[table.id]?.events.orEmpty(), current, table.startTime.time,
+                    alreadyStored = true)
                 current.filter { it.hidden != hiddenBefore[it.id] }.groupBy { it.hidden }.forEach { (hidden, rows) ->
                     rows.map { it.id }.chunked(900).forEach { ids -> db.eventItemDao().setHiddenSync(ids, hidden) }
                 }

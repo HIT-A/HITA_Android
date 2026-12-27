@@ -477,14 +477,20 @@ class TimetableChangeStore @Inject constructor(application: Application) {
             }
         }
 
-    /** 整批采用源端后调用：该学期的旧待确认项与摘要全部作废。 */
-    fun clearTerm(termId: String) = synchronized(lock) {
+    /** 各校区的学期 ID 相同。仅清除本次替换课表的待确认项，兼容缺少账号的旧提醒。 */
+    internal fun clearReplacedTable(batch: TimetableHeldBatch) = synchronized(lock) {
         mutate { state ->
+            val remaining = state.pendingUpdates.filterNot {
+                it.termId == batch.termId && it.timetableId == batch.timetableId &&
+                    (it.ownerKey == batch.ownerKey || it.ownerKey.isNullOrBlank())
+            }
             state.copy(
                 info = null,
-                decisions = state.decisions.filterNot { it.termId == termId },
-                vetoes = state.vetoes.filterKeys { it != termId },
-                pendingUpdates = state.pendingUpdates.filterNot { it.termId == termId },
+                decisions = state.decisions.filterNot { it.termId == batch.termId && it.timetableId == batch.timetableId },
+                vetoes = state.vetoes.filterKeys { it != batch.termId },
+                pendingUpdates = remaining,
+                pendingRevision = if (remaining.size == state.pendingUpdates.size) state.pendingRevision
+                    else maxOf(System.currentTimeMillis(), state.pendingRevision + 1),
             )
         }
     }

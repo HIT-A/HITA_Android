@@ -43,7 +43,6 @@ internal fun SourceOccurrenceChangesDialog(
     batchContent: (@Composable () -> Unit)? = null,
 ) {
     val review = remember(updates, choices) { TimetableChangeReview(updates, choices) }
-    LaunchedEffect(review) { review.discardStaleChoices() }
     val single = review.rows.singleOrNull()
     fun submit(adopted: Set<String>, kept: Set<String>) {
         onConfirm(adopted, kept)

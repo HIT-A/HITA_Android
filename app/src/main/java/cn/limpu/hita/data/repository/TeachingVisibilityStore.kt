@@ -35,7 +35,9 @@ internal class TeachingVisibilityStore(private val db: AppDatabase) {
         }
     }
 
-    fun apply(before: List<EventItem>, incoming: List<EventItem>, start: Long): List<EventItem> {
+    fun apply(
+        before: List<EventItem>, incoming: List<EventItem>, start: Long, alreadyStored: Boolean = false,
+    ): List<EventItem> {
         rememberExisting(before)
         val old = before.filter { it.isTeachingCourse() }
         val next = incoming.filter { it.isTeachingCourse() }
@@ -49,8 +51,14 @@ internal class TeachingVisibilityStore(private val db: AppDatabase) {
         }
         val byId = old.associateBy { it.id }
         val byKey = old.associateBy(::key)
+        // 同科同一时段的不同教室共享旧版偏好键。同步时以仍在库中的各行状态为准，
+        // 避免接受另一门课或仅保留决定时，隐藏一节导致另一节也消失。
+        val shared = if (alreadyStored) (old + next).groupBy(::key)
+            .filterValues { rows -> rows.any { it.id != rows.first().id } }.keys else emptySet()
         val byTable = mutableMapOf<String, MutableMap<String, TeachingVisibilityEntity>>()
         next.forEach { event ->
+            val occurrence = key(event)
+            if (occurrence in shared && byId[event.id]?.let(::key) == occurrence) return@forEach
             val preferences = byTable.getOrPut(event.timetableId) {
                 dao.all(event.timetableId).associateByTo(mutableMapOf()) { it.occurrenceKey }
             }
@@ -58,7 +66,6 @@ internal class TeachingVisibilityStore(private val db: AppDatabase) {
                 event.hidden = 0
                 return@forEach
             }
-            val occurrence = key(event)
             val previous = byId[event.id] ?: byKey[occurrence] ?: movedFrom[event.id]?.let(byId::get)
             val inherited = previous?.let { preferences[key(it)] }
             val exact = preferences[occurrence]

@@ -296,6 +296,44 @@ class TimetableChangePromptInstrumentedTest {
         }
     }
 
+    @Test fun withdrawnChoiceCannotReturnAfterRefreshWhileTabIsInactive() {
+        val both = weeklyRooms(2)
+        var state by mutableStateOf(TimetableChangeState(pendingUpdates = listOf(both)))
+        var active by mutableStateOf(true)
+        var result: Pair<Set<String>, Set<String>>? = null
+        val title = By.text(context.getString(R.string.timetable_change_dialog_title))
+        ActivityScenario.launch(ComponentActivity::class.java).use { scenario ->
+            scenario.onActivity { activity ->
+                activity.setContentView(ComposeView(activity).apply {
+                    setContent {
+                        HitaComposeTheme {
+                            TimetableChangePrompt(state, active, requested = false, onShown = {}, onClose = {},
+                                onAdoptCourse = {}, onDismissCourse = {}, onAdoptBatch = {}, onDismissBatch = {},
+                                onConfirmPending = { adopted, kept -> result = adopted to kept })
+                        }
+                    }
+                })
+            }
+            find("全部接受").click()
+            find("确认应用 2 项变更")
+            scenario.onActivity { active = false }
+            assertTrue(device.wait(Until.gone(title), 5_000))
+            // 在其他页面停留时，教务撤回第一周的改动。等待底栏确认已经收到这一轮刷新。
+            scenario.onActivity {
+                state = state.copy(pendingUpdates = listOf(both.copy(rows = both.rows.drop(1))))
+            }
+            find(context.getString(R.string.timetable_source_changes,
+                context.getString(R.string.timetable_diff_details_count, 1)))
+            scenario.onActivity {
+                state = state.copy(pendingUpdates = listOf(both))
+                active = true
+            }
+            find("确认应用 1 项变更").click()
+            assertTrue(device.wait(Until.gone(title), 5_000))
+            assertEquals(setOf("room-1") to emptySet<String>(), result)
+        }
+    }
+
     @Test fun detailsAutoOpenOnceOnActiveTabAndRemainManuallyAccessible() {
         val shown = AtomicInteger()
         var active by mutableStateOf(false)

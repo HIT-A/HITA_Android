@@ -42,6 +42,34 @@ class TimetableRecoveryProtocolInstrumentedTest {
         }
     }
 
+    @Test fun heldAdoptionOnlyClearsPendingForTheReplacedTableAndOwner() =
+        TimetableRecoveryTestFixture().use { f ->
+            val batch = f.held().copy(ownerKey = f.preferences.teachingOwner.current)
+            assertTrue(batch.ownerKey.isNotBlank())
+            val old = f.incoming(place = "A101")
+            val baseline = SourceTimetableState(accepted = listOf(old), observed = listOf(old))
+            fun pending(table: String, owner: String) = SourceTimetableDiff.evaluate(
+                baseline, batch.courses, 1L, owner, table, batch.termId,
+            ).updates.single()
+            val same = pending(batch.timetableId, batch.ownerKey)
+            val legacy = pending(batch.timetableId, "")
+            val retained = listOf(pending("other-table", batch.ownerKey), pending(batch.timetableId, "other-owner"))
+            f.changes.recordPendingUpdates(retained + same + legacy)
+            f.changes.recordHeldBatch(batch)
+            val before = f.changes.currentState()
+            f.changes.markPromptShown(before.promptKeys())
+
+            f.applier.adoptHeldBatch(batch)
+
+            val after = f.changes.currentState()
+            assertNull(after.heldBatch)
+            assertEquals(retained, after.pendingUpdates)
+            assertEquals(after.promptKeys(), after.shownPromptKeys)
+            assertTrue(after.pendingRevision > before.pendingRevision)
+            f.changes.clearPendingUpdates(before.pendingRevision)
+            assertEquals(retained, f.changes.currentState().pendingUpdates)
+        }
+
     @Test fun legacySnapshotOutboxReplaysAfterSnapshotPublicationFailure() =
         TimetableRecoveryTestFixture().use { f ->
             f.seedPendingState()

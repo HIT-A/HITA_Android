@@ -110,6 +110,67 @@ class SourceTimetableDiffTest {
         }
     }
 
+    @Test fun legacyLocalWithNoPeriodsCanStillReceiveALaterRealChange() {
+        val old = lesson().copy(fromNumber = 0, lastNumber = 0)
+        val local = course(old)
+        val first = checkLocal(evaluate(null, listOf(local)).state, local, course(lesson()))
+        assertTrue(first.updates.isEmpty())
+        val target = course(lesson().copy(place = "B202"))
+        val offer = checkLocal(first.state, local, target)
+        val row = offer.updates.single().rows.single()
+        assertEquals(false, row.localConflict)
+        assertEquals(target, CourseChangeConfirm.applyRows(local, target, setOf(row.fingerprint), listOf(row)))
+        assertTrue(offer.decide(false).retained.orEmpty().isEmpty())
+        val actual = course(old.copy(place = "我的教室"))
+        assertFalse(checkLocal(first.state, actual, target).updates.single().rows.single().canAdopt)
+    }
+
+    @Test fun retainedSlotReturnsDespiteDifferentWeekMetadata() {
+        val a = lesson()
+        val b = lesson(3000)
+        val local = course(a)
+        val held = checkLocal(evaluate(null, listOf(local)).state, local, course(b)).decide(true)
+        for (target in listOf(course(a.copy(weekOfTerm = 4), b), course(a, b.copy(weekOfTerm = 4)))) {
+            val result = checkLocal(held, local, target)
+            val row = result.updates.single().rows.single()
+            assertEquals(target.lessons.last(), row.afterLesson)
+            assertTrue(row.canAdopt)
+            val adopted = CourseChangeConfirm.applyRows(local, target, setOf(row.fingerprint), listOf(row))!!
+            assertEquals(listOf(a, target.lessons.last()), adopted.lessons)
+            assertTrue(checkLocal(result.decide(false), adopted, target).updates.isEmpty())
+        }
+    }
+
+    @Test fun simultaneousRoomsDoNotCreatePhantomAdditionsOrBreakKeepAll() {
+        val a = lesson()
+        val b = a.copy(place = "B")
+        val duplicate = course(a, a)
+        val old = evaluate(null, listOf(duplicate)).state
+        val newer = a.copy(weekOfTerm = 5)
+        assertTrue(checkLocal(old, duplicate, course(newer, newer)).updates.isEmpty())
+        val local = course(a, b)
+        val target = course(a.copy(place = "C"), a.copy(place = "D"))
+        var state = evaluate(null, listOf(local)).state
+        fun compare(time: Long) = SourceTimetableDiff.compareForImport(
+            state, listOf(target), time, "owner", "table", "term", listOf(local), emptySet())
+        for (time in listOf(1L, day)) {
+            val observing = compare(time)
+            assertTrue(observing.updates.isEmpty())
+            assertEquals(2, observing.state.missing.size)
+            state = observing.state
+        }
+        val due = compare(3 * day)
+        val rows = due.updates.single().rows
+        assertEquals(4, rows.size)
+        assertTrue(rows.all { it.localConflict == true })
+        assertTrue(checkLocal(due.decide(true), local, target).updates.isEmpty())
+        val one = setOf(rows.first { it.beforeLesson == null }.fingerprint)
+        state = SourceTimetableDiff.resolve(due.state, due.updates, one, one)
+        val rest = compare(4 * day)
+        assertEquals(3, rest.updates.single().rows.size)
+        assertTrue(checkLocal(rest.decide(true), local, target).updates.isEmpty())
+    }
+
     @Test fun knownPeriodChangesAreVisibleButUserAdjustedPeriodsAreNotReplaced() {
         val a = lesson()
         val state = evaluate(null, listOf(course(a))).state

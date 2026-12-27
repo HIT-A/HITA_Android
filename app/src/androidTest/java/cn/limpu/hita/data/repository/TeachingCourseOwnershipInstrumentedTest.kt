@@ -39,6 +39,14 @@ class TeachingCourseOwnershipInstrumentedTest {
     private fun source(event: EventItem) = versions.commit("SOURCE") { db.eventItemDao().deleteCourseFromTimetable("table"); db.eventItemDao().saveEvents(listOf(event)) }
     private fun current() = db.eventItemDao().versionClasses("table").single { it.isTeachingCourse() }
 
+    @Test fun keepingChangesDoesNotHideAnotherRoomAtTheSameTime() {
+        db.eventItemDao().addEvents(listOf(lesson().apply { id = "second"; place = "B202" }))
+        repo.writeSync(TimetableWriteOperation.SetTeachingVisibility(listOf("lesson"), true))
+        versions.commit("SOURCE") { Unit }
+        val flags = db.eventItemDao().versionClasses("table").associate { it.id to it.hidden }
+        assertEquals(mapOf("lesson" to 1, "second" to 0), flags)
+    }
+
     @Test fun forgedOriginAndOrdinaryEditsCannotModifySourceMetadata() {
         assertThrows(IllegalArgumentException::class.java) { repo.writeSync(TimetableWriteOperation.Update(listOf(lesson().apply { place = "changed" }))) }
         assertThrows(IllegalArgumentException::class.java) { repo.writeSync(TimetableWriteOperation.Update(listOf(lesson().apply { source = EventItem.SOURCE_MANUAL; name = "forged" }))) }
