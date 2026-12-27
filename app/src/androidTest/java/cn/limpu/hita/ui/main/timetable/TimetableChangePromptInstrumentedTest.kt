@@ -122,6 +122,60 @@ class TimetableChangePromptInstrumentedTest {
         })
     }
 
+    private fun semester62(allProtected: Boolean): List<PendingCourseUpdate> =
+        listOf(16, 12, 12, 10, 6, 6).mapIndexed { index, count ->
+            val update = weeklyRooms(count)
+            val key = "course-$index"
+            update.copy(name = "课程${index + 1}", courseKey = key, subjectId = key, localChanged = true,
+                rows = update.rows.mapIndexed { week, row ->
+                    row.copy(fingerprint = "$key-${row.fingerprint}", courseKey = key,
+                        localConflict = allProtected || week == count - 1)
+                })
+        }
+
+    @Test fun protectedSemesterRequiresConfirmationToSelectKeepAndAgainToSubmit() {
+        val updates = semester62(allProtected = true)
+        val result = withDialog(updates) {
+            find("6 门课程 · 62 个课次")
+            capture("semester62-protected")
+            assertFalse(device.hasObject(By.text("全部接受")))
+            find("全部保留").click()
+            find("取消").click()
+            find("请选择要处理的课次")
+            find("全部保留").click()
+            find("确认保留").click()
+            find("确认应用 62 项变更").click()
+        }
+        assertEquals(emptySet<String>() to updates.flatMap { it.rows }.map { it.fingerprint }.toSet(), result)
+    }
+
+    @Test fun courseActionsAndGlobalActionsExcludeEachHandEditedLesson() {
+        val updates = semester62(allProtected = false)
+        val result = withDialog(updates) {
+            capture("semester62-mixed")
+            find("课程1").click()
+            find("本课保留 15 项").click()
+            find("确认应用 15 项变更")
+            find("清空选择").click()
+            find("接受 56 项").click()
+            find("确认应用 56 项变更").click()
+        }
+        assertEquals(updates.flatMap { it.rows.dropLast(1) }.map { it.fingerprint }.toSet() to emptySet<String>(), result)
+    }
+
+    @Test fun editedLessonShowsSourceMetadataAndCannotBeAdopted() {
+        val update = change("A101")
+        val row = update.rows.single()
+        val changed = row.copy(localConflict = true, unmatchedLocal = true,
+            afterLesson = requireNotNull(row.afterLesson).copy(name = "系统原理", weekOfTerm = 2, fromNumber = 9))
+        val result = withDialog(listOf(update.copy(rows = listOf(changed)))) {
+            listOf("上次教务", "操作系统", "系统原理", "第 1 周", "第 2 周", "第1-2节", "第9-10节").forEach { find(it) }
+            find("接受调课").click()
+            find("保留本地").click()
+        }
+        assertEquals(emptySet<String>() to setOf(row.fingerprint), result)
+    }
+
     private fun capture(name: String) {
         if (InstrumentationRegistry.getArguments().getString("timetableScreenshot") == "true") {
             device.waitForIdle()
@@ -166,8 +220,7 @@ class TimetableChangePromptInstrumentedTest {
             find("确认应用 8 项变更")
             find("逐次选择").click()
             find("收起明细")
-            // 底部确认键始终固定。先定位该按钮，再滚动列表，不依赖滚动期间缓存的按钮文字。
-            val submit = find("确认应用 8 项变更").visibleCenter
+            // 使用逐周选择的无障碍标识，滚动到最后一周。
             val last = By.desc("操作系统，第 16 周，稍后")
             val height = device.displayHeight
             for (attempt in 1..5) {
@@ -176,13 +229,16 @@ class TimetableChangePromptInstrumentedTest {
                 val x = device.displayWidth / 2
                 device.swipe(x, height * 7 / 10, x, height / 4, 32)
             }
-            val later = requireNotNull(device.wait(Until.findObject(last), 5_000))
             device.waitForIdle()
-            later.click()
+            // 列表滚动后，UiAutomator 可能仍持有上一帧的按钮位置和计数。
+            if (android.os.Build.VERSION.SDK_INT >= 33) instrumentation.uiAutomation.clearCache()
+            requireNotNull(device.wait(Until.findObject(last), 5_000)).click()
             instrumentation.waitForIdleSync()
             device.waitForIdle()
+            if (android.os.Build.VERSION.SDK_INT >= 33) instrumentation.uiAutomation.clearCache()
+            val submit = find("确认应用 7 项变更")
             capture("group-details")
-            assertTrue(device.click(submit.x, submit.y))
+            submit.click()
         }
         assertEquals((0..6).map { "room-$it" }.toSet() to emptySet<String>(), result)
     }

@@ -72,18 +72,21 @@ internal fun SourceOccurrenceChangesDialog(
                     }
                 }
                 if (single != null) {
+                    val conflict = review.courses.single().conflicts(single)
                     LazyColumn(Modifier.weight(1f, fill = false).fillMaxWidth(),
                         verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         if (batchContent != null) item { batchContent() }
-                        item { LessonComparison(single, review.courses.single().conflict) }
+                        item { LessonComparison(single, conflict) }
                     }
                     Spacer(Modifier.height(12.dp))
                     val id = setOf(single.fingerprint)
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         OutlinedButton(onClick = { submit(emptySet(), id) }, modifier = Modifier.weight(1f),
-                            contentPadding = PaddingValues(8.dp)) { Text(actionText(single, false), color = ink) }
+                            contentPadding = PaddingValues(8.dp)) { Text(actionText(single, false, conflict), color = ink) }
                         Button(onClick = { submit(id, emptySet()) }, modifier = Modifier.weight(1f),
-                            contentPadding = PaddingValues(8.dp)) { Text(actionText(single, true)) }
+                            enabled = single.canAdopt, contentPadding = PaddingValues(8.dp)) {
+                            Text(actionText(single, true, conflict))
+                        }
                     }
                 } else {
                     ReviewList(review, batchContent, Modifier.weight(1f, fill = false).fillMaxWidth())
@@ -94,7 +97,12 @@ internal fun SourceOccurrenceChangesDialog(
                     Text(stringResource(R.string.timetable_review_tally, adopted.size, kept.size,
                         review.rows.size - decided), Modifier.fillMaxWidth().padding(vertical = 10.dp),
                         textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyMedium)
-                    Button(onClick = { submit(adopted, kept) }, enabled = decided > 0,
+                    // 快速连点“稍后”和“确认”时，不能提交上一帧捕获的选择。
+                    Button(onClick = {
+                        val acceptNow = review.selected(true)
+                        val keepNow = review.selected(false)
+                        if (acceptNow.isNotEmpty() || keepNow.isNotEmpty()) submit(acceptNow, keepNow)
+                    }, enabled = decided > 0,
                         modifier = Modifier.fillMaxWidth()) {
                         Text(if (decided == 0) stringResource(R.string.timetable_review_empty)
                             else stringResource(R.string.timetable_review_submit, decided))
@@ -124,10 +132,10 @@ private fun ReviewList(review: TimetableChangeReview, batchContent: (@Composable
                 val showDetails = details[key] == true
                 item(key = "group:$key") {
                     Column(Modifier.padding(bottom = 12.dp)) {
-                        LessonComparison(row, course.conflict, group, showDetails) {
+                        LessonComparison(row, course.conflicts(row), group, showDetails) {
                             details[key] = !showDetails
                         }
-                        DecisionBar(review, group)
+                        DecisionBar(review, group, course.conflicts(row))
                     }
                 }
                 if (group.size > 1 && showDetails) {
@@ -147,10 +155,39 @@ private fun ReviewList(review: TimetableChangeReview, batchContent: (@Composable
 @Composable
 private fun BatchActions(review: TimetableChangeReview) {
     val count = review.rows.size - review.ordinary.size
-    Text(stringResource(R.string.timetable_review_total, review.courses.size, review.rows.size),
-        style = MaterialTheme.typography.titleSmall)
-    if (count > 0) Text(stringResource(R.string.timetable_review_individual, count),
-        style = MaterialTheme.typography.bodySmall, color = LocalContentColor.current.copy(alpha = .78f))
+    var confirmKeep by remember(review) { mutableStateOf(false) }
+    if (confirmKeep) {
+        AlertDialog(
+            onDismissRequest = { confirmKeep = false },
+            title = { Text(stringResource(R.string.timetable_review_keep_title)) },
+            text = { Text(stringResource(R.string.timetable_review_keep_message, review.rows.size)) },
+            confirmButton = {
+                TextButton(onClick = {
+                    review.keepAll()
+                    confirmKeep = false
+                }) {
+                    Text(stringResource(R.string.timetable_review_keep_confirm))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmKeep = false }) { Text(stringResource(R.string.cancel)) }
+            },
+        )
+    }
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(stringResource(R.string.timetable_review_total, review.courses.size, review.rows.size),
+                style = MaterialTheme.typography.titleSmall)
+            if (count > 0) {
+                val hint = if (review.ordinary.isEmpty()) stringResource(R.string.timetable_review_all_protected)
+                    else stringResource(R.string.timetable_review_individual, count)
+                Text(hint, style = MaterialTheme.typography.bodySmall, color = LocalContentColor.current.copy(alpha = .78f))
+            }
+        }
+        if (count > 0 && review.ordinary.isNotEmpty()) {
+            TextButton(onClick = { confirmKeep = true }) { Text(stringResource(R.string.timetable_review_keep)) }
+        }
+    }
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         if (review.ordinary.isNotEmpty()) {
             listOf(true, false).forEach { accept ->
@@ -164,6 +201,10 @@ private fun BatchActions(review: TimetableChangeReview) {
                     contentPadding = PaddingValues(2.dp)) {
                     Text(if (count == 0) stringResource(label) else stringResource(label, review.ordinary.size))
                 }
+            }
+        } else {
+            TextButton(onClick = { confirmKeep = true }, modifier = Modifier.weight(1f)) {
+                Text(stringResource(R.string.timetable_review_keep))
             }
         }
         TextButton(onClick = review::clear, modifier = Modifier.weight(1f),
@@ -184,7 +225,7 @@ private fun CourseHeader(course: CourseChanges, review: TimetableChangeReview, o
         course.rows.all { review.selection(it) == false } -> stringResource(R.string.timetable_review_kept, count)
         else -> stringResource(R.string.timetable_review_decided, decided, count)
     }
-    val manual = course.conflict || course.rows.any { it.previouslyKept }
+    val protectedCount = count - course.ordinary.size
     HorizontalDivider()
     Column(Modifier.fillMaxWidth().semantics { stateDescription = state }
         .clickable(role = Role.Button, onClick = toggle).padding(vertical = 12.dp)) {
@@ -198,9 +239,20 @@ private fun CourseHeader(course: CourseChanges, review: TimetableChangeReview, o
         }
         if (!open) {
             val summary = if (course.groups.size == 1) compactChange(course.rows.first()) else sourceChangeSummary(course.rows)
-            Text(if (manual) stringResource(R.string.timetable_source_heading,
-                stringResource(R.string.timetable_review_manual), summary) else summary,
+            Text(if (protectedCount > 0) stringResource(R.string.timetable_source_heading,
+                stringResource(R.string.timetable_review_manual, protectedCount), summary) else summary,
                 style = MaterialTheme.typography.bodyMedium, color = ink.copy(alpha = .76f))
+        }
+    }
+    // 单组已有整组操作，只有多组、多门课时才需要额外的整门课操作。
+    if (open && review.courses.size > 1 && course.groups.size > 1 && course.ordinary.isNotEmpty()) {
+        Row(Modifier.fillMaxWidth()) {
+            listOf(true, false).forEach { accept ->
+                val label = if (accept) R.string.timetable_review_course_accept else R.string.timetable_review_course_keep
+                TextButton(onClick = { review.choose(course.ordinary, accept) }, modifier = Modifier.weight(1f)) {
+                    Text(stringResource(label, course.ordinary.size))
+                }
+            }
         }
     }
 }
@@ -215,6 +267,7 @@ private fun compactChange(row: PendingChangeRow): String {
         return weekdays[time.dayOfWeek.value - 1] + " " + timeFormat.format(time)
     }
     val (before, after) = when {
+        a.name != b.name -> a.name to b.name
         a.place != b.place && a.teacher == b.teacher && row.kind == PendingChangeKind.LESSON_DETAILS -> a.place to b.place
         a.teacher != b.teacher && a.place == b.place && row.kind == PendingChangeKind.LESSON_DETAILS -> a.teacher to b.teacher
         a.teacher == b.teacher && a.place == b.place -> start(a) to start(b)
@@ -226,7 +279,7 @@ private fun compactChange(row: PendingChangeRow): String {
 
 @Composable
 private fun DecisionBar(
-    review: TimetableChangeReview, group: List<PendingChangeRow>, individualWeek: Int? = null,
+    review: TimetableChangeReview, group: List<PendingChangeRow>, conflict: Boolean = false, individualWeek: Int? = null,
 ) {
     val ink = LocalContentColor.current
     val accent = lerp(MaterialTheme.colorScheme.primary, ink, .25f)
@@ -235,7 +288,9 @@ private fun DecisionBar(
         verticalAlignment = Alignment.CenterVertically) {
         for (value in listOf(false, true, null)) {
             val selected = group.all { review.selection(it) == value }
-            val text = if (value == null) stringResource(R.string.timetable_review_later) else actionText(group.first(), value)
+            val enabled = value != true || group.all { it.canAdopt }
+            val text = if (value == null) stringResource(R.string.timetable_review_later)
+                else actionText(group.first(), value, conflict)
             val description = individualWeek?.let {
                 stringResource(R.string.timetable_review_action, group.first().name, it, text)
             }
@@ -243,10 +298,10 @@ private fun DecisionBar(
                 .clip(MaterialTheme.shapes.small)
                 .background(if (selected) accent.copy(alpha = .14f) else Color.Transparent)
                 .semantics { if (description != null) contentDescription = description }
-                .selectable(selected, role = Role.RadioButton, onClick = { review.choose(group, value) }),
+                .selectable(selected, enabled = enabled, role = Role.RadioButton, onClick = { review.choose(group, value) }),
                 contentAlignment = Alignment.Center) {
                 Text(text, textAlign = TextAlign.Center, style = MaterialTheme.typography.labelLarge,
-                    color = if (selected) accent else ink,
+                    color = if (!enabled) ink.copy(alpha = .38f) else if (selected) accent else ink,
                     fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal)
             }
         }
@@ -264,7 +319,8 @@ private fun lessonDate(row: PendingChangeRow): String {
 }
 
 @Composable
-private fun actionText(row: PendingChangeRow, adopt: Boolean) = stringResource(when {
+private fun actionText(row: PendingChangeRow, adopt: Boolean, conflict: Boolean) = stringResource(when {
+    !adopt && conflict -> R.string.timetable_source_keep_local
     row.kind == PendingChangeKind.LESSON_ADDED -> if (adopt) R.string.timetable_source_add else R.string.timetable_source_skip
     !adopt -> R.string.timetable_source_keep
     row.kind == PendingChangeKind.LESSON_REMOVED -> R.string.timetable_source_remove
@@ -279,11 +335,12 @@ private fun changeTitle(row: PendingChangeRow): String {
     val old = row.beforeLesson
     val new = row.afterLesson
     val title = when (row.kind) {
-        PendingChangeKind.LESSON_MOVED -> if (old?.place != new?.place || old?.teacher != new?.teacher)
+        PendingChangeKind.LESSON_MOVED -> if (old?.place != new?.place || old?.teacher != new?.teacher || old?.name != new?.name)
             R.string.timetable_source_multiple else R.string.timetable_change_time_adjusted
         PendingChangeKind.LESSON_REMOVED -> R.string.timetable_source_cancelled
         PendingChangeKind.LESSON_ADDED -> R.string.timetable_change_slot_added
         else -> when {
+            old?.name != new?.name -> R.string.timetable_source_name_changed
             old?.place == new?.place && old?.teacher != new?.teacher -> R.string.timetable_change_teacher_adjusted
             old?.place != new?.place && old?.teacher == new?.teacher -> R.string.timetable_change_place_adjusted
             else -> R.string.timetable_diff_details
@@ -316,6 +373,8 @@ private fun LessonComparison(
     }
     if (conflict || row.previouslyKept) {
         val hint = when {
+            row.blockedTarget -> R.string.timetable_source_occupied
+            !row.canAdopt -> R.string.timetable_source_unmatched
             row.sourceAfterLesson != null -> R.string.timetable_source_restored
             conflict -> R.string.timetable_source_review
             else -> R.string.timetable_source_previous
@@ -336,17 +395,36 @@ private fun LessonComparison(
     @Composable fun line(label: Int, before: String?, after: String?) {
         ComparisonLine(stringResource(label), before, after, compact = compact)
     }
-    ComparisonLine("", stringResource(R.string.timetable_source_before), stringResource(R.string.timetable_source_after),
+    val sourceBefore = conflict && !row.previouslyKept && old != null
+    val beforeLabel = if (sourceBefore) R.string.timetable_source_last_record else R.string.timetable_source_before
+    ComparisonLine("", stringResource(beforeLabel), stringResource(R.string.timetable_source_after),
         heading = true, compact = compact)
+    if (old != null && new != null && old.name != new.name) {
+        line(R.string.timetable_source_name, old.name, new.name)
+    }
     if (group != null && group.size > 1) {
         @Composable fun range(a: MergeLesson?, b: MergeLesson?) = if (a == null || b == null) null
             else stringResource(R.string.timetable_review_range, a.weekOfTerm, b.weekOfTerm)
         line(R.string.timetable_review_week, range(old, group.last().beforeLesson), range(new, group.last().afterLesson))
     } else {
         line(R.string.dialog_date, from?.format(date), to?.format(date))
+        if (old != null && new != null && old.weekOfTerm != new.weekOfTerm) {
+            @Composable fun week(item: MergeLesson) = if (item.weekOfTerm <= 0) null
+                else stringResource(R.string.timetable_source_week, item.weekOfTerm)
+            line(R.string.timetable_review_week, week(old), week(new))
+        }
     }
     line(R.string.name_week, from?.let { weekdays[it.dayOfWeek.value - 1] }, to?.let { weekdays[it.dayOfWeek.value - 1] })
     line(R.string.dialog_time, old?.let(::hours), new?.let(::hours))
+    if (old != null && new != null && (old.fromNumber != new.fromNumber || old.lastNumber != new.lastNumber)) {
+        @Composable fun periods(item: MergeLesson) = when {
+            item.fromNumber <= 0 -> null
+            item.lastNumber <= 1 -> stringResource(R.string.timetable_change_period_single, item.fromNumber)
+            else -> stringResource(R.string.timetable_change_period_range, item.fromNumber,
+                item.fromNumber + item.lastNumber - 1)
+        }
+        line(R.string.timetable_source_period, periods(old), periods(new))
+    }
     line(R.string.dialog_classroom, old?.place, new?.place)
     line(R.string.dialog_teacher, old?.teacher, new?.teacher)
 }

@@ -19,17 +19,17 @@ internal class TimetableChangeReview(
     }
     val rows = courses.flatMap { it.rows }
     private val individual = courses.flatMap { course ->
-        course.rows.filter { course.conflict || it.previouslyKept }
+        course.rows.filter { course.conflicts(it) || it.previouslyKept }
     }.mapTo(hashSetOf()) { it.fingerprint }
-    val ordinary = rows.filterNot { it.fingerprint in individual }
+    val ordinary = courses.flatMap { it.ordinary }
 
     private fun key(row: PendingChangeRow) = row.fingerprint to (row.fingerprint in individual)
-    fun selection(row: PendingChangeRow): Boolean? = choices[key(row)]
+    fun selection(row: PendingChangeRow): Boolean? = choices[key(row)]?.takeIf { !it || row.canAdopt }
 
     // 同课次从普通变成冲突再变回普通时，先前的批量选择不能重新生效。
     fun discardStaleChoices() {
         if (choices.isEmpty()) return
-        val valid = rows.mapTo(hashSetOf(), ::key)
+        val valid = rows.filter { selection(it) != null }.mapTo(hashSetOf(), ::key)
         choices.keys.filterNot { it in valid }.forEach { choices.remove(it) }
     }
 
@@ -38,8 +38,15 @@ internal class TimetableChangeReview(
     fun choose(group: List<PendingChangeRow>, value: Boolean?) {
         group.forEach { row ->
             if (value == null) choices.remove(key(row))
-            else if (group.size == 1 || row.fingerprint !in individual) choices[key(row)] = value
+            else if ((!value || row.canAdopt) && (group.size == 1 || row.fingerprint !in individual)) {
+                choices[key(row)] = value
+            }
         }
+    }
+
+    // 含受保护的课次，弹窗二次确认后才可调用，仍由用户最后提交。
+    fun keepAll() {
+        rows.forEach { choices[key(it)] = false }
     }
 
     fun selected(value: Boolean) = rows.filter { selection(it) == value }.mapTo(linkedSetOf()) { it.fingerprint }
@@ -48,13 +55,17 @@ internal class TimetableChangeReview(
 internal class CourseChanges(
     val name: String,
     val rows: List<PendingChangeRow>,
-    val conflict: Boolean,
+    private val legacyConflict: Boolean,
 ) {
+    // 旧提醒没有逐课次标识时，沿用原来的整门课保护。
+    fun conflicts(row: PendingChangeRow) = !row.canAdopt || (row.localConflict ?: legacyConflict)
+
+    val ordinary = rows.filterNot { conflicts(it) || it.previouslyKept }
     val groups: List<List<PendingChangeRow>> = buildList<MutableList<PendingChangeRow>> {
         for (row in rows.sortedBy { (it.beforeLesson ?: it.afterLesson)?.fromMillis }) {
-            val group = if (conflict || row.previouslyKept) null else firstOrNull {
+            val group = if (conflicts(row) || row.previouslyKept) null else firstOrNull {
                 val last = it.last()
-                !last.previouslyKept && last.kind == row.kind &&
+                !conflicts(last) && !last.previouslyKept && last.kind == row.kind &&
                     nextWeek(last.beforeLesson, row.beforeLesson) && nextWeek(last.afterLesson, row.afterLesson)
             }
             if (group == null) add(mutableListOf(row)) else group.add(row)

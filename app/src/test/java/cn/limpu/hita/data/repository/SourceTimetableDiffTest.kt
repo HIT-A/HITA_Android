@@ -62,6 +62,79 @@ class SourceTimetableDiffTest {
         return SourceTimetableDiff.resolve(state, updates, ids, if (keep) ids else emptySet())
     }
 
+    @Test fun identicalClockAndTextIgnoreDerivedFieldsButRealChangesStayActionable() {
+        val current = lesson().copy(teacher = "张 三")
+        val old = current.copy(weekOfTerm = 0, fromNumber = 0, lastNumber = 0, teacher = " 张　 三 ")
+        val state = evaluate(null, listOf(course(old))).state
+        val silent = checkLocal(state, course(current), course(current))
+        assertTrue(silent.updates.isEmpty())
+        val moved = current.copy(fromMillis = 3000, toMillis = 3100)
+        val move = checkLocal(silent.state, course(current), course(moved))
+        assertEquals(PendingChangeKind.LESSON_MOVED, move.updates.single().rows.single().kind)
+        assertTrue(move.state.missing.isEmpty())
+        for (changed in listOf(current.copy(place = "B202"), current.copy(name = "数学 II"),
+            current.copy(teacher = "张三"))) {
+            val change = checkLocal(silent.state, course(current), course(changed))
+            val update = change.updates.single()
+            val row = update.rows.single()
+            assertEquals(false, row.localConflict)
+            assertEquals(course(changed), CourseChangeConfirm.applyRows(course(current), update.incoming,
+                setOf(row.fingerprint), update.rows))
+            assertEquals(course(changed), change.decide(keep = false).accepted.single())
+        }
+    }
+
+    @Test fun onlyEditedOrDeletedOccurrencesAreProtectedAndReversionsSettleIndividually() {
+        val a = lesson()
+        val b = lesson(3000)
+        val c = lesson(5000)
+        val d = lesson(7000)
+        val target = course(*listOf(a, b, c, d).map { it.copy(place = "新") }.toTypedArray())
+        val local = course(a.copy(place = "自定义"), c, d.copy(place = "新"))
+        val state = evaluate(null, listOf(course(a, b, c, d))).state
+        val compared = checkLocal(state, local, target)
+        val update = compared.updates.single()
+        assertTrue(update.localChanged)
+        assertEquals(listOf(a, b, c), update.rows.map { it.beforeLesson })
+        assertEquals(listOf(true, true, false), update.rows.map { it.localConflict })
+        assertEquals(listOf(false, false, true), update.rows.map { it.canAdopt })
+        val selected = setOf(update.rows.last().fingerprint)
+        val patched = CourseChangeConfirm.applyRows(local, target, selected, update.rows)!!
+        assertEquals(local.lessons.first(), patched.lessons.first())
+        assertEquals(3, patched.lessons.size)
+        assertEquals("新", patched.lessons[1].place)
+        val partial = SourceTimetableDiff.resolve(compared.state, compared.updates, selected)
+        assertEquals(2, checkLocal(partial, patched, target).updates.single().rows.size)
+        assertThrows(IllegalStateException::class.java) {
+            CourseChangeConfirm.applyRows(course(c, c), target, selected, update.rows)
+        }
+    }
+
+    @Test fun knownPeriodChangesAreVisibleButUserAdjustedPeriodsAreNotReplaced() {
+        val a = lesson()
+        val state = evaluate(null, listOf(course(a))).state
+        for (other in listOf(a.copy(fromNumber = 3), a.copy(lastNumber = 1))) {
+            val pending = checkLocal(state, course(a), course(other)).updates.single()
+            assertEquals(other, pending.rows.single().afterLesson)
+            val edited = checkLocal(state, course(other), course(a.copy(place = "B303"))).updates.single()
+            assertFalse(edited.rows.single().canAdopt)
+        }
+    }
+
+    @Test fun occupiedTargetAndDuplicateOriginalAreNeverBatchEligible() {
+        val a = lesson()
+        val b = lesson(3000).copy(weekOfTerm = 4)
+        val moved = lesson(5000)
+        val state = evaluate(null, listOf(course(a, b))).state
+        for (local in listOf(course(a, b, moved.copy(place = "我的课")), course(a, a, b))) {
+            val update = checkLocal(state, local, course(moved, b.copy(place = "B202"))).updates.single()
+            val protected = update.rows.single { it.beforeLesson == a }
+            assertEquals(true, protected.localConflict)
+            assertFalse(protected.canAdopt)
+            assertFalse(update.rows.single { it.beforeLesson == b }.localConflict == true)
+        }
+    }
+
     @Test fun repeatedKeepsRetainTheActualLessonAcrossSourceAndTimeChanges() {
         val local = course(lesson())
         val first = course(lesson(3000))
@@ -125,6 +198,16 @@ class SourceTimetableDiffTest {
         assertEquals("B303", row.afterLesson?.place)
         assertEquals(1, result.state.retained.orEmpty().size)
         assertEquals(c, result.decide(keep = false).accepted.single())
+    }
+
+    @Test fun partialReversionWithNewFormattingDoesNotReopenAKeptLesson() {
+        val local = course(lesson(), lesson(3000))
+        val first = course(lesson().copy(place = "B202"), lesson(3000))
+        val kept = checkLocal(evaluate(null, listOf(local)).state, local, first).decide(keep = true)
+        val restored = course(lesson().copy(place = " A101 "), lesson(3000).copy(teacher = "新教师"))
+        val result = checkLocal(kept, local, restored)
+        assertEquals(lesson(3000), result.updates.single().rows.single().beforeLesson)
+        assertTrue(result.state.retained.orEmpty().isEmpty())
     }
 
     @Test fun ambiguousDeletedOrEditedLocalLessonsAreNeverRebound() {

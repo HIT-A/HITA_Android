@@ -32,7 +32,16 @@ data class PendingChangeRow(
     val sourceFingerprint: String? = null,
     // 教务又排回了保留的时段。afterLesson 是本地还缺的课，原始目标仅用于推进教务记录。
     val sourceAfterLesson: MergeLesson? = null,
-)
+    // 旧提醒缺少逐课次标记，仍按整门课的 localChanged 保护。
+    val localConflict: Boolean? = null,
+    val unmatchedLocal: Boolean = false,
+    val blockedTarget: Boolean = false,
+    // 只有教务原值与本地的派生字段不同，且能唯一对应时才记录。确认时必须仍精确匹配。
+    val matchedLocal: MergeLesson? = null,
+) {
+    val canAdopt: Boolean get() = !unmatchedLocal && !blockedTarget
+    internal val expectedBefore: MergeLesson? get() = matchedLocal ?: beforeLesson
+}
 
 data class PendingCourseUpdate(
     val termId: String = "",
@@ -188,7 +197,11 @@ object CourseChangeConfirm {
             val lessons = original.toMutableList()
             // 先消耗所有原课次，再放入目标。上一行新增的课次不能冒充下一行的原课次。
             for (row in selected) {
-                val before = row.beforeLesson
+                check(row.canAdopt) { STALE_LESSON }
+                val before = row.expectedBefore
+                if (row.localConflict != null && before != null) {
+                    check(original.count { it == before } == 1) { STALE_LESSON }
+                }
                 if (row.sourceBeforeLesson != null || row.sourceAfterLesson != null) {
                     check((before == null || original.count { it == before } == 1) &&
                         (row.sourceBeforeLesson == null || row.sourceBeforeLesson !in original) &&

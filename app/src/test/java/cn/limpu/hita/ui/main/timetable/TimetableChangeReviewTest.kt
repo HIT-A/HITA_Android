@@ -64,6 +64,60 @@ class TimetableChangeReviewTest {
         assertTrue(saved.isEmpty())
     }
 
+    @Test fun sixHandEditsProtectOnlyThoseOccurrencesInASemesterOf62() {
+        val updates = listOf(16, 12, 12, 10, 6, 6).mapIndexed { index, weeks ->
+            val rows = (1..weeks).map { week -> room(week, index + 1).copy(localConflict = week == weeks) }
+            course(*rows.toTypedArray()).copy(localChanged = true)
+        }
+        val review = TimetableChangeReview(updates, mutableMapOf())
+        val first = review.courses.first()
+        assertEquals(62, review.rows.size)
+        assertEquals(56, review.ordinary.size)
+        assertEquals(listOf(15, 1), first.groups.map { it.size })
+        review.choose(first.ordinary, false)
+        assertEquals(15, review.selected(false).size)
+        assertNull(review.selection(first.rows.last()))
+        review.choose(listOf(first.rows.last()), false)
+        review.choose(review.rows, true)
+        assertEquals(56, review.selected(true).size)
+        assertEquals(setOf(first.rows.last().fingerprint), review.selected(false))
+        review.keepAll()
+        assertEquals(62, review.selected(false).size)
+        assertTrue(review.selected(true).isEmpty())
+        review.choose(listOf(first.rows.first()), null)
+        assertEquals(61, review.selected(false).size)
+    }
+
+    @Test fun unmatchedLessonsCannotBeAcceptedEvenByAStaleSingleSelection() {
+        val saved = mutableMapOf<Pair<String, Boolean>, Boolean>()
+        val row = room(3).copy(localConflict = true)
+        val before = TimetableChangeReview(listOf(course(row)), saved)
+        before.choose(listOf(row), true)
+        assertEquals(setOf("3-1"), before.selected(true))
+        val changed = row.copy(unmatchedLocal = true)
+        val review = TimetableChangeReview(listOf(course(changed)), saved)
+        assertTrue(review.selected(true).isEmpty())
+        review.discardStaleChoices()
+        review.choose(listOf(changed), true)
+        assertTrue(saved.isEmpty())
+        review.choose(listOf(changed), false)
+        assertEquals(setOf("3-1"), review.selected(false))
+    }
+
+    @Test fun oldCourseConflictAndPreviousKeepsStillRequireReview() {
+        val kept = room(2).copy(sourceBeforeLesson = room(2).beforeLesson, localConflict = false)
+        val legacy = course(room(1), kept, room(3).copy(localConflict = true)).copy(localChanged = true)
+        val review = TimetableChangeReview(listOf(legacy), mutableMapOf())
+        assertTrue(review.ordinary.isEmpty())
+        assertEquals(listOf(1, 1, 1), review.courses.single().groups.map { it.size })
+        review.choose(review.rows, true)
+        assertTrue(review.selected(true).isEmpty())
+        review.keepAll()
+        assertEquals(setOf("1-1", "2-1", "3-1"), review.selected(false))
+        review.clear()
+        assertTrue(review.selected(false).isEmpty())
+    }
+
     @Test fun bulkOperationsRespectPreviousKeepsAndLocalConflictsAcrossRefresh() {
         val saved = mutableMapOf<Pair<String, Boolean>, Boolean>()
         val previous = room(4).copy(sourceAfterLesson = room(4).beforeLesson)

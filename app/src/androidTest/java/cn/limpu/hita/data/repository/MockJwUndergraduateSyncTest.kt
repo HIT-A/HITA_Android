@@ -195,19 +195,24 @@ class MockJwUndergraduateSyncTest {
     }
 }
 
-internal fun replayUndergraduate(campus: Campus, test: suspend MockJwReplay.() -> Unit) {
+internal fun replayUndergraduate(
+    campus: Campus,
+    initialScenario: String = "before",
+    test: suspend MockJwReplay.() -> Unit,
+) {
     assumeTrue("Requires local MockJW and mockJw=true",
         InstrumentationRegistry.getArguments().getString("mockJw") == "true")
     runBlocking {
         TimetableImportFlowHarness(campus).use { f ->
-            val replay = MockJwReplay(f, campus)
-            replay.importBefore()
+            val replay = MockJwReplay(f, campus, initialScenario)
+            replay.importInitial()
+            if (initialScenario == "before") replay.assertMath(moved = false)
             replay.test()
         }
     }
 }
 
-internal class MockJwReplay(val f: TimetableImportFlowHarness, val campus: Campus) {
+internal class MockJwReplay(val f: TimetableImportFlowHarness, val campus: Campus, initialScenario: String) {
     // 内存数据库的模拟会话只做本地归属比对。HTTP 端不用它的 Cookie 或任何真实账号。
     private val fake = EASToken().apply {
         campus = this@MockJwReplay.campus
@@ -217,7 +222,7 @@ internal class MockJwReplay(val f: TimetableImportFlowHarness, val campus: Campu
             shenzhenApiRole = "01"
         }
     }
-    var api = source("before")
+    var api = source(initialScenario)
 
     fun source(scenario: String): EASService {
         val base = "http://127.0.0.1:18765/case/$scenario"
@@ -252,7 +257,7 @@ internal class MockJwReplay(val f: TimetableImportFlowHarness, val campus: Campu
     lateinit var replace: suspend () -> Unit
         private set
 
-    suspend fun importBefore() {
+    suspend fun importInitial() {
         val term = requireNotNull(api.getAllTermsOnce(fake).data) {
             "Check MockJW on port 18765 and adb reverse for $campus"
         }.single { it.isCurrent }
@@ -273,7 +278,6 @@ internal class MockJwReplay(val f: TimetableImportFlowHarness, val campus: Campu
         val table = f.tables().single()
         tableId = table.id
         assertEquals("${campus.name}:2026-20271", table.code)
-        assertMath(moved = false)
     }
 
     suspend fun refresh(scenario: String): TimetableCheckResult {

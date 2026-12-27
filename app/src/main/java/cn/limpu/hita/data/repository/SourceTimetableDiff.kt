@@ -42,6 +42,7 @@ object SourceTimetableDiff {
         val oldMissing = state.missing.associateBy { it.fingerprint }
         val missing = mutableListOf<MissingSourceLesson>()
         val updates = mutableListOf<PendingCourseUpdate>()
+        val corrections = mutableMapOf<Pair<String, MergeLesson>, MergeLesson>()
         changes.groupBy { checkNotNull(it.before ?: it.after).courseKey }.forEach { (key, group) ->
             val old = state.accepted.firstOrNull { keys[it.subjectId] == key }
             val next = incoming.firstOrNull { keys[it.subjectId] == key } ?: requireNotNull(old).copy(lessons = emptyList())
@@ -54,6 +55,15 @@ object SourceTimetableDiff {
                     VersionChangeKind.ADDED -> PendingChangeKind.LESSON_ADDED
                     VersionChangeKind.REMOVED -> PendingChangeKind.LESSON_REMOVED
                     VersionChangeKind.DETAILS -> PendingChangeKind.LESSON_DETAILS
+                }
+                // 仅在教务对比中忽略显示等价的派生数据，历史版本比较仍逐字段核对。
+                if (kind == PendingChangeKind.LESSON_DETAILS && a != null && b != null &&
+                    a.sameArrangement(b)) {
+                    // 修正教务基线（不写本地课表）。否则旧周次为 0 时，下一次同周调课会被拆成增课和缺课。
+                    if (old?.lessons?.count { it == a } == 1 && next.lessons.count { it == b } == 1) {
+                        corrections[key to a] = b
+                    }
+                    return@mapNotNull null
                 }
                 val occurrenceKey = gson.toJson(listOf(kind, a, b))
                 val index = occurrences.getOrDefault(occurrenceKey, 0)
@@ -75,7 +85,18 @@ object SourceTimetableDiff {
             if (rows.isNotEmpty()) updates += PendingCourseUpdate(termId, timetableId, key,
                 old?.subjectId ?: next.subjectId, next.name, old == null, old, next, rows, owner)
         }
-        return SourceTimetableEvaluation(state.copy(observed = incoming, missing = missing, courseKeys = keys), updates)
+        val observed = state.copy(observed = incoming, missing = missing, courseKeys = keys)
+        if (corrections.isEmpty()) return SourceTimetableEvaluation(observed, updates)
+        val corrected = observed.copy(
+            accepted = state.accepted.map { course ->
+                val key = keys.getValue(course.subjectId)
+                course.copy(lessons = course.lessons.map { corrections[key to it] ?: it })
+            },
+            retained = state.retained?.map { link ->
+                corrections[link.courseKey to link.source]?.let { link.copy(source = it) } ?: link
+            },
+        )
+        return SourceTimetableEvaluation(corrected, updates)
     }
 
     /** 先比较两次教务记录，再为已明确保留的课次生成本地操作。只读检查不写本地课程。 */
@@ -83,11 +104,11 @@ object SourceTimetableDiff {
         state: SourceTimetableState?, incoming: List<MergeCourse>, now: Long,
         owner: String, table: String, term: String, local: List<MergeCourse>, ignored: Set<String>,
     ): SourceTimetableEvaluation {
-        val result = evaluate(state, incoming, now, owner, table, term)
-        if (state == null) return result
+        if (state == null) return evaluate(null, incoming, now, owner, table, term)
         val bySubject = local.associate { it.subjectId to it.lessons }
         val retained = restoreRetained(state, owner, table, term, bySubject, ignored)
-        return compareWithLocal(result.state.copy(retained = retained), result.updates, bySubject)
+        val result = evaluate(state.copy(retained = retained), incoming, now, owner, table, term)
+        return compareWithLocal(result.state, result.updates, bySubject)
     }
 
     /** 首次处理旧提醒也走同一套转换；只使用当时已确认的差异，不增加缺课观察次数。 */
@@ -149,27 +170,40 @@ object SourceTimetableDiff {
                     aligned += removed.fingerprint
                 }
             }
-            var conflict = combined.isNotEmpty()
+            val localByContent = actual.groupBy { it.contentKey() }
+            val oldCounts = previous.groupingBy { it.contentKey() }.eachCount()
+            val nextCounts = next.groupingBy { it.contentKey() }.eachCount()
             val rows = update.rows.mapNotNull row@{ row ->
                 if (row.fingerprint in reversions) return@row null
                 combined[row.fingerprint]?.let { return@row it }
                 val before = row.beforeLesson
                 val after = row.afterLesson
                 val kept = before?.let(verified::get)
-                if (kept != null && after == kept && next.count { it == kept } == 1) {
+                if (kept != null && after != null && after.sameArrangement(kept) &&
+                    nextCounts[kept.contentKey()] == 1 && localByContent[kept.contentKey()]?.size == 1) {
                     aligned += row.fingerprint
                     return@row null
                 }
                 val restored = after?.let(returned::get)
-                if (kept == null && restored == null) return@row row
+                if (kept == null && restored == null) {
+                    // 一门课中的部分调整已撤回或本地已一致。只结清唯一对应的课次，
+                    // 不用一个本地副本去抵消两条变更，也不把新增或缺课当成撤回。
+                    if (before != null && after != null && before.contentKey() !in localByContent &&
+                        oldCounts[before.contentKey()] == 1 && after.contentKey() !in oldCounts &&
+                        nextCounts[after.contentKey()] == 1 &&
+                        localByContent[after.contentKey()]?.singleOrNull()?.sameArrangement(after) == true &&
+                        links.none { it.source == before || it.local == after }) {
+                        aligned += row.fingerprint
+                        return@row null
+                    }
+                    return@row row
+                }
                 val localBefore = kept ?: before
                 val localAfter = restored ?: after
                 if ((kept != null && kept in next) ||
                     (localAfter != null && (localAfter in actual || next.count { it == localAfter } != 1))) {
-                    conflict = true
-                    return@row row
+                    return@row row.copy(localConflict = true)
                 }
-                if (restored != null) conflict = true
                 val kind = when {
                     localBefore == null -> PendingChangeKind.LESSON_ADDED
                     localAfter == null -> PendingChangeKind.LESSON_REMOVED
@@ -182,24 +216,56 @@ object SourceTimetableDiff {
                 val slot = requireNotNull(localAfter ?: localBefore)
                 row.copy(beforeLesson = localBefore, before = from, afterLesson = localAfter, after = to, kind = kind,
                     fromNumber = slot.fromNumber, lastNumber = slot.lastNumber,
+                    localConflict = restored != null,
                     sourceBeforeLesson = before.takeIf { kept != null },
                     sourceAfterLesson = after.takeIf { restored != null }, sourceFingerprint = row.fingerprint,
                     fingerprint = row.fingerprint + "\u001f" + from + if (restored != null) "\u001f" + to else "")
             }
-            val expected = previous.map { verified[it] ?: it }
-            val preview = actual.toMutableList()
-            rows.forEach { it.beforeLesson?.let(preview::remove) }
-            rows.mapNotNullTo(preview) { it.afterLesson }
-            update.copy(rows = rows, localChanged = conflict || update.local != null && !sameLessons(actual, expected) ||
-                CourseChangeConfirm.introducesOverlap(actual, next, preview))
-                .takeIf { rows.isNotEmpty() }
+            val checked = rows.map { row ->
+                val before = row.beforeLesson
+                val after = row.afterLesson
+                val linked = row.sourceBeforeLesson != null || row.sourceAfterLesson != null
+                val candidate = before?.let { localByContent[it.contentKey()]?.singleOrNull() }
+                // 本地周次由学期起点推导。节次若已手改，不能借“时间相同”替用户改回去。
+                val matched = candidate?.takeIf { local ->
+                    local == before || !linked && (local.samePeriod(before) ||
+                        before.fromNumber == 0 && after != null && local.sameClock(after) && local.samePeriod(after))
+                }
+                val unmatched = before != null && (matched == null ||
+                    !linked && oldCounts[before.contentKey()] != 1)
+                // 只看本次操作会写入的时段，不能因同科其他周有手改就禁止整门课批量选择。
+                val occupants = if (after == null) emptyList() else actual.filter { it != matched && it.sameClock(after) }
+                val blocked = after != null && occupants.isNotEmpty() && matched?.sameClock(after) != true &&
+                    occupants.size >= next.count { it.sameClock(after) } &&
+                    rows.none { it.beforeLesson != null && it.beforeLesson in occupants && it.afterLesson?.sameClock(after) != true }
+                val conflict = row.localConflict == true || row.sourceAfterLesson != null || unmatched ||
+                    occupants.isNotEmpty() || after != null && nextCounts[after.contentKey()] != 1
+                row.copy(localConflict = conflict, unmatchedLocal = unmatched, blockedTarget = blocked,
+                    matchedLocal = matched?.takeUnless { it == before })
+            }
+            update.copy(rows = checked, localChanged = checked.any { it.localConflict == true })
+                .takeIf { checked.isNotEmpty() }
         }
         val advanced = if (aligned.isEmpty()) state else resolve(state, changes, aligned)
         return SourceTimetableEvaluation(advanced, pending)
     }
 
+    private val spacing = Regex("[\\s\\p{Z}]+")
+    private fun String.normalized() = trim().replace(spacing, " ")
+    private fun MergeLesson.contentKey(includePeriod: Boolean = false) = copy(
+        name = name.normalized(), place = place.normalized(), teacher = teacher.normalized(),
+        fromNumber = if (includePeriod) fromNumber else 0, lastNumber = if (includePeriod) lastNumber else 0,
+        weekOfTerm = 0,
+    )
+    private fun MergeLesson.sameClock(other: MergeLesson) = fromMillis == other.fromMillis && toMillis == other.toMillis
+    private fun MergeLesson.samePeriod(other: MergeLesson) = fromNumber == other.fromNumber && lastNumber == other.lastNumber
+    // 周次可从日期推导，节次还用于按节编辑。两边都有明确节次时，真实节次变化仍须展示。
+    private fun MergeLesson.sameArrangement(other: MergeLesson) =
+        contentKey() == other.contentKey() && (samePeriod(other) || fromNumber <= 0 || other.fromNumber <= 0 ||
+            lastNumber <= 0 || other.lastNumber <= 0)
+
     private fun sameLessons(a: List<MergeLesson>, b: List<MergeLesson>) =
-        a.size == b.size && a.groupingBy { it }.eachCount() == b.groupingBy { it }.eachCount()
+        a.size == b.size && a.groupingBy { it.contentKey(true) }.eachCount() == b.groupingBy { it.contentKey(true) }.eachCount()
 
     // 旧版可能先处理已有提醒，也可能先刷新。两个入口都只接受账号、课表、学期和课次完全匹配的忽略记录。
     internal fun restoreRetained(
@@ -217,7 +283,7 @@ object SourceTimetableDiff {
     }
 
     private fun PendingChangeRow.retention(): RetainedLesson? {
-        val local = beforeLesson ?: return null
+        val local = expectedBefore ?: return null
         val source = afterLesson ?: return null
         return RetainedLesson(courseKey, source, local)
     }
@@ -241,7 +307,8 @@ object SourceTimetableDiff {
                         (row.sourceAfterLesson != null && it.local == row.sourceAfterLesson && it.source == row.afterLesson))
                 }
                 val raw = row.copy(beforeLesson = source, afterLesson = row.sourceAfterLesson ?: row.afterLesson,
-                    sourceBeforeLesson = null, sourceAfterLesson = null)
+                    sourceBeforeLesson = null, sourceAfterLesson = null, localConflict = null,
+                    unmatchedLocal = false, blockedTarget = false, matchedLocal = null)
                 if (row.beforeLesson == null && source != null && row.sourceAfterLesson != null) {
                     // 本地一条新增对应两条教务变化，必须同时结清，不能只记住其中一条。
                     listOf(raw.copy(beforeLesson = null), raw.copy(afterLesson = row.afterLesson))

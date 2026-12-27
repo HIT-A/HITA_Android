@@ -69,8 +69,8 @@ internal class SourceTimetableStore(private val db: AppDatabase, private val gso
             val matched = group.flatMap { update ->
                 val lessons = local[update.subjectId].orEmpty()
                 update.rows.filter { row ->
-                    row.fingerprint in kept && row.beforeLesson != null && row.afterLesson != null &&
-                        lessons.count { it == row.beforeLesson } == 1 && row.afterLesson !in lessons
+                    row.fingerprint in kept && !row.unmatchedLocal && row.expectedBefore != null && row.afterLesson != null &&
+                        lessons.count { it == row.expectedBefore } == 1 && row.afterLesson !in lessons
                 }.map { it.fingerprint }
             }.toSet()
             save(owner, table, SourceTimetableDiff.resolve(state.copy(retained = retained), group, handled, matched))

@@ -167,12 +167,14 @@ class TimetableSourceApplier internal constructor(
         for (update in updates) {
             if (update.rows.none { it.fingerprint in adopted }) continue
             if (!update.ownerKey.isNullOrBlank()) check(update.ownerKey == easPreferenceSource.teachingOwner.current)
-            val currentLessons = eventItemDao.versionClasses(timetable.id).filter { it.isTeachingCourse() }
-                .filter { it.subjectId == update.subjectId }.map { it.toMergeLesson(timetable.startTime.time) }
+            val currentEvents = eventItemDao.versionClasses(timetable.id)
+                .filter { it.isTeachingCourse() && it.subjectId == update.subjectId }
+            val currentLessons = currentEvents.map { it.toMergeLesson(timetable.startTime.time) }
+            val occurrences = update.rows.any { it.isOccurrenceChange() }
             // 新课分次确认时，提醒里的 local 仍为空，前一次已采纳的课次却已经落库。
             val actual = (update.local ?: update.incoming).copy(subjectId = update.subjectId, lessons = currentLessons)
             val patched = CourseChangeConfirm.applyRows(
-                local = if (update.rows.any { it.isOccurrenceChange() }) actual else update.local,
+                local = if (occurrences) actual else update.local,
                 incoming = update.incoming,
                 adopted = adopted,
                 rows = update.rows,
@@ -183,12 +185,39 @@ class TimetableSourceApplier internal constructor(
                 this.timetableId = timetable.id
                 color = ColorTools.colorForName(CourseNameUtils.normalize(patched.name) ?: patched.name)
             }
-            subject.name = patched.name
-            subject.timetableId = timetable.id
-            if (!patched.code.isNullOrBlank()) subject.code = patched.code
-            eventItemDao.deleteImportedClassesFromSubjectsSync(timetable.id, listOf(subject.id))
-            subjectDao.saveSubjectsSync(listOf(subject))
-            val events = patched.lessons.map { it.toEventItem(subject.id, timetable.id) }
+            if (!occurrences || existing == null) {
+                subject.name = patched.name
+                subject.timetableId = timetable.id
+                if (!patched.code.isNullOrBlank()) subject.code = patched.code
+                subjectDao.saveSubjectsSync(listOf(subject))
+            }
+            val events = if (occurrences) {
+                // applyRows 已对事务里的当前快照核对原值和目标重叠。只写入勾选项，
+                // 保留同科其他课次的主键、隐藏状态、创建时间和用户自己的课程资料。
+                val remaining = currentLessons.indices.toMutableList()
+                val removed = mutableListOf<String>()
+                val changed = update.rows.filter { it.fingerprint in adopted }.mapNotNull { row ->
+                    val original = row.expectedBefore?.let { before ->
+                        val index = remaining.first { currentLessons[it] == before }
+                        remaining.remove(index)
+                        currentEvents[index]
+                    }
+                    val replacement = row.afterLesson?.toEventItem(subject.id, timetable.id)
+                    if (original != null) {
+                        if (replacement == null) removed += original.id else {
+                            replacement.id = original.id
+                            replacement.createdAt = original.createdAt
+                            replacement.hidden = original.hidden
+                        }
+                    }
+                    replacement
+                }
+                removed.chunked(900).forEach(eventItemDao::deleteEventsInIdsSync)
+                changed
+            } else {
+                eventItemDao.deleteImportedClassesFromSubjectsSync(timetable.id, listOf(subject.id))
+                patched.lessons.map { it.toEventItem(subject.id, timetable.id) }
+            }
             eventItemDao.saveEvents(events)
             maxTo = maxOf(maxTo, events.maxOfOrNull { it.to.time } ?: 0L)
         }
