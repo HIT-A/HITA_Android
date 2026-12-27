@@ -5,15 +5,14 @@ HITA Agent 是一款面向哈工大三校区的 Android 校园助手 App，集�
 
 ## 获取源码
 
-`HIT-A/HITA_Android_Beta` 的 `main` 同时维护公测源码、发版工具和根目录的 [update.json](update.json)。获取完整历史后，用 Android Studio 打开仓库根目录。
+在 Android Studio 打开主仓库根目录。日常开发无需克隆分发仓库。
 
 ```bash
-git clone https://github.com/HIT-A/HITA_Android_Beta.git
-cd HITA_Android_Beta
-python -B -m tools.check_source --revision HEAD
+git clone -b beta https://github.com/HIT-A/HITA_Android.git
+cd HITA_Android
 ```
 
-源码检查会核对当前推荐的构建提交是否在 Git 历史中、版本是否匹配。开发中的 `HEAD` 可以比已推荐的版本更新。历史公测包 `3.3.6-beta.6`（构建号 `2026122601`）对应的原始源码是 [`27c4827b`](https://github.com/HIT-A/HITA_Android_Beta/commit/27c4827be8ab503b06c62fa5e39a68a711cae725)。该版发布标签指向整合前的分发记录，复现构建请使用上述源码提交。
+复现公测包时按[分发清单](https://github.com/HIT-A/HITA_Android_Beta/blob/main/update.json)中的 `sourceCommit` 检出主仓库源码。历史版本按对应的构建记录定位。
 
 ## 技术栈
 - **开发语言**：Kotlin
@@ -36,10 +35,7 @@ python -B -m tools.check_source --revision HEAD
 ## 项目结构
 
 ```
-HITA_Android_Beta/
-├── update.json     # 客户端读取的公测推荐
-├── tools/          # 候选清单生成与发布校验
-├── tests/          # 分发工具测试
+HITA_Android/
 ├── app/           # 主应用模块 — UI、业务逻辑、数据层、Agent 系统
 ├── component/     # 共享基础组件 — DataState、Result、SharedPreferenceLiveData
 ├── hitauser/      # 用户模块 — 认证、个人信息、独立 Room DB
@@ -157,11 +153,11 @@ try {
 
 ## 贡献与公测发布
 
-从 `origin/main` 创建功能分支，提交并向 `HIT-A/HITA_Android_Beta` 的 `main` 发起 PR。只合并源码不会改变客户端推荐。
+从 `origin/beta` 创建功能分支，向 `HIT-A/HITA_Android` 的 `beta` 提交 PR。正式版使用 `main`，验收期间的修复同步回 `beta`。
 
-1. **先推源码。** 合入版本改动后，记录实际用于构建的完整 Git 提交 ID，确认团队能从远端获取该提交。
-2. **再发布安装包。** 从该提交构建正式签名 APK，在本仓库发布 Beta 或 RC 预发布。核对公开 APK、`SHA256SUMS.txt` 和镜像文件，操作见[公测发布流程](docs/release.md)。
-3. **最后更新清单。** 单独提交 `update.json`，将 `release.sourceCommit` 指向实际构建提交，运行 `python -B -m tools.check_source --revision HEAD` 并完成[分发检查](docs/checks.md)。清单合入 `main` 后，已订阅用户才可能收到新推荐。
+1. 版本修改先合入主仓库的 `beta` 分支，记录干净构建的完整提交 ID。版本名使用 `X.Y.Z-beta.N` 或 `X.Y.Z-rc.N`，构建号高于两渠道历史最高值。
+2. 在 [公测分发仓库](https://github.com/HIT-A/HITA_Android_Beta) 创建 Pre-release，附上版本化 APK 和 `SHA256SUMS.txt`。该仓库的新发布标签指向分发记录，构建来源由 `sourceCommit` 标识。禁止在主仓库发布 Beta 或 RC 附件，旧正式版会选到这些版本。
+3. 按[公测流程](https://github.com/HIT-A/HITA_Android_Beta/blob/main/docs/release.md)核验签名、附件和镜像，在分发仓库运行 `python -B -m tools.check_source --fetch` 校验构建来源，通过后再单独更新分发仓库的 `main/update.json`。仅推送客户端代码不会改变推荐。
 
 正式版查询和下载继续使用 [HIT-A/HITA_Android Releases](https://github.com/HIT-A/HITA_Android/releases)。双渠道更新、镜像和安装流程见[应用内更新](docs/app-update.md)。
 
@@ -220,7 +216,7 @@ python3 scripts/test_check_repository.py
 python3 scripts/check_dark_contrast.py                    # 暗色模式对比度（WCAG AA）
 python3 scripts/check_repository.py                       # 检查当前文件与例外是否一致
 git fetch origin
-python3 scripts/check_repository.py --base-ref origin/main # 另外校验例外只能删减
+python3 scripts/check_repository.py --base-ref origin/beta # 另外校验例外只能删减
 ./project_health_check.sh
 ./code_consistency_check.sh
 ./gradlew :app:testDebugUnitTest :app:assembleDebug --console=plain

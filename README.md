@@ -1,55 +1,52 @@
-# HITA Android 公测开发规范
+# HITA Android · beta 开发规范
 
-`HIT-A/HITA_Android_Beta` 的 `main` 同时维护 Android 公测源码和分发配置。根目录的 [update.json](update.json) 是客户端读取的推荐清单。源码合入和开放推荐分两次提交，便于确认哪份代码构建了用户收到的 APK。
+日常开发、问题跟踪和代码评审统一在 [HIT-A/HITA_Android](https://github.com/HIT-A/HITA_Android) 进行。开发者只需克隆本仓库。**功能 PR 默认选择 `beta` 为目标分支**，GitHub 默认分支 `main` 用于稳定版。
 
-## 环境与构建
+## 获取与构建
 
-使用 JDK 21、Android SDK Platform 35 和 36、Build Tools 36.0.0、Python 3.10+。通过仓库内的 Gradle Wrapper 构建。Windows 使用 `gradlew.bat`，Android SDK 路径写在本机 `local.properties`。
+安装 JDK 21、Android SDK Platform 35 和 36、Build Tools 36.0.0 及 Python 3.10+。使用 Gradle Wrapper，Windows 将 `./gradlew` 换成 `gradlew.bat`。
 
 ```bash
-git clone https://github.com/HIT-A/HITA_Android_Beta.git
-cd HITA_Android_Beta
+git clone -b beta https://github.com/HIT-A/HITA_Android.git
+cd HITA_Android
 ./gradlew :app:assembleDebug
 ./gradlew :app:testDebugUnitTest :timetable-core:test
-python -B -m unittest discover -v
 ```
 
-诊断包使用 `cn.limpu.hita.diag`。签名文件、私有 SDK、账号凭据和本地配置不得入库。依赖配置和设备测试见 [Android 开发指南](README_DEV.md)。
+已有完整克隆可执行 `git fetch origin` 和 `git switch beta`。在 Android Studio 打开工程根目录。诊断包使用独立包名 `cn.limpu.hita.diag`。环境配置及 MockJW 联调见 [Android 开发指南](README_DEV.md)。
 
-## 目录与职责
+## 分支与评审
 
-| 路径 | 职责 |
-| --- | --- |
-| `app/` | Android 界面、业务逻辑、教务数据源和本地数据库 |
-| `component/`、`style/`、`hitauser/` | 公共组件、样式和用户模块 |
-| `timetable-core/` | 纯 Kotlin 的课表分享、比较逻辑，保持独立于 Android |
-| `scripts/` | Android 工程检查与 CI 脚本 |
-| `tools/`、`tests/` | 公测分发校验、候选清单生成及回归测试 |
-
-## 提交与评审
-
-1. 从最新 `main` 切出 `feat/*`、`fix/*` 或 `chore/*` 短期分支。每个 PR 聚焦一项改动，合并后清理临时分支。
-2. 使用 Conventional Commits。PR 说明影响模块、复现步骤、验证结果和未覆盖场景。涉及数据库变更时附迁移与升级测试。
-3. 教务改动注明校区、培养层次和接口类型。用合成数据复测，提交前移除真实课表、账号、请求头和设备日志。
-4. 新增或替换图片、字体等二进制资源时同步审查 [资源摘要清单](tools/android_resources.json)。不要提交安装包、构建目录或签名材料。
-
-## 合入检查
-
-在完整克隆中执行。Android 检查以目标分支为基线，公测检查核对 Git 索引、分发清单及其历史。新增推荐还需要提供 Android Build Tools 路径。
+| 分支 | 用途 | 合入方向 |
+| --- | --- | --- |
+| `beta` | 日常开发、测试和候选版本 | 接收功能及修复 PR |
+| `main` | 正式版本 | 接收通过验收的发布 PR 和紧急修复 |
+| `feat/*`、`fix/*`、`refactor/*`、`chore/*` | 一项独立改动 | 通常从 `beta` 创建，合入后清理 |
+| `release/*` | RC 冻结后隔离验收 | 从已选定的候选提交创建，验收后向 `main` 提 PR |
 
 ```bash
 git fetch origin
-python -B scripts/check_repository.py --base-ref origin/main
-python -B -m tools.check_manifest
-python -B -m tools.check_source --revision HEAD
-python -B -m tools.check_repository --base "$(git rev-parse origin/main)" --build-tools "$ANDROID_HOME/build-tools/36.0.0"
+git switch --no-track -c fix/timetable-sync origin/beta
 ```
 
-## 公测发布顺序
+- 遵循 Conventional Commits。PR 写明复现步骤、影响范围、验证结果及未覆盖场景。数据库变更附迁移和覆盖升级测试。
+- 教务改动注明校区、培养层次和接口。使用合成数据，禁止提交账号、真实课表、请求头、签名材料、私有 SDK 和构建产物。
+- 正式版紧急修复从稳定提交切出分支。完成发版后同步修复及测试到 `beta`，关联原 PR。
 
-1. 合入源码并固定构建提交。使用唯一的 `3.x.y-beta.N` 或 `3.x.y-rc.N` 版本名，构建号高于已发布的正式版和公测版。
-2. 从该提交构建、签名并验证 APK。新预发布标签指向构建提交，附件包含版本化 APK 和 `SHA256SUMS.txt`。镜像同步后比对 SHA-256。
-3. 核对签名、版本、安装包摘要和升级路径。以构建提交的完整 SHA 填写 `sourceCommit`，单独提交 `update.json`。合并后复核远端推荐。
-4. 暂停推荐时将 `enabled` 设为 `false`、`release` 设为 `null`。保留已发布标签和历史附件。
+## 工程与检查
 
-[发布流程](docs/release.md) · [清单协议](docs/manifest.md) · [APK 校验](docs/apk.md) · [CI 与停发检查](docs/checks.md)
+`app/` 包含界面、数据层和业务逻辑。公共模块为 `component/`、`style/`、`hitauser/`，`timetable-core/` 保持纯 Kotlin，`macrobenchmark/` 用于性能测试。
+
+```bash
+python3 scripts/check_repository.py --base-ref origin/beta
+python3 scripts/check_android_resources.py
+```
+
+第一个命令按 PR 目标分支检查新增分层例外和链接。第二个检查 Git 暂存区。变更图片、字体、Gradle Wrapper 或信任库时，核实来源并同步 [资源 SHA-256 清单](scripts/android_resources.json)。
+
+## 发布边界
+
+1. **固定源码。** 版本改动先合入 `beta`，用 `git rev-parse HEAD` 记录干净构建的完整提交号。正式和公测构建号共用递增序列。
+2. **分发公测包。** Beta 和 RC 只在 [HITA_Android_Beta](https://github.com/HIT-A/HITA_Android_Beta) 创建预发布。按[分发流程](https://github.com/HIT-A/HITA_Android_Beta/blob/main/docs/release.md)验证签名、附件、镜像后，单独更新该仓库的推荐清单。构建提交写入 `sourceCommit`。
+3. **合入正式版。** 冻结候选提交，核对正式仓库的紧急修复，使用更高构建号和相同签名，验证从旧正式版和公测版覆盖升级。保留正式版说明与发布配置，经评审后合入 `main`。
+4. **保护旧客户端。** 本仓库的 Releases 只发正式版。旧正式客户端会从仓库级发布列表选取预发布版本，在本仓库勾选 Pre-release 也可能触发误推。详情见[更新机制](docs/app-update.md)。

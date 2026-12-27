@@ -4,13 +4,10 @@
 
 ## 公测源码与推荐
 
-[HIT-A/HITA_Android_Beta](https://github.com/HIT-A/HITA_Android_Beta) 的 `main` 同时保存源码与[公测清单](../update.json)。客户端通过 GitHub Contents API 和 Raw 读取 `main` 根目录的 `update.json`。请保留该路径及清单格式，确保已安装的客户端仍能获取推荐。
-
-1. 先推送并合入源码，记录实际构建提交的完整 ID。
-2. 用该提交构建签名 APK，在本仓库创建预发布，核验 APK、摘要和镜像。
-3. 最后单独更新清单。将 `release.sourceCommit` 指向构建提交，运行 `python -B -m tools.check_source --revision HEAD` 核验提交历史与版本，并按[公测发版流程](release.md)验证附件。清单合入后再测试已订阅客户端。
-
-追溯 `3.3.6-beta.6` 时请使用[原始源码提交 `27c4827b`](https://github.com/HIT-A/HITA_Android_Beta/commit/27c4827be8ab503b06c62fa5e39a68a711cae725)。该版发布标签指向整合前的分发记录，原始标签和附件保持不变。
+1. 版本修改先合入主仓库的 `beta` 分支，记录干净构建的完整提交 ID。版本名使用 `X.Y.Z-beta.N` 或 `X.Y.Z-rc.N`，构建号高于两渠道历史最高值。
+2. 在 [公测分发仓库](https://github.com/HIT-A/HITA_Android_Beta) 创建 Pre-release，附上版本化 APK 和 `SHA256SUMS.txt`。该仓库的新发布标签指向分发记录，构建来源由 `sourceCommit` 标识。禁止在主仓库发布 Beta 或 RC 附件，旧正式版会选到这些版本。
+3. 按[公测流程](https://github.com/HIT-A/HITA_Android_Beta/blob/main/docs/release.md)核验签名、附件和镜像，在分发仓库运行 `python -B -m tools.check_source --fetch` 校验构建来源，通过后再单独更新分发仓库的 `main/update.json`。仅推送客户端代码不会改变推荐。
+追溯 `3.3.6-beta.6` 时请使用[原始源码提交 `27c4827b`](https://github.com/HIT-A/HITA_Android/commit/27c4827be8ab503b06c62fa5e39a68a711cae725)。该版发布标签指向整合前的分发记录，原始标签和附件保持不变。
 
 ## 更新渠道
 

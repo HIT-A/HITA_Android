@@ -6,30 +6,8 @@ name: Android CI
 
 on:
   push:
-    branches: [main]
-    paths-ignore:
-      - 'update.json'
-      - 'docs/update.schema.json'
-      - 'tools/check_apk.py'
-      - 'tools/check_manifest.py'
-      - 'tools/check_release.py'
-      - 'tools/check_repository.py'
-      - 'tools/check_source.py'
-      - 'tools/prepare_candidate.py'
-      - 'tests/**'
-      - '.github/workflows/verify-beta.yml'
+    branches: [main, beta, master, dev]
   pull_request:
-    paths-ignore:
-      - 'update.json'
-      - 'docs/update.schema.json'
-      - 'tools/check_apk.py'
-      - 'tools/check_manifest.py'
-      - 'tools/check_release.py'
-      - 'tools/check_repository.py'
-      - 'tools/check_source.py'
-      - 'tools/prepare_candidate.py'
-      - 'tests/**'
-      - '.github/workflows/verify-beta.yml'
 
 permissions:
   contents: read

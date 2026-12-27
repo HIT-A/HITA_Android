@@ -26,10 +26,7 @@ HITA Agent is an Android app for Harbin Institute of Technology (HIT) students a
 ### Multi-Module Structure
 
 ```
-HITA_Android_Beta/
-├── update.json    # Client recommendation for the beta channel
-├── tools/         # Release preparation and validation
-├── tests/         # Distribution tests
+HITA_Android/
 ├── app/          # Main application — UI, business logic, agent system, data layer
 ├── component/    # Shared base classes: DataState, Result, BaseWebSource, ApiResponse
 ├── hitauser/     # User module — auth, profile, login, isolated Room DB (UserDatabase)
@@ -127,7 +124,7 @@ Defined in `app/build.gradle`:
 
 `./project_health_check.sh` validates required project files and repository hygiene. `./code_consistency_check.sh` runs the same hygiene gate; it does not assign arbitrary scores to names or constants. CI schedules JVM tests for all four Android modules and `:timetable-core:test :timetable-core:jar`, builds the app Debug APK, and runs all four modules' instrumentation tests serially on an API 35 emulator. JVM XML and device XML retain their module paths; `style` currently has real device tests and no JVM test sources, so its `NO-SOURCE` JVM task is not test evidence. CI explicitly runs `:style:verifyReleaseResources :style:assembleRelease` with `--rerun-tasks --no-build-cache`; keep Release resource verification enabled. This library build does not require app Release signing. Local Markdown file links, runtime databases, APKs and stale build artifacts are checked by `python3 scripts/check_repository.py`; Room JSON schemas and source fonts are retained.
 
-The same checker rejects textual `cn.limpu.hita.ui.` references in Kotlin/Java sources under `app/src/main/java/cn/limpu/hita/data/` and `timetable-core/src/main/`; the original app protocol/comparison paths remain guarded if files are reintroduced there. Historical exceptions in `scripts/layer_allowlist.txt` match an exact source path plus reference; remove the entry when its reference disappears. PR CI compares exceptions with the PR base commit and rejects additions or replacements. Run `python3 scripts/check_repository.py --base-ref origin/main` locally after fetching; see [README_DEV.md](README_DEV.md) for scope and baseline initialization.
+The same checker rejects textual `cn.limpu.hita.ui.` references in Kotlin/Java sources under `app/src/main/java/cn/limpu/hita/data/` and `timetable-core/src/main/`; the original app protocol/comparison paths remain guarded if files are reintroduced there. Historical exceptions in `scripts/layer_allowlist.txt` match an exact source path plus reference; remove the entry when its reference disappears. PR CI compares exceptions with the PR base commit and rejects additions or replacements. Run `python3 scripts/check_repository.py --base-ref origin/beta` locally after fetching; see [README_DEV.md](README_DEV.md) for scope and baseline initialization.
 
 PDF resources come from the pinned PDFBox Android dependency. Initialize `PDFBoxResourceLoader` in `HApplication` before parsing; do not reflect into internal CMap caches or re-copy library assets. Chinese PDF regression tests use predefined GB1/CNS1 CMaps without embedded ToUnicode shortcuts; run `PdfResourceInstrumentedTest` on a device after changing PDF dependencies or packaging.
 
@@ -135,11 +132,11 @@ PDF resources come from the pinned PDFBox Android dependency. Initialize `PDFBox
 
 ### 每次会话开始时 — Codex 必须执行
 
-先确认 `origin` 指向公测仓库 `HIT-A/HITA_Android_Beta`，再获取 `main` 的最新提交。
+先确认 `origin` 指向 `HIT-A/HITA_Android`，再获取 `beta` 的最新提交。
 
 ```bash
 git fetch origin
-git log HEAD..origin/main --oneline
+git log HEAD..origin/beta --oneline
 ```
 
 有差异 → 报告用户，等用户决定 merge/rebase 后再继续。
@@ -172,7 +169,7 @@ fix/xxx         # bug 修复
 refactor/xxx    # 重构（不改行为）
 chore/xxx       # 构建、发布、文档等维护
 ```
-一个分支只做一个功能。合入 `main` 后清理临时分支。不要直接在 `main` 上改。公测源码、发版工具和更新清单都保存在 `main`。
+日常开发从 `beta` 创建短期分支，PR 提到 `beta`。稳定版发布和紧急修复才合入 `main`，正式修复同步回 `beta`。合入后清理短期分支。
 
 ### 提交与推送纪律
 
@@ -191,11 +188,12 @@ chore/xxx       # 构建、发布、文档等维护
 
 只有用户明确要求发 Release 时才执行。推送源码、公开预发布和开放客户端推荐是三个独立动作，按已获授权的范围执行。正式版查询和下载仍使用 [HIT-A/HITA_Android](https://github.com/HIT-A/HITA_Android/releases)。
 
-1. 在功能分支更新 `app/build.gradle` 的版本名和构建号。构建号须高于两个渠道已发布的最高值。若升级 `AppDatabase.VERSION`，同步更新 `AppDatabaseUpgradePathTest.SHIPPED_VERSIONS`。通过检查后先推送源码并合入 `HIT-A/HITA_Android_Beta` 的 `main`。此时保持 `update.json` 不变。
-2. 记录用于构建的完整提交 ID，从该提交构建并核验签名 APK。新标签以该提交为目标，格式为 `v<版本号>-beta.N` 或 `v<版本号>-rc.N`。在 `HIT-A/HITA_Android_Beta` 创建预发布，一次附上 `HITA_v<完整版本名>.apk` 和 `SHA256SUMS.txt`，确认勾选 Pre-release。切勿提交 APK、签名材料或本地配置。
-3. 按[公测发布流程](docs/release.md)核验公开附件与镜像。最后单独更新根目录 `update.json`，将 `release.sourceCommit` 填为实际构建提交的完整 ID。运行 `python -B -m tools.check_source --revision HEAD`，核对清单指向的源码在 Git 历史中且版本匹配，再按[验收说明](docs/checks.md)完成推荐检查。
+1. 版本修改先合入主仓库的 `beta` 分支，记录干净构建的完整提交 ID。版本名使用 `X.Y.Z-beta.N` 或 `X.Y.Z-rc.N`，构建号高于两渠道历史最高值。
+2. 在 [公测分发仓库](https://github.com/HIT-A/HITA_Android_Beta) 创建 Pre-release，附上版本化 APK 和 `SHA256SUMS.txt`。该仓库的新发布标签指向分发记录，构建来源由 `sourceCommit` 标识。禁止在主仓库发布 Beta 或 RC 附件，旧正式版会选到这些版本。
+3. 按[公测流程](https://github.com/HIT-A/HITA_Android_Beta/blob/main/docs/release.md)核验签名、附件和镜像，在分发仓库运行 `python -B -m tools.check_source --fetch` 校验构建来源，通过后再单独更新分发仓库的 `main/update.json`。仅推送客户端代码不会改变推荐。
+若升级 `AppDatabase.VERSION`，同步更新 `AppDatabaseUpgradePathTest.SHIPPED_VERSIONS` 并验证数据库升级。
 
-历史版本 `3.3.6-beta.6` 的原始构建源码为 [`27c4827b`](https://github.com/HIT-A/HITA_Android_Beta/commit/27c4827be8ab503b06c62fa5e39a68a711cae725)。该版预发布标签指向整合前的分发记录，追溯构建应以 `sourceCommit` 为准。保留既有标签、附件和清单历史。
+历史版本 `3.3.6-beta.6` 的原始构建源码为 [`27c4827b`](https://github.com/HIT-A/HITA_Android/commit/27c4827be8ab503b06c62fa5e39a68a711cae725)。该版预发布标签指向整合前的分发记录，追溯构建应以 `sourceCommit` 为准。保留既有标签、附件和清单历史。
 
 **Release notes 模板**：
 ```
