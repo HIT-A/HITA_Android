@@ -93,8 +93,22 @@ class CampusNoticeReaderInstrumentedTest {
             // WebView rounds adjacent accessibility bounds outwards to whole pixels.
             assertTrue("姓名 $name 课程 $course", name.centerX() < course.left && name.centerY() in course.top..course.bottom)
             assertTrue("第一行 $name 第二行 $next", name.centerY() < next.top && name.centerX() in next.left..next.right)
-            assertTrue(item("表后说明").visibleBounds.top > next.bottom)
-            item("表内附件.pdf").click()
+            val after = item("表后说明").visibleBounds
+            assertTrue(after.top > next.bottom)
+            // 不同版本的 WebView 会将链接名放在文本或无障碍描述中，节点也可能晚于表格更新。
+            val label = "表内附件.pdf"
+            val end = SystemClock.uptimeMillis() + 8_000
+            var link: android.graphics.Rect? = null
+            while (link == null && SystemClock.uptimeMillis() < end) {
+                if (android.os.Build.VERSION.SDK_INT >= 33) instrumentation.uiAutomation.clearCache()
+                val node = device.findObject(By.descContains(label)) ?: device.findObject(By.textContains(label))
+                link = node?.visibleBounds?.takeIf {
+                    !it.isEmpty && it.centerY() > next.centerY() && it.centerY() < after.top
+                }
+                if (link == null) SystemClock.sleep(80)
+            }
+            val bounds = checkNotNull(link) { "表格内未找到可见的附件链接 $label" }
+            assertTrue(device.click(bounds.centerX(), bounds.centerY()))
             await { clicked.get() != null }
             assertEquals("https://info.hitsz.edu.cn/files/result.pdf" to "表内附件.pdf", clicked.get())
         }

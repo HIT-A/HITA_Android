@@ -9,6 +9,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.Until
+import cn.limpu.hita.R
 import cn.limpu.hita.data.model.timetable.TimetableVersionSummary
 import cn.limpu.hita.data.repository.*
 import cn.limpu.hita.feature.timetable.version.*
@@ -97,9 +98,14 @@ class TimetableVersionsUiInstrumentedTest {
                     })
                 } } })
             }
-            assertNotNull(device.wait(Until.findObject(By.text("原安排")), 5000))
-            device.findObject(By.text("保留原安排")).click()
-            InstrumentationRegistry.getInstrumentation().waitForIdleSync()
+            val instrumentation = InstrumentationRegistry.getInstrumentation()
+            val context = instrumentation.targetContext
+            // 冲突时左列是上次教务记录，不能标成用户当前的本地安排。
+            assertNotNull(device.wait(Until.findObject(By.text(context.getString(R.string.timetable_source_last_record))), 5000))
+            assertEquals(0, kept.get())
+            val keep = By.text(context.getString(R.string.timetable_source_keep_local))
+            requireNotNull(device.wait(Until.findObject(keep), 5000)).click()
+            instrumentation.waitForIdleSync()
             assertEquals(1, kept.get())
         }
     }
