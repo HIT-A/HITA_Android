@@ -5,6 +5,7 @@ import cn.limpu.hita.data.model.eas.ScoreQueryResult
 import cn.limpu.hita.data.model.eas.ScoreSummary
 import cn.limpu.hita.data.model.eas.ScoreSummaryScope
 import cn.limpu.hita.data.model.eas.TermItem
+import cn.limpu.hita.ui.eas.academicRefreshFailure
 import cn.limpu.hita.ui.eas.requiresAcademicLogin
 import cn.limpu.hita.ui.eas.sameTermKey
 import com.google.gson.Gson
@@ -43,6 +44,20 @@ internal fun scoreTermRange(
     } else {
         emptyList()
     }
+}
+
+/** 深圳本研成绩已成功，而学期列表只读到了缓存时，区分这两个请求的结果。 */
+internal fun scoreRefreshFeedback(
+    shenzhenApi: Boolean, scores: DataState<*>?, terms: DataState<*>?, cachedTermMessage: String,
+): DataState<*>? {
+    val failure = academicRefreshFailure(scores, terms) ?: return null
+    if (shenzhenApi && terms?.fromCache == true && failure === terms && terms.refreshFailed &&
+        terms.requiresAcademicLogin() && scores?.state == DataState.STATE.SUCCESS &&
+        scores.data != null && !scores.fromCache && academicRefreshFailure(scores) == null
+    ) {
+        return DataState<Unit>(DataState.STATE.FETCH_FAILED, cachedTermMessage)
+    }
+    return failure
 }
 
 internal fun queryScoreTerms(

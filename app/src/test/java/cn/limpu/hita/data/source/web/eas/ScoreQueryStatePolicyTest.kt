@@ -10,7 +10,7 @@ import org.junit.Test
 
 class ScoreQueryStatePolicyTest {
     @Test
-    fun `expired Web summary preserves successful API scores and summary`() {
+    fun `expired Web summary preserves the successful Web result and signals reauthentication`() {
         val apiScore = CourseScoreItem().apply {
             courseCode = "COMP1001"
             courseName = "程序设计"

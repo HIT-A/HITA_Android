@@ -147,6 +147,86 @@ class ShenzhenAcademicScoreContractTest : ShenzhenAcademicContractHarness() {
     }
 
     @Test
+    fun apiScoreFlowStillRequiresLoginWhenTheListRejectsTheOnlySession() = runBlocking {
+        apiResponse = { json("{}", 401) }
+        val state = source.getPersonalScoresWithSummaryFlow(term, apiToken(), EASService.TestType.NORMAL)
+            .toList().single()
+        assertEquals(DataState.STATE.NOT_LOGGED_IN, state.state)
+        assertNull(state.data)
+        assertEquals(API_SCORES_PATH, apiRequests.single().path)
+        assertTrue(webRequests.isEmpty())
+    }
+
+    @Test
+    fun expiredOptionalWebGpaCannotInvalidateSuccessfulApiScores() = runBlocking {
+        apiResponse = { request ->
+            when (request.path) {
+                API_SCORES_PATH -> json(API_SCORES)
+                API_SUMMARY_PATH -> json(LEGACY_SUMMARY)
+                else -> error("未配置 API ${request.path}")
+            }
+        }
+        val cases = listOf(401 to "{}", 200 to """{"code":2005,"message":"synthetic session ended"}""")
+        for ((status, body) in cases) {
+            webResponse = { json(body, status) }
+            val token = bothSessions().apply { shenzhenApiRole = "01" }
+            val states = source.getPersonalScoresWithSummaryFlow(term, token, EASService.TestType.NORMAL).toList()
+            assertEquals(2, states.size)
+            for (state in states) {
+                assertEquals(DataState.STATE.SUCCESS, state.state)
+                assertEquals(DataState.STATE.NOTHING, state.stateRetried)
+                assertFalse(state.refreshFailed)
+                assertApiScore(requireNotNull(state.data).items.single())
+            }
+            val summary = requireNotNull(states.last().data?.summary)
+            assertEquals(ScoreSummaryScope.CUMULATIVE, summary.scope)
+            assertEquals("81.25", summary.weightedAverage)
+            assertEquals("7", summary.rank)
+            assertEquals("", summary.gpa)
+            assertFalse(token.shenzhenApiRejected)
+        }
+        assertEquals(List(cases.size) { listOf(API_SCORES_PATH, API_SUMMARY_PATH) }.flatten(), apiRequests.map { it.path })
+        assertTrue(apiRequests.all { it.getHeader("rolecode") == "01" })
+        assertEquals(List(cases.size) { OFFICIAL_SUMMARY_PATH }, webRequests.map { it.path })
+        assertTrue(webRequests.all { it.getHeader("authorization") == null })
+    }
+
+    @Test
+    fun expiredOptionalApiSummaryKeepsTheBearerAndTheNextScoreQueryOnApi() = runBlocking {
+        val token = bothSessions().apply { shenzhenApiRole = "01" }
+        val originalCookies = token.cookies.toMap()
+        val reloginAllowed = token.allowShenzhenApiRelogin
+        apiResponse = { request ->
+            when (request.path) {
+                API_SCORES_PATH -> json(API_SCORES_WITH_INLINE_SUMMARY)
+                API_SUMMARY_PATH -> json("{}", 401)
+                else -> error("未配置 API ${request.path}")
+            }
+        }
+        webResponse = { request ->
+            assertEquals(OFFICIAL_SUMMARY_PATH, request.path)
+            json(OFFICIAL_SUMMARY)
+        }
+        repeat(2) {
+            val states = source.getPersonalScoresWithSummaryFlow(term, token, EASService.TestType.NORMAL).toList()
+            assertEquals(2, states.size)
+            assertApiScore(requireNotNull(states.first().data).items.single())
+            assertEquals("78.5", states.first().data?.summary?.weightedAverage)
+            assertEquals("3.8", states.last().data?.summary?.gpa)
+            assertEquals(ScoreSummaryScope.SELECTED_TERM, states.last().data?.summary?.scope)
+            assertTrue(states.all { it.state == DataState.STATE.SUCCESS && it.stateRetried == DataState.STATE.NOTHING })
+            assertFalse(token.shenzhenApiRejected)
+            assertEquals(reloginAllowed, token.allowShenzhenApiRelogin)
+            assertEquals("local-api-token", token.accessToken)
+            assertEquals("01", token.shenzhenApiRole)
+            assertEquals(originalCookies, token.cookies)
+        }
+        assertEquals(listOf(API_SCORES_PATH, API_SUMMARY_PATH, API_SCORES_PATH, API_SUMMARY_PATH), apiRequests.map { it.path })
+        assertTrue(apiRequests.all { it.getHeader("authorization") == "bearer local-api-token" })
+        assertEquals(listOf(OFFICIAL_SUMMARY_PATH, OFFICIAL_SUMMARY_PATH), webRequests.map { it.path })
+    }
+
+    @Test
     fun apiEmptyScoreArrayIsSuccessful() {
         apiResponse = { json("""{"content":[]}""") }
 
@@ -359,8 +439,12 @@ class ShenzhenAcademicScoreContractTest : ShenzhenAcademicContractHarness() {
         }
 
         observe { source.getPersonalScoresWithSummary(term, bothSessions(), EASService.TestType.NORMAL) }.use { observed ->
-            val state = observed.await { it.message == "深圳 Web 会话已失效" }
+            observed.await { it.data?.summary?.scope == ScoreSummaryScope.CUMULATIVE }
+            awaitWorkerCompletion()
+            val state = observed.values.last()
             assertEquals(DataState.STATE.SUCCESS, state.state)
+            assertTrue(observed.values.all { it.stateRetried == DataState.STATE.NOTHING })
+            assertNull(state.message)
             assertApiScore(requireNotNull(state.data).items.single())
             assertEquals(ScoreSummaryScope.CUMULATIVE, state.data?.summary?.scope)
             assertEquals("81.25", state.data?.summary?.weightedAverage)

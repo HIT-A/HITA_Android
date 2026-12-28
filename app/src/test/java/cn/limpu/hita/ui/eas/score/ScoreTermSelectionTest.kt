@@ -109,6 +109,24 @@ class ScoreTermSelectionTest {
     }
 
     @Test
+    fun `cached term failure does not invalidate fresh Shenzhen API scores`() {
+        val live = DataState("live scores")
+        val terms = DataState("terms").setFromCache(true).setStale(null).setRetryState(DataState.STATE.NOT_LOGGED_IN)
+        val message = "学期列表待刷新"
+        val result = scoreRefreshFeedback(true, live, terms, message)
+        assertEquals(message, result?.message)
+        assertFalse(result.requiresAcademicLogin())
+        assertTrue(terms.requiresAcademicLogin())
+        assertEquals(terms, scoreRefreshFeedback(false, live, terms, message))
+        val cached = DataState("cached scores").setFromCache(true)
+        assertEquals(terms, scoreRefreshFeedback(true, cached, terms, message))
+        val expired = DataState("partial scores").setRetryState(DataState.STATE.TOKEN_INVALID)
+        assertEquals(expired, scoreRefreshFeedback(true, expired, terms, message))
+        val unavailable = DataState<String>(DataState.STATE.NOT_LOGGED_IN)
+        assertEquals(unavailable, scoreRefreshFeedback(true, live, unavailable, message))
+    }
+
+    @Test
     fun `partial network failure offers retry and expired login still takes precedence`() {
         val partial = DataState("partial").setRetryState(DataState.STATE.FETCH_FAILED)
         val expired = DataState("current").setRetryState(DataState.STATE.TOKEN_INVALID)

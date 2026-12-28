@@ -109,6 +109,8 @@ internal object ShenzhenSelectedCourseIdentityParser {
         ?.takeIf { it.isNotEmpty() && !it.equals("null", ignoreCase = true) }
 }
 
+internal const val SHENZHEN_CUMULATIVE_SCORE_PATH = "/app/cjgl/xfj"
+
 /**
  * 深圳校区教务学术模块：选课、成绩、培养方案。
  *
@@ -1855,23 +1857,18 @@ internal class ShenzhenAcademicWebSource(
                 })
             }
         }
-        var latest = ScoreQueryResult(items, extractScoreSummary(json))
-        emit(DataState(latest, DataState.STATE.SUCCESS))
+        emit(DataState(ScoreQueryResult(items, extractScoreSummary(json)), DataState.STATE.SUCCESS))
         currentCoroutineContext().ensureActive()
         withContext(Dispatchers.IO) { fetchLegacyCumulativeScoreSummary(token) }
             ?.let { cumulative ->
                 currentCoroutineContext().ensureActive()
-                latest = ScoreQueryResult(items, cumulative)
-                emit(DataState(latest, DataState.STATE.SUCCESS))
+                emit(DataState(ScoreQueryResult(items, cumulative), DataState.STATE.SUCCESS))
             }
         currentCoroutineContext().ensureActive()
-        when (val official = withContext(Dispatchers.IO) { fetchOfficialWebScoreSummary(term, token) }) {
-            is OfficialWebScoreSummaryResult.Available -> {
-                latest = ScoreQueryResult(items, official.summary)
-                emit(DataState(latest, DataState.STATE.SUCCESS))
-            }
-            OfficialWebScoreSummaryResult.AuthExpired -> emit(ScoreQueryStatePolicy.sessionExpired(latest))
-            OfficialWebScoreSummaryResult.Unavailable -> Unit
+        // 本研已返回成绩。旧网页会话只用于补充学期 GPA，不能把本研查询标为过期。
+        val official = withContext(Dispatchers.IO) { fetchOfficialWebScoreSummary(term, token) }
+        if (official is OfficialWebScoreSummaryResult.Available) {
+            emit(DataState(ScoreQueryResult(items, official.summary), DataState.STATE.SUCCESS))
         }
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -1947,7 +1944,7 @@ internal class ShenzhenAcademicWebSource(
                     }
                     // 课程成绩先返回，汇总接口较慢或超时时不能阻塞列表展示。
                     val stableItems = result.toList()
-                    var latestResult = ScoreQueryResult(stableItems, extractScoreSummary(jo))
+                    val latestResult = ScoreQueryResult(stableItems, extractScoreSummary(jo))
                     LogUtils.d(
                         "getPersonalScoresWithSummary: API items=${stableItems.size} " +
                             "summary=${latestResult.summary != null}"
@@ -1955,22 +1952,11 @@ internal class ShenzhenAcademicWebSource(
                     res.postValue(DataState(latestResult))
 
                     fetchLegacyCumulativeScoreSummary(token)?.let { cumulative ->
-                        latestResult = ScoreQueryResult(stableItems, cumulative)
-                        res.postValue(DataState(latestResult))
+                        res.postValue(DataState(ScoreQueryResult(stableItems, cumulative)))
                     }
-                    when (val official = fetchOfficialWebScoreSummary(term, token)) {
-                        is OfficialWebScoreSummaryResult.Available -> {
-                            latestResult = ScoreQueryResult(stableItems, official.summary)
-                            res.postValue(DataState(latestResult))
-                        }
-                        OfficialWebScoreSummaryResult.AuthExpired -> {
-                            LogUtils.w(
-                                "getPersonalScoresWithSummary: Web summary session expired; " +
-                                    "preserving ${stableItems.size} API items"
-                            )
-                            res.postValue(ScoreQueryStatePolicy.sessionExpired(latestResult))
-                        }
-                        OfficialWebScoreSummaryResult.Unavailable -> Unit
+                    val official = fetchOfficialWebScoreSummary(term, token)
+                    if (official is OfficialWebScoreSummaryResult.Available) {
+                        res.postValue(DataState(ScoreQueryResult(stableItems, official.summary)))
                     }
                 } ?: run {
                     res.postValue(DataState(DataState.STATE.FETCH_FAILED))
@@ -2130,7 +2116,7 @@ internal class ShenzhenAcademicWebSource(
     private fun fetchLegacyCumulativeScoreSummary(token: EASToken): ScoreSummary? {
         return try {
             val body = """{"type":"json","ksxnxq":"-1-1","jsxnxq":"-1-1","pylx":"${token.getStudentType()}"}"""
-            val resp = jsonPost(token, "/app/cjgl/xfj", body)
+            val resp = jsonPost(token, SHENZHEN_CUMULATIVE_SCORE_PATH, body)
             val jo = JsonUtils.getJsonObject(resp.body())
             if (isAuthExpiredResponse(resp) || isAuthExpiredJson(jo)) {
                 return null
