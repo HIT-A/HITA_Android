@@ -5,6 +5,7 @@ import android.util.Log
 import androidx.lifecycle.LiveData
 import androidx.lifecycle.MutableLiveData
 import cn.limpu.hita.data.model.timetable.TimePeriodInDay
+import cn.limpu.hita.data.source.dao.TimetableVersionDao
 import com.google.gson.Gson
 import java.io.File
 import java.io.IOException
@@ -168,7 +169,8 @@ class TimetableChangeStore @Inject constructor(application: Application) {
     private class Draft(val before: PersistedState, var current: PersistedState = before)
 
     private class SharedState(initial: PersistedState, var loadFailure: Exception? = null) {
-        var cached = initial
+        // Room 事务中只读已发布的不可变快照，不能反向获取变更锁。
+        @Volatile var cached = initial
         val draft = ThreadLocal<Draft>()
         val liveData = MutableLiveData(initial.toChangeState())
     }
@@ -337,12 +339,29 @@ class TimetableChangeStore @Inject constructor(application: Application) {
         }
     }
 
-    internal fun confirmedSource(table: String, owners: List<String>): String? = synchronized(lock) {
+    internal fun selectedOwner(table: String): String? = cached.syncSources[table]?.owner
+
+    internal fun confirmedSource(table: String, owners: List<String>): String? =
         cached.syncSources[table]?.takeIf { it.history == owners.toSet() && it.owner in owners }?.owner
+
+    /**
+     * 在调用方的 Room 事务内校验目标。历史记录本身不能授予同步资格；
+     * 多归属时还必须有对当前整组来源有效的显式选择。仅本地操作可兼容无基线的旧表。
+     */
+    internal fun permitsSource(
+        dao: TimetableVersionDao, table: String, owner: String, allowUnbound: Boolean = false,
+    ): Boolean {
+        val selected = cached.syncSources[table]
+        val sources = dao.sourceOwners(table)
+        if (sources.isEmpty()) return allowUnbound && selected == null
+        if (owner.isBlank() || owner !in sources) return false
+        val owners = dao.removalOwners(table)
+        return if (selected == null) owners.singleOrNull() == owner
+        else selected.owner == owner && selected.history == owners.toSet()
     }
 
     internal fun confirmSource(table: String, owner: String, owners: List<String>) = synchronized(lock) {
-        require(owner.isNotBlank() && owner in owners && owners.size > 1)
+        require(owner.isNotBlank() && owner in owners)
         check(cached.syncSources[table]?.owner.let { it == null || it == owner }) { "课表已关联其他账号" }
         mutate { it.copy(syncSources = it.syncSources + (table to SyncSource(owner, owners.toSet()))) }
     }

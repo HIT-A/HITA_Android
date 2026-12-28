@@ -55,6 +55,7 @@ class TimetableSourceApplier internal constructor(
             val item = changeStore.currentState().decisions.firstOrNull {
                 it.termId == termId && it.courseKey == courseKey
             } ?: error("待确认项不存在或已处理")
+            verifySelectedSource(item.timetableId, null)
             applyCourseDecision(item)
             changeStore.consumeDecision(termId, courseKey)
         }
@@ -97,11 +98,10 @@ class TimetableSourceApplier internal constructor(
 
     // 已打开的旧弹窗也必须服从后续手动导入所确认的来源。
     private fun verifySelectedSource(table: String, owner: String?) {
-        val selected = changeStore.currentState().syncOwners[table] ?: return
-        val dao = database.timetableVersionDao()
-        check(selected == owner && selected == easPreferenceSource.teachingOwner.current &&
-            changeStore.confirmedSource(table, dao.removalOwners(table)) == selected &&
-            selected in dao.sourceOwners(table)) { "课表来源已变化，请重新检查" }
+        val current = easPreferenceSource.teachingOwner.current
+        check((owner.isNullOrBlank() || owner == current) && changeStore.permitsSource(
+            database.timetableVersionDao(), table, current, allowUnbound = true,
+        )) { "课表来源已变化，请重新检查" }
     }
 
     /** 保留当前课表：丢弃整批挂起的源端数据，并为缺失课建立 veto 追踪避免反复询问。 */

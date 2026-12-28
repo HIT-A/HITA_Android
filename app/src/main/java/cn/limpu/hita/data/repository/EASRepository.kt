@@ -134,7 +134,7 @@ class EASRepository @Inject internal constructor(
         timetableChangeStore, timetableMutationLock, database,
         database.eventItemDao(), database.timetableDao(), database.subjectDao(),
         database.classroomCacheDao(), database.scoreCacheDao(),
-        database.timetableGroupDao(), ExamImportRepository(database),
+        database.timetableGroupDao(), ExamImportRepository(database, application),
         TimetableSnapshotStore(application, database), Gson(),
         LegacyTimetableImportGrouping(application, database), serviceFactories,
     )

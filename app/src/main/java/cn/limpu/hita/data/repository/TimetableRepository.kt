@@ -122,6 +122,7 @@ class TimetableRepository @Inject internal constructor(
     private val easPreferenceSource by lazy {
         EasPreferenceSource(application.applicationContext)
     }
+    private val timetableChanges by lazy { TimetableChangeStore(application) }
     private val followedTeachingSectionStore by lazy {
         FollowedTeachingSectionStore(application.applicationContext)
     }
@@ -1264,8 +1265,9 @@ class TimetableRepository @Inject internal constructor(
         }
         require(!TimetableVersionStore.isProjection(table)) { "投影课表只能在来源页面修改" }
         if (!table.code.isNullOrBlank()) {
-            val owners = database.timetableVersionDao().sourceOwners(id)
-            require(owners.isEmpty() || easPreferenceSource.teachingOwner.current in owners) {
+            require(timetableChanges.permitsSource(
+                database.timetableVersionDao(), id, easPreferenceSource.teachingOwner.current, allowUnbound = true,
+            )) {
                 "此教务课表属于其他账号"
             }
         }

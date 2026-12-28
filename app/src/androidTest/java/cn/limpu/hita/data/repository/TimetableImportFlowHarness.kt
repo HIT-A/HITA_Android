@@ -87,7 +87,7 @@ internal class TimetableImportFlowHarness(campus: EASToken.Campus = EASToken.Cam
         queryTerms = { calls += "terms"; fetchTerms() }, applicationScope = scope,
         database = database,
         timetableGroupDao = database.timetableGroupDao(),
-        examImportRepository = ExamImportRepository(database),
+        examImportRepository = ExamImportRepository(database, application),
         autoGroupImportedTimetable = {},
         examReads = examReads,
     )

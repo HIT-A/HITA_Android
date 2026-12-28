@@ -187,11 +187,17 @@ class TimetableVersionsInstrumentedTest {
     }
 
     @Test fun sourceBaselineDoesNotGetTrimmedWithVersions() {
-        db.timetableVersionDao().saveSource(TimetableSourceBaselineEntity("owner", "table", "baseline"))
+        val owner = cn.limpu.hita.data.source.preference.EasPreferenceSource(
+            ApplicationProvider.getApplicationContext<Application>()
+        ).teachingOwner.current
+        db.timetableVersionDao().saveSource(TimetableSourceBaselineEntity(owner, "table", "baseline"))
         versions.list("table")
         repeat(8) { i -> sourceEdit(event().apply { name = "课$i" }) }
         assertEquals(5, versions.list("table").size)
-        assertEquals("baseline", db.timetableVersionDao().source("owner", "table")?.payload)
+        assertEquals("baseline", db.timetableVersionDao().source(owner, "table")?.payload)
+        // 版本保留上限不应允许另一个账号通过读历史复制原始版本。
+        assertTrue(TimetableVersionStore(db, "other-owner").list("table").isEmpty())
+        assertEquals(listOf(owner), db.timetableVersionDao().removalOwners("table"))
     }
 
     @Test fun colorAndNameChangesDoNotCreateCourseVersions() {
