@@ -99,6 +99,47 @@ class CourseReminderWorkerInstrumentedTest {
     }
 
     @Test
+    fun roomOnlyChangesDoNotReplayButTheSameIdCanFireAtANewTime() {
+        val id = insertClass(timetableId, minutesFromNow = 14)
+        CourseReminderStore(app).apply {
+            setEnabled(true)
+            setReminderMinutes(15)
+        }
+        buildWorker().doWork()
+        assertEquals(1, sentReminderCount())
+        val dao = database.eventItemDao()
+        val course = dao.getEventsInIdsIncludingHiddenSync(listOf(id)).single()
+        course.place = "B202"
+        dao.updateEventSync(course)
+        buildWorker().doWork()
+        assertEquals(1, sentReminderCount())
+
+        // 在两分钟到期窗口内移动半分钟，既不用等待，也能用同一 ID 观测两个不同的触发时刻。
+        course.from = Timestamp(course.from.time + 30_000L)
+        course.to = Timestamp(course.to.time + 30_000L)
+        dao.updateEventSync(course)
+        buildWorker().doWork()
+        buildWorker().doWork()
+        assertEquals(2, sentReminderCount())
+    }
+
+    @Test
+    fun futureReminderReleasesTheOldUntimedSentKeyEvenWithoutAnImmediateNotification() {
+        val id = insertClass(timetableId, minutesFromNow = 40)
+        CourseReminderStore(app).apply {
+            setEnabled(true)
+            setReminderMinutes(15)
+        }
+        app.getSharedPreferences(SENT_PREFS, Context.MODE_PRIVATE).edit()
+            .putString("date", cn.limpu.hita.utils.TimeTools.getDateString(java.util.Calendar.getInstance()))
+            .putStringSet("sent_ids", setOf("$id#start#15"))
+            .commit()
+
+        buildWorker().doWork()
+        assertEquals(0, sentReminderCount())
+    }
+
+    @Test
     fun eventOutsideReminderWindowIsIgnored() {
         insertClass(timetableId, minutesFromNow = 40)
         CourseReminderStore(app).apply {

@@ -7,6 +7,7 @@ import cn.limpu.hita.data.model.timetable.EventItem
 import cn.limpu.hita.data.model.timetable.TermSubject
 import cn.limpu.hita.data.model.timetable.Timetable
 import cn.limpu.hita.data.source.preference.EasPreferenceSource
+import cn.limpu.hita.data.work.CourseReminderScheduler
 import cn.limpu.hita.utils.ColorTools
 import cn.limpu.hita.utils.CourseNameUtils
 import java.sql.Timestamp
@@ -30,6 +31,7 @@ class TimetableSourceApplier internal constructor(
     private val changeStore: TimetableChangeStore,
     private val timetableMutationLock: TimetableMutationLock,
     private val database: AppDatabase,
+    private val onScheduleChanged: (() -> Unit)? = null,
 ) {
     @Inject constructor(
         application: Application,
@@ -37,7 +39,7 @@ class TimetableSourceApplier internal constructor(
         changeStore: TimetableChangeStore,
         timetableMutationLock: TimetableMutationLock,
     ) : this(application, easPreferenceSource, changeStore, timetableMutationLock,
-        AppDatabase.getDatabase(application))
+        AppDatabase.getDatabase(application), { CourseReminderScheduler.onTimetableChanged(application) })
 
     private val appContext = application.applicationContext
     private val eventItemDao = database.eventItemDao()
@@ -125,7 +127,7 @@ class TimetableSourceApplier internal constructor(
      * 所有课表同一事务落库，提交成功后才清除待确认项、记住忽略；失败时两者原样保留可重试。
      */
     fun applyPendingConfirmations(adopted: Set<String>, remember: Collection<String>) {
-        recovery.commit {
+        val scheduleChanged = recovery.commit {
             val state = changeStore.currentState()
             val handled = adopted + remember
             val updates = state.pendingUpdates.filter { update -> update.rows.any { it.fingerprint in handled } }
@@ -138,7 +140,7 @@ class TimetableSourceApplier internal constructor(
                 if (revised.isNotEmpty()) {
                     // 旧弹窗的选择不能授权另一组调整。整批留待用户核对，已撤回的变更直接消除。
                     changeStore.recordPendingUpdates(state.pendingUpdates.mapNotNull { revised.getOrDefault(it, it) })
-                    return@commit
+                    return@commit false
                 }
                 for ((timetableId, group) in updates.groupBy { it.timetableId }) {
                     val selected = group.filter { update -> update.rows.any { it.fingerprint in adopted } }
@@ -150,6 +152,22 @@ class TimetableSourceApplier internal constructor(
             val occurrences = updates.filter { !it.ownerKey.isNullOrBlank() }.flatMap { it.rows }
                 .filter { it.isOccurrenceChange() }.mapTo(hashSetOf()) { it.fingerprint }
             changeStore.rememberIgnored(remember.filterNot { it in occurrences })
+            updates.any { update ->
+                update.rows.any { row ->
+                    val before = row.expectedBefore
+                    val after = row.afterLesson
+                    row.fingerprint in adopted && (before?.fromMillis != after?.fromMillis ||
+                        before?.toMillis != after?.toMillis || before?.fromNumber != after?.fromNumber)
+                }
+            }
+        }
+        // 只在课表事务成功后唤醒提醒链。调度失败不应将已提交的课表更改报告为失败。
+        if (scheduleChanged) {
+            try {
+                onScheduleChanged?.invoke()
+            } catch (error: Exception) {
+                cn.limpu.hita.utils.LogUtils.e("Course reminder reschedule failed", error)
+            }
         }
     }
 

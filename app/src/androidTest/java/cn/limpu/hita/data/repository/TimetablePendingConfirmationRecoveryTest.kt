@@ -35,6 +35,8 @@ class TimetablePendingConfirmationRecoveryTest {
     private lateinit var db: AppDatabase
     private lateinit var changes: TimetableChangeStore
     private lateinit var applier: TimetableSourceApplier
+    private lateinit var preferences: EasPreferenceSource
+    private var onScheduleChanged: () -> Unit = {}
 
     @Before fun setUp() {
         val context = ApplicationProvider.getApplicationContext<Context>()
@@ -42,7 +44,8 @@ class TimetablePendingConfirmationRecoveryTest {
         val app = IsolatedApplication(context, directory)
         db = Room.inMemoryDatabaseBuilder(app, AppDatabase::class.java).build()
         changes = TimetableChangeStore(app)
-        applier = TimetableSourceApplier(app, EasPreferenceSource(app), changes, TimetableMutationLock(), db)
+        preferences = EasPreferenceSource(app)
+        applier = TimetableSourceApplier(app, preferences, changes, TimetableMutationLock(), db) { onScheduleChanged() }
     }
 
     @After fun tearDown() {
@@ -92,6 +95,64 @@ class TimetablePendingConfirmationRecoveryTest {
 
     private fun fingerprints(updates: List<PendingCourseUpdate>) =
         updates.flatMap { it.rows }.map { it.fingerprint }.toSet()
+
+    private fun move(table: Timetable): List<PendingCourseUpdate> {
+        val old = db.eventItemDao().getImportedClassEventsOfTimetableSync(table.id).single().toMergeLesson(start)
+        val local = MergeCourse("subject-${table.id}", old.name, "CS101", listOf(old))
+        val next = local.copy(lessons = listOf(old.copy(
+            fromMillis = old.fromMillis + 3_600_000L, toMillis = old.toMillis + 3_600_000L, fromNumber = 2,
+        )))
+        val owner = preferences.teachingOwner.current
+        val baseline = SourceTimetableState(accepted = listOf(local), observed = listOf(local))
+        val result = SourceTimetableDiff.evaluate(baseline, listOf(next), 1L, owner, table.id, term.id)
+        assertEquals(PendingChangeKind.LESSON_MOVED, result.updates.single().rows.single().kind)
+        SourceTimetableStore(db).save(owner, table.id, result.state)
+        return result.updates
+    }
+
+    @Test fun acceptedMovesWakeRemindersOnceAfterCommitEvenIfSchedulingFails() {
+        val updates = move(table("first")) + move(table("second"))
+        changes.recordPendingUpdates(updates)
+        var calls = 0
+        onScheduleChanged = {
+            assertFalse(db.inTransaction())
+            assertTrue(changes.currentState().pendingUpdates.isEmpty())
+            calls++
+            error("simulated scheduler failure")
+        }
+        val ids = fingerprints(updates)
+        applier.applyPendingConfirmations(ids, emptyList())
+        applier.applyPendingConfirmations(ids, emptyList())
+        assertEquals(1, calls)
+        for (id in listOf("first", "second")) {
+            val stored = db.eventItemDao().getImportedClassEventsOfTimetableSync(id).single()
+            assertEquals("source-$id", stored.id)
+            assertEquals(start + 9 * 3_600_000L, stored.from.time)
+        }
+    }
+
+    @Test fun failedMoveDoesNotWakeReminders() {
+        val updates = move(table("table"))
+        changes.recordPendingUpdates(updates)
+        var calls = 0
+        onScheduleChanged = { calls++ }
+        failInsertsInto()
+        assertNotNull(runCatching { applier.applyPendingConfirmations(fingerprints(updates), emptyList()) }.exceptionOrNull())
+        assertEquals(0, calls)
+        assertEquals(updates, changes.currentState().pendingUpdates)
+    }
+
+    @Test fun deferredAndKeptMovesDoNotWakeReminders() {
+        val updates = move(table("table"))
+        changes.recordPendingUpdates(updates)
+        var calls = 0
+        onScheduleChanged = { calls++ }
+        applier.applyPendingConfirmations(emptySet(), emptySet())
+        assertEquals(updates, changes.currentState().pendingUpdates)
+        applier.applyPendingConfirmations(emptySet(), fingerprints(updates))
+        assertTrue(changes.currentState().pendingUpdates.isEmpty())
+        assertEquals(0, calls)
+    }
 
     @Test fun failureKeepsPendingUpdatesAndIgnoredChoices() {
         val updates = placeChange(table("table"), "B202")
