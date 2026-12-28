@@ -30,13 +30,34 @@ class ExamImportRepositoryInstrumentedTest {
     @Before
     fun setUp() {
         db = Room.inMemoryDatabaseBuilder(app, AppDatabase::class.java).build()
-        repository = ExamImportRepository(db)
+        repository = ExamImportRepository(db, app)
         db.timetableDao().saveTimetablesSync(listOf(timetable("target"), timetable("other")))
     }
 
     @After
     fun tearDown() {
         db.close()
+    }
+
+    @Test
+    fun manualImportRejectsOtherOwnersTeachingTableButAllowsPersonalTable() {
+        db.timetableVersionDao().saveSource(
+            cn.limpu.hita.data.model.timetable.TimetableSourceBaselineEntity("another-account", "target", "{}")
+        )
+        org.junit.Assert.assertThrows(IllegalArgumentException::class.java) {
+            repository.importIntoTimetable(listOf(exam()), "target")
+        }
+        assertTrue(events("target").isEmpty())
+        assertEquals(1, repository.importIntoTimetable(listOf(exam()), "other").importedCount)
+    }
+
+    @Test
+    fun unverifiedTeachingTargetCannotReceiveManualExams() {
+        db.timetableDao().saveTimetableSync(storedTimetable("target").apply { code = "BENBU:2026-20271" })
+        org.junit.Assert.assertThrows(IllegalArgumentException::class.java) {
+            repository.importIntoTimetable(listOf(exam()), "target")
+        }
+        assertTrue(events("target").isEmpty())
     }
 
     @Test

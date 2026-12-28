@@ -182,16 +182,22 @@ class TimetableVersionsInstrumentedTest {
         db.timetableDao().saveTimetableSync(table)
         val a = TimetableVersionStore(db, "a").list("table").single()
         val b = TimetableVersionStore(db, "b")
-        assertEquals(1, b.list("table").size)
+        assertTrue(b.list("table").isEmpty())
+        assertEquals(listOf("a"), db.timetableVersionDao().removalOwners("table"))
         assertTrue(runCatching { b.compare("table", a.id) }.isFailure)
     }
 
     @Test fun sourceBaselineDoesNotGetTrimmedWithVersions() {
-        db.timetableVersionDao().saveSource(TimetableSourceBaselineEntity("owner", "table", "baseline"))
+        val owner = "student-a"
+        versions = TimetableVersionStore(db, owner)
+        db.timetableVersionDao().saveSource(TimetableSourceBaselineEntity(owner, "table", "baseline"))
         versions.list("table")
         repeat(8) { i -> sourceEdit(event().apply { name = "课$i" }) }
         assertEquals(5, versions.list("table").size)
-        assertEquals("baseline", db.timetableVersionDao().source("owner", "table")?.payload)
+        assertEquals("baseline", db.timetableVersionDao().source(owner, "table")?.payload)
+        // 版本保留上限不应允许另一个账号通过读历史复制原始版本。
+        assertTrue(TimetableVersionStore(db, "other-owner").list("table").isEmpty())
+        assertEquals(listOf(owner), db.timetableVersionDao().removalOwners("table"))
     }
 
     @Test fun colorAndNameChangesDoNotCreateCourseVersions() {

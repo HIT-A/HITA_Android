@@ -9,6 +9,8 @@ import cn.limpu.hita.data.model.timetable.TermSubject
 import cn.limpu.hita.data.model.timetable.TimeInDay
 import cn.limpu.hita.data.model.timetable.TimePeriodInDay
 import cn.limpu.hita.data.model.timetable.Timetable
+import cn.limpu.hita.data.source.preference.EasPreferenceSource
+import cn.limpu.hita.data.source.preference.isUnverifiedTeachingOwner
 import com.google.gson.Gson
 import java.io.File
 import java.io.IOException
@@ -266,7 +268,12 @@ internal class TimetableSnapshotStore(
         ).commit {
             beforeCommit()
             val current = timetableDao.getTimetableByIdSync(snapshot.timetable.id)
-            TimetableVersionStore.forApplication(appContext as Application, database).protectPersonalSubjects(
+            // 快照属于请求人，也不能覆盖后来已确认属于另一账号的目标表。
+            val owner = EasPreferenceSource(appContext).teachingOwner.current
+            check(!owner.isUnverifiedTeachingOwner() && TimetableChangeStore(appContext as Application).permitsSource(
+                database.timetableVersionDao(), snapshot.timetable.id, owner, allowUnbound = true,
+            )) { "课表来源已变化，请重新检查" }
+            TimetableVersionStore.forApplication(appContext, database).protectPersonalSubjects(
                 snapshot.timetable.id, snapshot.subjects.mapTo(hashSetOf()) { it.id })
             val before = eventDao.versionClasses(snapshot.timetable.id).filter { it.isTeachingCourse() }
             val visibility = TeachingVisibilityStore(database)

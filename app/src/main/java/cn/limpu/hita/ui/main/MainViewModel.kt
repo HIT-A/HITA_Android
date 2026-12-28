@@ -21,6 +21,7 @@ import cn.limpu.hita.data.repository.DisplayScopeSelector
 import cn.limpu.hita.data.repository.EASRepository
 import cn.limpu.hita.data.repository.EasSettingsRepository
 import cn.limpu.hita.data.notice.AppNotice
+import cn.limpu.hita.data.source.preference.hasTeachingIdentity
 import cn.limpu.hita.data.source.preference.IdentityVisibilityStore
 import cn.limpu.hita.data.source.preference.OptionalTabStore
 import com.limpu.hitauser.data.model.CheckUpdateResult
@@ -216,14 +217,16 @@ internal class MainViewModel @Inject constructor(
     }
 
     fun checkTimetable(tableIds: Set<String>, approved: TimetableRecovery? = null) {
-        val session = MainSession.from(eas.getEasToken())
+        val token = eas.getEasToken()
+        val session = MainSession.from(token)
         val scope = state.value.currentScope
         fun notify(text: Int) {
             if (scope != state.value.currentScope || session != MainSession.from(eas.getEasToken())) return
             mutableState.value = state.value.copy(manualCheckSummary = refreshSummary(R.string.timetable_check_summary, text))
             activeHost?.let { emit(it, MainEffect.Message(text), session) }
         }
-        if (session.key == null) return notify(R.string.timetable_check_login)
+        if (!token.isLogin()) return notify(R.string.timetable_check_login)
+        if (session.key == null || !token.hasTeachingIdentity()) return notify(R.string.timetable_identity_incomplete)
         if (approved != null && (approved.tableId !in tableIds || approved.generation != session.generation)) {
             return notify(R.string.timetable_owner_changed)
         }
@@ -538,6 +541,7 @@ internal fun TimetableCheckResult.messageId(): Int = when (this) {
     TimetableCheckResult.OTHER_BATCH -> R.string.timetable_check_batch
     TimetableCheckResult.OWNER_MISMATCH -> R.string.timetable_check_owner
     TimetableCheckResult.OWNER_MISSING -> R.string.timetable_owner_missing
+    TimetableCheckResult.IDENTITY_INCOMPLETE -> R.string.timetable_identity_incomplete
     TimetableCheckResult.OWNER_CONFLICT -> R.string.timetable_owner_conflict
     TimetableCheckResult.OWNER_CHANGED -> R.string.timetable_owner_changed
     TimetableCheckResult.NOT_LOGGED_IN -> R.string.timetable_check_login

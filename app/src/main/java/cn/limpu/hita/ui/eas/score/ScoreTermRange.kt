@@ -5,6 +5,7 @@ import cn.limpu.hita.data.model.eas.ScoreQueryResult
 import cn.limpu.hita.data.model.eas.ScoreSummary
 import cn.limpu.hita.data.model.eas.ScoreSummaryScope
 import cn.limpu.hita.data.model.eas.TermItem
+import cn.limpu.hita.ui.eas.academicRefreshFailure
 import cn.limpu.hita.ui.eas.requiresAcademicLogin
 import cn.limpu.hita.ui.eas.sameTermKey
 import com.google.gson.Gson
@@ -45,6 +46,27 @@ internal fun scoreTermRange(
     }
 }
 
+/** 深圳本研成绩已成功，而学期列表只读到了缓存时，区分这两个请求的结果。 */
+internal fun scoreRefreshFeedback(
+    shenzhenApi: Boolean, scores: DataState<*>?, terms: DataState<*>?, cachedTermMessage: String,
+    deniedWebMessage: String,
+): DataState<*>? {
+    if (shenzhenApi && scores != null && !scores.requiresAcademicLogin() &&
+        (scores.state == DataState.STATE.NOT_AVAILABLE || scores.stateRetried == DataState.STATE.NOT_AVAILABLE)
+    ) {
+        // 原始状态继续保留缓存标记。只让本页显示两种来源分别失败的原因。
+        return DataState<Unit>(DataState.STATE.FETCH_FAILED, deniedWebMessage)
+    }
+    val failure = academicRefreshFailure(scores, terms) ?: return null
+    if (shenzhenApi && terms?.fromCache == true && failure === terms && terms.refreshFailed &&
+        terms.requiresAcademicLogin() && scores?.state == DataState.STATE.SUCCESS &&
+        scores.data != null && !scores.fromCache && academicRefreshFailure(scores) == null
+    ) {
+        return DataState<Unit>(DataState.STATE.FETCH_FAILED, cachedTermMessage)
+    }
+    return failure
+}
+
 internal fun queryScoreTerms(
     terms: List<TermItem>,
     query: (TermItem) -> Flow<DataState<ScoreQueryResult>>,
@@ -60,6 +82,7 @@ internal fun queryScoreTerms(
         var officialSummary: ScoreSummary? = null
         var stale: DataState<ScoreQueryResult>? = null
         var requiresLogin = false
+        var unavailable = false
 
         // Each call retains the existing per-term cache and session checks.
         for (term in terms) {
@@ -90,6 +113,7 @@ internal fun queryScoreTerms(
             if (result.requiresAcademicLogin()) {
                 requiresLogin = true
             }
+            if (result.stateRetried == DataState.STATE.NOT_AVAILABLE) unavailable = true
             if (result.refreshFailed && (stale == null ||
                     (result.cachedAtMillis ?: Long.MAX_VALUE) < (stale.cachedAtMillis ?: Long.MAX_VALUE))
             ) {
@@ -101,6 +125,7 @@ internal fun queryScoreTerms(
                 setFromCache(true).setStale(it.cachedAtMillis, it.message)
             }
             if (requiresLogin) setRetryState(DataState.STATE.NOT_LOGGED_IN)
+            else if (unavailable) setRetryState(DataState.STATE.NOT_AVAILABLE)
         })
     }
 }

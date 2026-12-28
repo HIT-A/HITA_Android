@@ -25,7 +25,7 @@ class CourseReminderScheduleTest {
             sentKeys = emptySet(),
         )
 
-        assertEquals("soon#start#15", next?.key)
+        assertEquals("soon#start#15#${now + 5L * 60_000L}", next?.key)
         assertEquals(5L * 60_000L, next?.delayMs(now))
     }
 
@@ -37,10 +37,10 @@ class CourseReminderScheduleTest {
             events = listOf(event),
             now = now,
             rules = rules,
-            sentKeys = setOf("soon#start#15"),
+            sentKeys = setOf("soon#start#15#${now + 5L * 60_000L}"),
         )
 
-        assertEquals("soon#start#5", next?.key)
+        assertEquals("soon#start#5#${now + 15L * 60_000L}", next?.key)
         assertEquals(15L * 60_000L, next?.delayMs(now))
     }
 
@@ -56,7 +56,7 @@ class CourseReminderScheduleTest {
             sentKeys = emptySet(),
         )
 
-        assertEquals("due#start#15", next?.key)
+        assertEquals("due#start#15#${now - 60_000L}", next?.key)
         assertEquals(0L, next?.delayMs(now))
         assertNull(
             CourseReminderSchedule.nextDue(
@@ -80,6 +80,51 @@ class CourseReminderScheduleTest {
         assertEquals(listOf(end), CourseReminderSchedule.dueNow(duplicated, now + 120_000L, emptySet()))
         assertEquals(emptyList<ReminderDue>(), CourseReminderSchedule.dueNow(duplicated, now + 120_001L, emptySet()))
         assertEquals(emptyList<ReminderDue>(), CourseReminderSchedule.dueNow(duplicated, now + 60_000L, setOf(end.key)))
+    }
+
+    @Test
+    fun `same day move sends the new lead once and returning to an old time does not replay it`() {
+        val schedule = CourseReminderSchedule
+        val rule = ReminderRuleSet(leads = listOf(10), endLeads = emptyList())
+        val original = course("same", startOffsetMinutes = 10, section = 1)
+        val morning = schedule.candidatesFor(original, rule).single()
+        val sent = mutableSetOf(morning.key)
+        val changedRoom = original.copy(place = "B202")
+        assertNull(schedule.nextDue(listOf(changedRoom), now, rule, sent))
+        val moved = original.copy(startMillis = original.startMillis + 360L * 60_000L, section = 5)
+        val afternoon = schedule.candidatesFor(moved, rule).single()
+        assertEquals(afternoon, schedule.nextDue(listOf(moved), now + 5L * 60_000L, rule, sent))
+        assertEquals(listOf(afternoon), schedule.dueNow(listOf(afternoon), afternoon.fireAtMillis, sent))
+        sent += afternoon.key
+        assertNull(schedule.nextDue(listOf(moved), afternoon.fireAtMillis, rule, sent))
+        assertEquals(emptyList<ReminderDue>(), schedule.dueNow(listOf(morning), now, sent))
+    }
+
+    @Test
+    fun `only changing the end time enables a new end reminder`() {
+        val rule = ReminderRuleSet(leads = listOf(5), endLeads = listOf(5))
+        val original = courseWithEnd("lab", startOffsetMinutes = 5, endOffsetMinutes = 65)
+        val sent = CourseReminderSchedule.candidatesFor(original, rule).map { it.key }.toSet()
+        val movedEnd = original.copy(endMillis = now + 95L * 60_000L)
+        val next = CourseReminderSchedule.nextDue(listOf(movedEnd), now, rule, sent)
+        assertEquals(ReminderPhase.END, next?.phase)
+        assertEquals(now + 90L * 60_000L, next?.fireAtMillis)
+    }
+
+    @Test
+    fun `old keys suppress current reminders but cannot consume a later reminder`() {
+        val schedule = CourseReminderSchedule
+        val rule = ReminderRuleSet(leads = listOf(10), endLeads = listOf(5))
+        val event = courseWithEnd("same", startOffsetMinutes = 10, endOffsetMinutes = 60)
+        val candidates = schedule.candidatesFor(event, rule)
+        val sent = setOf("same#start#10", "same#end#5", "other#start#10#12345")
+        val migrated = schedule.migrateSentKeys(candidates, now, sent)
+        assertEquals(setOf(candidates.first().key, "other#start#10#12345"), migrated)
+        assertEquals(emptyList<ReminderDue>(), schedule.dueNow(candidates, now, migrated))
+        val later = candidates.last()
+        assertEquals(later, schedule.nextDue(listOf(event), now, rule, migrated))
+        assertEquals(listOf(later), schedule.dueNow(candidates, later.fireAtMillis, migrated))
+        assertEquals(migrated, schedule.migrateSentKeys(candidates, later.fireAtMillis, migrated))
     }
 
     private fun course(id: String, startOffsetMinutes: Long, section: Int) = ReminderEvent(
@@ -112,7 +157,7 @@ class CourseReminderScheduleTest {
             sentKeys = emptySet(),
         )
 
-        assertEquals("lab#end#5", next?.key)
+        assertEquals("lab#end#5#${now + 95L * 60_000L}", next?.key)
         assertEquals(ReminderPhase.END, next?.phase)
         assertEquals(95L * 60_000L, next?.delayMs(now))
     }
@@ -128,7 +173,7 @@ class CourseReminderScheduleTest {
         assertEquals(2, candidates.map { it.key }.distinct().size)
         // 课前 5 分钟先到，因此 nextDue 应选它。
         val next = CourseReminderSchedule.nextDue(listOf(event), now, rules, emptySet())
-        assertEquals("same#start#5", next?.key)
+        assertEquals("same#start#5#${now + 5L * 60_000L}", next?.key)
     }
 
     @Test
@@ -138,7 +183,7 @@ class CourseReminderScheduleTest {
 
         val candidates = CourseReminderSchedule.candidatesFor(event, rules)
 
-        assertEquals(listOf("noEnd#start#5"), candidates.map { it.key })
+        assertEquals(listOf("noEnd#start#5#${now + 5L * 60_000L}"), candidates.map { it.key })
     }
 
     @Test
@@ -148,7 +193,7 @@ class CourseReminderScheduleTest {
 
         val candidates = CourseReminderSchedule.candidatesFor(event, rules)
 
-        assertEquals(listOf("quiet#start#5"), candidates.map { it.key })
+        assertEquals(listOf("quiet#start#5#${now + 5L * 60_000L}"), candidates.map { it.key })
     }
 
     @Test

@@ -29,7 +29,8 @@ import java.util.Calendar
  */
 class CourseReminderWorker(appContext: Context, params: WorkerParameters) : Worker(appContext, params) {
 
-    override fun doWork(): Result {
+    override fun doWork(): Result = synchronized(CourseReminderScheduler.roundLock) {
+        if (isStopped) return Result.success()
         val store = CourseReminderStore(applicationContext)
         if (!store.isEnabled()) return Result.success()
 
@@ -42,7 +43,7 @@ class CourseReminderWorker(appContext: Context, params: WorkerParameters) : Work
             if (error is kotlinx.coroutines.CancellationException) throw error
             CourseReminderScheduler.scheduleNextCheck(applicationContext, DEFAULT_RECHECK_DELAY_MS)
         }
-        return Result.success()
+        Result.success()
     }
 
     private fun runRound(app: Application, store: CourseReminderStore) {
@@ -56,9 +57,11 @@ class CourseReminderWorker(appContext: Context, params: WorkerParameters) : Work
         }.filter { it.type == EventItem.TYPE.CLASS }
             .map { it.toReminderEvent() }
 
-        val sent = getSentReminders().toMutableSet()
+        val saved = getSentReminders()
+        val candidates = events.flatMap { event -> CourseReminderSchedule.candidatesFor(event, rules) }
+        val sent = CourseReminderSchedule.migrateSentKeys(candidates, now, saved)
         val due = CourseReminderSchedule.dueNow(
-            candidates = events.flatMap { event -> CourseReminderSchedule.candidatesFor(event, rules) },
+            candidates = candidates,
             now = now,
             sentKeys = sent,
         )
@@ -67,7 +70,7 @@ class CourseReminderWorker(appContext: Context, params: WorkerParameters) : Work
             sendNotification(event, reminder)
             sent += reminder.key
         }
-        if (due.isNotEmpty()) saveSentReminders(sent)
+        if (sent != saved) saveSentReminders(sent)
 
         val next = CourseReminderSchedule.nextDue(events, now, rules, sent)
         CourseReminderScheduler.scheduleNextCheck(

@@ -18,6 +18,15 @@ import java.util.concurrent.TimeUnit
 object CourseReminderScheduler {
     private const val UNIQUE_NEXT_WORK_NAME = "course_reminder_next"
 
+    // 用户确认调课和 Worker 读取旧课表排下次提醒须串行，避免旧任务盖掉刚刚安排的立即检查。
+    internal val roundLock = Any()
+
+    internal fun onTimetableChanged(context: Context) = synchronized(roundLock) {
+        if (cn.limpu.hita.data.source.preference.CourseReminderStore(context.applicationContext).isEnabled()) {
+            scheduleNextCheck(context, 0L)
+        }
+    }
+
     /**
      * 启动课程提醒。已存在排队/运行中的检查时保持它（KEEP），避免取消正在执行的检查。
      */

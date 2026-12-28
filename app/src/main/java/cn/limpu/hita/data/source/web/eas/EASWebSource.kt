@@ -244,7 +244,8 @@ class EASWebSource internal constructor(
             }
             return response
         }
-        if (verifyNewLogin) return response
+        // 累计成绩是可选补查。它返回 401 时不能消耗续登机会，也不能让下一学期改走网页。
+        if (verifyNewLogin || path == SHENZHEN_CUMULATIVE_SCORE_PATH) return response
 
         // 只串行化同一份查询快照的续登，多个周次同时过期时只提交一次凭据。
         return synchronized(token) {

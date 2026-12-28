@@ -52,12 +52,12 @@ data class ReminderDue(
     val lead: Int,
     val fireAtMillis: Long,
     val phase: ReminderPhase = ReminderPhase.START,
+    private val includeTimeInKey: Boolean = false,
 ) {
-    /**
-     * 去重键必须带阶段：同一门课「课前 5 分钟」和「下课前 5 分钟」是两个不同提醒，
-     * 只用 `event#lead` 会让后一个被前一个挡掉。
-     */
-    val key: String get() = "$eventId#${phase.name.lowercase()}#$lead"
+    internal val legacyKey: String get() = "$eventId#${phase.name.lowercase()}#$lead"
+
+    // 调课后沿用课次 ID，需要区分新旧触发时刻。考试继续沿用原来的去重键。
+    val key: String get() = if (includeTimeInKey) "$legacyKey#$fireAtMillis" else legacyKey
 
     fun delayMs(now: Long): Long = (fireAtMillis - now).coerceAtLeast(0L)
 }
@@ -158,13 +158,24 @@ object CourseReminderSchedule {
      */
     fun candidatesFor(event: ReminderEvent, rules: ReminderRuleSet): List<ReminderDue> {
         val startItems = rules.leadsFor(event.section).map { lead ->
-            ReminderDue(event.id, lead, event.startMillis - lead * 60_000L, ReminderPhase.START)
+            ReminderDue(event.id, lead, event.startMillis - lead * 60_000L, ReminderPhase.START, includeTimeInKey = true)
         }
         val endMillis = event.endMillis ?: return startItems
         val endItems = rules.endLeads.map { lead ->
-            ReminderDue(event.id, lead, endMillis - lead * 60_000L, ReminderPhase.END)
+            ReminderDue(event.id, lead, endMillis - lead * 60_000L, ReminderPhase.END, includeTimeInKey = true)
         }
         return startItems + endItems
+    }
+
+    // 旧版当天的记录没有时刻。只为已到点的提醒补时间，未到点的档位不可能已按新时间发过。
+    internal fun migrateSentKeys(
+        candidates: List<ReminderDue>, now: Long, sentKeys: Set<String>,
+    ): MutableSet<String> {
+        val sent = sentKeys.toMutableSet()
+        for (candidate in candidates) {
+            if (sent.remove(candidate.legacyKey) && candidate.fireAtMillis <= now) sent += candidate.key
+        }
+        return sent
     }
 
     fun nextDue(

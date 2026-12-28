@@ -2,9 +2,11 @@ package cn.limpu.hita.data.repository
 
 import android.app.Application
 import androidx.annotation.WorkerThread
+import cn.limpu.hita.R
 import cn.limpu.hita.data.AppDatabase
 import cn.limpu.hita.data.model.eas.ExamItem
 import cn.limpu.hita.data.model.timetable.Timetable
+import cn.limpu.hita.data.source.preference.EasPreferenceSource
 import javax.inject.Inject
 
 data class ExamImportResult(
@@ -21,8 +23,14 @@ class ExamImportTargetMissingException(val timetableId: String) :
     IllegalArgumentException("The target timetable no longer exists: $timetableId")
 
 /** Shared mapping and deduplication, with the original transaction boundary of each entry point. */
-class ExamImportRepository @Inject internal constructor(private val database: AppDatabase) {
-    constructor(application: Application) : this(AppDatabase.getDatabase(application))
+class ExamImportRepository @Inject internal constructor(
+    private val database: AppDatabase,
+    private val application: Application,
+) {
+    constructor(application: Application) : this(AppDatabase.getDatabase(application), application)
+
+    private val preferences by lazy { EasPreferenceSource(application) }
+    private val changes by lazy { TimetableChangeStore(application) }
 
     private val eventItemDao = database.eventItemDao()
 
@@ -32,6 +40,11 @@ class ExamImportRepository @Inject internal constructor(private val database: Ap
         database.runInTransaction<ExamImportResult> {
             val timetable = database.timetableDao().getTimetableByIdSync(timetableId)
                 ?: throw ExamImportTargetMissingException(timetableId)
+            // 用户选定的个人表仍可导入。已有教务来源的目标必须属于当前账号。
+            require(changes.permitsSource(
+                database.timetableVersionDao(), timetable.id, preferences.teachingOwner.current,
+                allowUnbound = timetable.code.isNullOrBlank(),
+            )) { application.getString(R.string.timetable_check_owner) }
             importItems(exams, timetable, DeduplicationScope.TARGET_TIMETABLE)
         }
 

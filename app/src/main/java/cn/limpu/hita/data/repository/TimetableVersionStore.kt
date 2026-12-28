@@ -4,6 +4,8 @@ import android.app.Application
 import cn.limpu.hita.data.AppDatabase
 import cn.limpu.hita.data.model.timetable.*
 import cn.limpu.hita.data.source.preference.EasPreferenceSource
+import cn.limpu.hita.data.source.preference.TeachingOwner
+import cn.limpu.hita.data.source.preference.isUnverifiedTeachingOwner
 import cn.limpu.hita.feature.timetable.version.*
 import cn.limpu.hita.utils.ColorTools
 import com.google.gson.Gson
@@ -50,15 +52,25 @@ internal class TimetableVersionStore(
     private val accountKey: String = "local",
     private val gson: Gson = EventEditHistoryStore.eventCodec(),
     private val clock: () -> Long = System::currentTimeMillis,
+    private val changes: TimetableChangeStore? = null,
+    private val activeOwner: TeachingOwner? = null,
 ) {
     private val versions = db.timetableVersionDao()
     private fun owner(table: Timetable) = if (table.code.isNullOrBlank()) "local" else accountKey
+    private fun ownsHistory(table: Timetable): Boolean {
+        if (table.code.isNullOrBlank()) return true
+        if (accountKey.isUnverifiedTeachingOwner() || activeOwner != null && activeOwner.current != accountKey) return false
+        // 旧表可能只有版本、没有导入基线。保留其本地版本功能，但不自动取得同步权限。
+        return changes?.permitsSource(versions, table.id, owner(table), allowUnbound = true)
+            ?: versions.removalOwners(table.id).let { it.isEmpty() || it.singleOrNull() == accountKey }
+    }
+
     private fun writable(table: Timetable) = !isProjection(table) &&
         (!table.code.isNullOrBlank() || db.eventItemDao().versionClasses(table.id).any { it.isTeachingCourse() })
 
     fun content(id: String): CourseVersionContent? {
         val table = db.timetableDao().getTimetableByIdSync(id) ?: return null
-        if (!writable(table)) return null
+        if (!writable(table) || !ownsHistory(table)) return null
         val raw = db.eventItemDao().versionClasses(id).filter { it.isTeachingCourse() }
         TeachingVisibilityStore(db).rememberExisting(raw)
         val events = raw.map { gson.fromJson(gson.toJson(it), EventItem::class.java).apply { hidden = 0; color = 0 } }
@@ -81,6 +93,8 @@ internal class TimetableVersionStore(
 
     private fun detachLegacyPersonalSubjects(forced: Map<String, Set<String>> = emptyMap()) {
         db.timetableDao().getTimetablesSync().filterNot(::isProjection).forEach { table ->
+            // 不因当前表的一次提交迁移其他账号课表的个人科目。
+            if (!ownsHistory(table) && table.id !in forced) return@forEach
             val rows = db.eventItemDao().allEventsIncludingHidden(table.id)
             val teachingIds = rows.filter { it.isTeachingCourse() }.mapTo(hashSetOf()) { it.subjectId }.apply { addAll(forced[table.id].orEmpty()) }
             rows.filter { it.source != EventItem.SOURCE_EAS_IMPORT && it.subjectId in teachingIds }
@@ -100,6 +114,7 @@ internal class TimetableVersionStore(
     fun recordChanges(before: Map<String, CourseVersionContent>, reason: String) {
         val tables = db.timetableDao().getTimetablesSync().filter(::writable)
         tables.forEach { table ->
+            if (!ownsHistory(table)) return@forEach
             if (reason == "SOURCE") {
                 val current = db.eventItemDao().versionClasses(table.id).filter { it.isTeachingCourse() }
                 // The import already persisted these rows. Only inherited visibility can differ.
@@ -136,11 +151,8 @@ internal class TimetableVersionStore(
 
     fun list(id: String): List<TimetableVersionSummary> = db.runInTransaction(Callable {
         val table = requireNotNull(db.timetableDao().getTimetableByIdSync(id))
-        // 补齐深圳内部 ID 后，打开历史不能抢先以另一个归属写入 INITIAL。
-        if (table.code.orEmpty().startsWith("SHENZHEN:")) {
-            val owners = versions.sourceOwners(id)
-            if (owners.isNotEmpty() && owner(table) !in owners) return@Callable emptyList<TimetableVersionSummary>()
-        }
+        // 退出、切换账号或有未确认的多个来源时，不能凭查看历史新建归属。
+        if (!ownsHistory(table)) return@Callable emptyList<TimetableVersionSummary>()
         val current = requireNotNull(content(id)) { "只读课表不支持版本恢复" }
         normalizeHistory(table)
         append(table, current, "INITIAL")
@@ -163,7 +175,7 @@ internal class TimetableVersionStore(
     fun restore(id: String, versionId: String, expectedRevision: Long): Boolean = db.runInTransaction(Callable {
         detachLegacyPersonalSubjects()
         val list = list(id)
-        check(list.first().revision == expectedRevision) { "课表已变化，请重新比较" }
+        check(list.firstOrNull()?.revision == expectedRevision) { "课表已变化，请重新比较" }
         val table = requireNotNull(db.timetableDao().getTimetableByIdSync(id))
         val stored = requireNotNull(versions.get(owner(table), id, versionId)) { "版本已被清理" }
         val chosen = decode(stored.payload)
@@ -256,7 +268,9 @@ internal class TimetableVersionStore(
         const val MAX_BYTES = 512 * 1024
         const val MAX_LESSONS = 5000
         fun isProjection(table: Timetable) = table.code.orEmpty().let { it.startsWith("FOLLOWED:") || it.startsWith("COURSE_PLAN:") }
-        fun forApplication(app: Application, db: AppDatabase) = TimetableVersionStore(db,
-            EasPreferenceSource(app).teachingOwner.current)
+        fun forApplication(app: Application, db: AppDatabase): TimetableVersionStore {
+            val owner = EasPreferenceSource(app).teachingOwner
+            return TimetableVersionStore(db, owner.current, changes = TimetableChangeStore(app), activeOwner = owner)
+        }
     }
 }

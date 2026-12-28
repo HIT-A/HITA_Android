@@ -31,6 +31,7 @@ import cn.limpu.hita.data.model.timetable.TermSubject
 import cn.limpu.hita.data.model.timetable.TimePeriodInDay
 import cn.limpu.hita.data.model.timetable.Timetable
 import cn.limpu.hita.data.source.preference.EasPreferenceSource
+import cn.limpu.hita.data.source.preference.hasTeachingIdentity
 import cn.limpu.hita.data.source.preference.EasCredential
 import cn.limpu.hita.data.source.preference.EasCredentialStore
 import cn.limpu.hita.data.source.preference.TimetablePreferenceSource
@@ -134,7 +135,7 @@ class EASRepository @Inject internal constructor(
         timetableChangeStore, timetableMutationLock, database,
         database.eventItemDao(), database.timetableDao(), database.subjectDao(),
         database.classroomCacheDao(), database.scoreCacheDao(),
-        database.timetableGroupDao(), ExamImportRepository(database),
+        database.timetableGroupDao(), ExamImportRepository(database, application),
         TimetableSnapshotStore(application, database), Gson(),
         LegacyTimetableImportGrouping(application, database), serviceFactories,
     )
@@ -487,7 +488,7 @@ class EASRepository @Inject internal constructor(
                 finalToken.electronicExpToken = token.electronicExpToken
             }
             LogUtils.d("login: saving token campus=$campus hasDisplayInfo=$hasDisplayInfo")
-            if (saveEasToken(finalToken, expectedEpoch, credentialsToSave, verifiedBenbuLogin = campus == EASToken.Campus.BENBU)) {
+            if (saveEasToken(finalToken, expectedEpoch, credentialsToSave, freshLogin = true)) {
                 result.value = DataState(true, DataState.STATE.SUCCESS)
             } else {
                 result.value = DataState(false, DataState.STATE.NOT_LOGGED_IN)
@@ -901,7 +902,9 @@ class EASRepository @Inject internal constructor(
                         }
                         ensureTicket()
                         emit(state)
-                    } else if (cached != null && !emittedRemote && !emittedStale && state.state.endsWithoutData()) {
+                    } else if (cached != null && !emittedRemote && !emittedStale &&
+                        (state.state.endsWithoutData() || state.state == DataState.STATE.NOT_AVAILABLE)
+                    ) {
                         // 刷新失败时保留上次成绩，只标记「数据是旧的」，界面据此提示并可重试。
                         emittedStale = true
                         ensureTicket()
@@ -1302,7 +1305,7 @@ class EASRepository @Inject internal constructor(
         token: EASToken,
         expectedEpoch: Long = authEpoch.get(),
         credentialsToSave: EasCredential? = null,
-        verifiedBenbuLogin: Boolean = false,
+        freshLogin: Boolean = false,
     ): Boolean = synchronized(tokenStateLock) {
         if (authEpoch.get() != expectedEpoch) {
             LogUtils.d("saveEasToken: ignored result from an operation cancelled by logout")
@@ -1311,19 +1314,22 @@ class EASRepository @Inject internal constructor(
         credentialsToSave?.let { easCredentialStore.save(it.campus, it.username, it.password) }
         token.password = null
         val storedToken = easPreferenceSource.getEasToken()
+        // 刚验证的网页只拿到了 Cookie 时，不得借用上一个账号的学号、内部 ID 或 Cookie。
+        val incompleteLogin = freshLogin && !token.hasTeachingIdentity()
         val accountChanged = storedToken.isLogin() && token.isLogin() &&
-            EasSessionGenerationGuard.blocksStoredSessionInheritance(storedToken, token)
-        token.sessionGeneration = EasSessionGenerationGuard.resolveCredentialScopeGeneration(
+            (incompleteLogin || EasSessionGenerationGuard.blocksStoredSessionInheritance(storedToken, token))
+        token.sessionGeneration = if (incompleteLogin) nextCredentialScopeGeneration()
+        else EasSessionGenerationGuard.resolveCredentialScopeGeneration(
             storedToken = storedToken,
             incomingToken = token,
             currentGeneration = authEpoch.get(),
             // A complete native login was verified, even when WebView reused the same account.
             // Requests started with the previous cookie snapshot must not overwrite its result.
-            verifiedBenbuLogin = verifiedBenbuLogin,
+            verifiedBenbuLogin = freshLogin && token.campus == EASToken.Campus.BENBU,
             nextGeneration = ::nextCredentialScopeGeneration
         )
         authEpoch.set(token.sessionGeneration)
-        val mergedToken = mergeWithStoredEasToken(token, storedToken).withDerivedGrade()
+        val mergedToken = (if (incompleteLogin) token else mergeWithStoredEasToken(token, storedToken)).withDerivedGrade()
         if (accountChanged) {
             timetableImportRepository.clearIgnoredTimetableChangeFingerprints()
             disconnectShenzhenTunnelAfterLogout(storedToken)

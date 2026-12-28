@@ -50,6 +50,8 @@ class ScoreInquiryViewModel @Inject constructor(
      * LiveData区
      */
     private var termScope = easRepo.querySessions.value
+    internal val hasShenzhenApiSession: Boolean
+        get() = termScope.campus == cn.limpu.hita.data.model.eas.EASToken.Campus.SHENZHEN && termScope.hasBearer
     private var refreshScoresAfterTermLoad = false
     private val termQueries = TermQueryLiveData(viewModelScope, easRepo.querySessions,
         createRequest = { easRepo.createTermQueryRequest() },

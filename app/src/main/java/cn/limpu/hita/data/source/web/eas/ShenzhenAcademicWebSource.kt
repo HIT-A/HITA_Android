@@ -109,6 +109,8 @@ internal object ShenzhenSelectedCourseIdentityParser {
         ?.takeIf { it.isNotEmpty() && !it.equals("null", ignoreCase = true) }
 }
 
+internal const val SHENZHEN_CUMULATIVE_SCORE_PATH = "/app/cjgl/xfj"
+
 /**
  * 深圳校区教务学术模块：选课、成绩、培养方案。
  *
@@ -1674,6 +1676,30 @@ internal class ShenzhenAcademicWebSource(
     }
 
     // ================================================================ 成绩
+    // 本研有时在维护响应中仍返回空列表。先验证传输层和业务状态，避免覆盖已有成绩缓存。
+    private fun apiScoreContent(response: Connection.Response, payload: JSONObject?): org.json.JSONArray? {
+        if (response.statusCode() != 200 || payload == null) return null
+        if (payload.has("code") && payload.opt("code")?.toString()?.trim() != "200") return null
+        if (payload.has("success") && !payload.optBoolean("success")) return null
+        val rows = payload.optJSONArray("content") ?: return null
+        // 有效空数组允许清空。异常行不能被跳过后把残缺的课程列表写回缓存。
+        for (i in 0 until rows.length()) {
+            val row = rows.optJSONObject(i) ?: return null
+            fun hasValue(key: String): Boolean = when (val value = row.opt(key)) {
+                is Number -> true
+                is String -> value.isNotBlank() && !value.trim().equals("null", ignoreCase = true)
+                else -> false
+            }
+            if (!hasValue("kcdm") && !hasValue("kcmc")) return null
+        }
+        return rows
+    }
+
+    // 只有回退到网页后才知道网页会话过期，本研的 403 不能据此推断为登录失效。
+    private fun <T> expiredWebScores(apiDenied: Boolean): DataState<T> =
+        if (apiDenied) DataState(DataState.STATE.NOT_AVAILABLE, ShenzhenImportApi.DENIED)
+        else DataState(DataState.STATE.NOT_LOGGED_IN, "深圳 Web 会话已失效")
+
     fun getPersonalScores(
         term: TermItem,
         token: EASToken,
@@ -1702,7 +1728,7 @@ internal class ShenzhenAcademicWebSource(
                     res.postValue(DataState(DataState.STATE.NOT_LOGGED_IN))
                     return@Thread
                 }
-                val content = jo?.optJSONArray("content")
+                val content = apiScoreContent(resp, jo)
                 content?.let {
                     for (i in 0 until it.length()) {
                         val tp = it.optJSONObject(i) ?: continue
@@ -1737,10 +1763,10 @@ internal class ShenzhenAcademicWebSource(
     ): DataState<List<CourseScoreItem>> = withContext(Dispatchers.IO) {
         try {
             currentCoroutineContext().ensureActive()
-            fun webScores(): DataState<List<CourseScoreItem>> {
+            fun webScores(apiDenied: Boolean = false): DataState<List<CourseScoreItem>> {
                 val fetched = fetchShenzhenWebScoreItems(term, token, testType)
                 return if (fetched.authExpired) {
-                    DataState(DataState.STATE.NOT_LOGGED_IN, "深圳 Web 会话已失效")
+                    expiredWebScores(apiDenied)
                 } else {
                     DataState(fetched.items, DataState.STATE.SUCCESS)
                 }
@@ -1758,14 +1784,14 @@ internal class ShenzhenAcademicWebSource(
                 val json = JsonUtils.getJsonObject(response.body())
                 if (ShenzhenImportApi.forbidden(response)) {
                     currentCoroutineContext().ensureActive()
-                    if (token.hasShenzhenWebSession()) webScores()
+                    if (token.hasShenzhenWebSession()) webScores(apiDenied = true)
                     else DataState(DataState.STATE.FETCH_FAILED, ShenzhenImportApi.DENIED)
                 } else if (isAuthExpiredResponse(response) || (response.statusCode() == 200 && isAuthExpiredJson(json))) {
                     DataState(DataState.STATE.NOT_LOGGED_IN)
                 } else if (response.statusCode() != 200) {
                     DataState(DataState.STATE.FETCH_FAILED, "HTTP ${response.statusCode()}")
                 } else {
-                    val content = json?.optJSONArray("content")
+                    val content = apiScoreContent(response, json)
                     if (content == null) {
                         DataState(DataState.STATE.FETCH_FAILED)
                     } else {
@@ -1822,7 +1848,7 @@ internal class ShenzhenAcademicWebSource(
         val denied = ShenzhenImportApi.forbidden(response)
         if (denied || isAuthExpiredResponse(response) || (response.statusCode() == 200 && isAuthExpiredJson(json))) {
             if (token.hasShenzhenWebSession()) {
-                emitAll(webScoreStates(term, token, testType))
+                emitAll(webScoreStates(term, token, testType, apiDenied = denied))
             } else if (denied) {
                 emit(DataState(DataState.STATE.FETCH_FAILED, ShenzhenImportApi.DENIED))
             } else {
@@ -1834,7 +1860,7 @@ internal class ShenzhenAcademicWebSource(
             emit(DataState(DataState.STATE.FETCH_FAILED, "HTTP ${response.statusCode()}"))
             return@flow
         }
-        val content = json?.optJSONArray("content")
+        val content = apiScoreContent(response, json)
         if (content == null) {
             emit(DataState(DataState.STATE.FETCH_FAILED))
             return@flow
@@ -1855,23 +1881,18 @@ internal class ShenzhenAcademicWebSource(
                 })
             }
         }
-        var latest = ScoreQueryResult(items, extractScoreSummary(json))
-        emit(DataState(latest, DataState.STATE.SUCCESS))
+        emit(DataState(ScoreQueryResult(items, extractScoreSummary(json)), DataState.STATE.SUCCESS))
         currentCoroutineContext().ensureActive()
         withContext(Dispatchers.IO) { fetchLegacyCumulativeScoreSummary(token) }
             ?.let { cumulative ->
                 currentCoroutineContext().ensureActive()
-                latest = ScoreQueryResult(items, cumulative)
-                emit(DataState(latest, DataState.STATE.SUCCESS))
+                emit(DataState(ScoreQueryResult(items, cumulative), DataState.STATE.SUCCESS))
             }
         currentCoroutineContext().ensureActive()
-        when (val official = withContext(Dispatchers.IO) { fetchOfficialWebScoreSummary(term, token) }) {
-            is OfficialWebScoreSummaryResult.Available -> {
-                latest = ScoreQueryResult(items, official.summary)
-                emit(DataState(latest, DataState.STATE.SUCCESS))
-            }
-            OfficialWebScoreSummaryResult.AuthExpired -> emit(ScoreQueryStatePolicy.sessionExpired(latest))
-            OfficialWebScoreSummaryResult.Unavailable -> Unit
+        // 本研已返回成绩。旧网页会话只用于补充学期 GPA，不能把本研查询标为过期。
+        val official = withContext(Dispatchers.IO) { fetchOfficialWebScoreSummary(term, token) }
+        if (official is OfficialWebScoreSummaryResult.Available) {
+            emit(DataState(ScoreQueryResult(items, official.summary), DataState.STATE.SUCCESS))
         }
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -1884,10 +1905,11 @@ internal class ShenzhenAcademicWebSource(
         term: TermItem,
         token: EASToken,
         testType: EASService.TestType,
+        apiDenied: Boolean = false,
     ): Flow<DataState<ScoreQueryResult>> = flow {
         val fetched = withContext(Dispatchers.IO) { fetchShenzhenWebScoreItems(term, token, testType) }
         if (fetched.authExpired) {
-            emit(DataState(DataState.STATE.NOT_LOGGED_IN, "深圳 Web 会话已失效"))
+            emit(expiredWebScores(apiDenied))
             return@flow
         }
         val scores = ScoreQueryResult(fetched.items)
@@ -1929,7 +1951,7 @@ internal class ShenzhenAcademicWebSource(
                     res.postValue(DataState(DataState.STATE.NOT_LOGGED_IN))
                     return@Thread
                 }
-                val content = jo?.optJSONArray("content")
+                val content = apiScoreContent(resp, jo)
                 content?.let {
                     for (i in 0 until it.length()) {
                         val tp = it.optJSONObject(i) ?: continue
@@ -1947,7 +1969,7 @@ internal class ShenzhenAcademicWebSource(
                     }
                     // 课程成绩先返回，汇总接口较慢或超时时不能阻塞列表展示。
                     val stableItems = result.toList()
-                    var latestResult = ScoreQueryResult(stableItems, extractScoreSummary(jo))
+                    val latestResult = ScoreQueryResult(stableItems, extractScoreSummary(jo))
                     LogUtils.d(
                         "getPersonalScoresWithSummary: API items=${stableItems.size} " +
                             "summary=${latestResult.summary != null}"
@@ -1955,22 +1977,11 @@ internal class ShenzhenAcademicWebSource(
                     res.postValue(DataState(latestResult))
 
                     fetchLegacyCumulativeScoreSummary(token)?.let { cumulative ->
-                        latestResult = ScoreQueryResult(stableItems, cumulative)
-                        res.postValue(DataState(latestResult))
+                        res.postValue(DataState(ScoreQueryResult(stableItems, cumulative)))
                     }
-                    when (val official = fetchOfficialWebScoreSummary(term, token)) {
-                        is OfficialWebScoreSummaryResult.Available -> {
-                            latestResult = ScoreQueryResult(stableItems, official.summary)
-                            res.postValue(DataState(latestResult))
-                        }
-                        OfficialWebScoreSummaryResult.AuthExpired -> {
-                            LogUtils.w(
-                                "getPersonalScoresWithSummary: Web summary session expired; " +
-                                    "preserving ${stableItems.size} API items"
-                            )
-                            res.postValue(ScoreQueryStatePolicy.sessionExpired(latestResult))
-                        }
-                        OfficialWebScoreSummaryResult.Unavailable -> Unit
+                    val official = fetchOfficialWebScoreSummary(term, token)
+                    if (official is OfficialWebScoreSummaryResult.Available) {
+                        res.postValue(DataState(ScoreQueryResult(stableItems, official.summary)))
                     }
                 } ?: run {
                     res.postValue(DataState(DataState.STATE.FETCH_FAILED))
@@ -2082,7 +2093,7 @@ internal class ShenzhenAcademicWebSource(
             throw IllegalStateException("成绩接口 HTTP ${response.statusCode()}")
         }
         val parsed = ShenzhenWebScoreParser.parse(response.body(), term)
-            ?: throw IllegalStateException("成绩接口返回非 JSON 数据")
+            ?: throw IllegalStateException("成绩接口返回非 JSON 数据或成绩列表格式异常")
         if (parsed.code != 0 && parsed.code != 200) {
             throw IllegalStateException(parsed.message.ifBlank { "成绩查询失败" })
         }
@@ -2130,7 +2141,7 @@ internal class ShenzhenAcademicWebSource(
     private fun fetchLegacyCumulativeScoreSummary(token: EASToken): ScoreSummary? {
         return try {
             val body = """{"type":"json","ksxnxq":"-1-1","jsxnxq":"-1-1","pylx":"${token.getStudentType()}"}"""
-            val resp = jsonPost(token, "/app/cjgl/xfj", body)
+            val resp = jsonPost(token, SHENZHEN_CUMULATIVE_SCORE_PATH, body)
             val jo = JsonUtils.getJsonObject(resp.body())
             if (isAuthExpiredResponse(resp) || isAuthExpiredJson(jo)) {
                 return null

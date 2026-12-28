@@ -39,6 +39,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.CancellationException
 import cn.limpu.hita.data.source.preference.EasPreferenceSource
+import cn.limpu.hita.data.source.preference.isUnverifiedTeachingOwner
 import cn.limpu.hita.data.source.preference.TimetablePreferenceSource
 import cn.limpu.hita.data.model.timetable.WEEK_MILLS
 import cn.limpu.hita.utils.TimeTools
@@ -122,6 +123,7 @@ class TimetableRepository @Inject internal constructor(
     private val easPreferenceSource by lazy {
         EasPreferenceSource(application.applicationContext)
     }
+    private val timetableChanges by lazy { TimetableChangeStore(application) }
     private val followedTeachingSectionStore by lazy {
         FollowedTeachingSectionStore(application.applicationContext)
     }
@@ -1264,8 +1266,10 @@ class TimetableRepository @Inject internal constructor(
         }
         require(!TimetableVersionStore.isProjection(table)) { "投影课表只能在来源页面修改" }
         if (!table.code.isNullOrBlank()) {
-            val owners = database.timetableVersionDao().sourceOwners(id)
-            require(owners.isEmpty() || easPreferenceSource.teachingOwner.current in owners) {
+            val owner = easPreferenceSource.teachingOwner.current
+            require(!owner.isUnverifiedTeachingOwner() && timetableChanges.permitsSource(
+                database.timetableVersionDao(), id, owner, allowUnbound = true,
+            )) {
                 "此教务课表属于其他账号"
             }
         }

@@ -71,9 +71,9 @@ import cn.limpu.hita.data.work.ScoreReminderScheduler
 import cn.limpu.hita.ui.base.ComposeViewBinding
 import cn.limpu.hita.ui.design.HitaComposeTheme
 import cn.limpu.hita.ui.design.HitaTheme
+import cn.limpu.hita.ui.design.formatCachedAt
 import cn.limpu.hita.ui.eas.AcademicRefreshFeedback
 import cn.limpu.hita.ui.eas.EASActivity
-import cn.limpu.hita.ui.eas.academicRefreshFailure
 import cn.limpu.hita.utils.TermNameFormatter
 import cn.limpu.hita.utils.WeightedScoreCalculator
 import cn.limpu.hita.utils.formatCredits
@@ -265,7 +265,16 @@ private fun ScoreInquiryScreen(
     val selectedTestType by viewModel.selectedTestTypeLiveData.observeAsState()
     val scoresState by viewModel.scoresLiveData.observeAsState()
     val termsState by viewModel.termsLiveData.observeAsState()
-    val refreshFailure = academicRefreshFailure(scoresState, termsState)
+    val deniedReason = stringResource(R.string.score_api_denied_web_expired)
+    val cachedAt = scoresState?.cachedAtMillis
+    val refreshFailure = scoreRefreshFeedback(
+        viewModel.hasShenzhenApiSession, scoresState, termsState, stringResource(R.string.score_terms_stale),
+        deniedWebMessage = when {
+            scoresState?.fromCache != true -> deniedReason
+            cachedAt != null -> stringResource(R.string.score_cached_failure_reason_time, deniedReason, formatCachedAt(cachedAt))
+            else -> stringResource(R.string.score_cached_failure_reason, deniedReason)
+        },
+    )
     val summary by viewModel.scoreSummaryLiveData.observeAsState()
     val localEstimate by viewModel.localScoreLiveData.observeAsState()
     val scores = scoresState?.data.orEmpty()
