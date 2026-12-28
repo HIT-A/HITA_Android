@@ -13,6 +13,41 @@ class TimetableCheckTest {
     private val lab = MergeLesson("【实验】查找", "B101", "教师甲", 1000, 1100, 5, 2, 1)
     private fun course(item: MergeLesson) = MergeCourse("subject", item.name, "EXP1", listOf(item))
 
+    @Test fun temporarySourceBelongsToOnlyOneLoginEvenIfTheCookieIsReused() {
+        fun session(generation: Long) = EASToken().apply {
+            campus = EASToken.Campus.WEIHAI
+            cookies["JSESSIONID"] = "mock-session"
+            sessionGeneration = generation
+        }
+        val original = session(1)
+        val owner = TeachingOwner(InMemorySharedPreferences(), original)
+        val first = owner.current
+        owner.update(original, session(1))
+        assertEquals(first, owner.current)
+        val second = session(2)
+        owner.update(original, second)
+        val next = owner.current
+        assertNotEquals(first, next)
+        val known = session(2).apply { stuId = "mock-student" }
+        owner.update(second, known)
+        assertTrue(owner.canCompleteIdentity(known, next))
+        assertFalse(owner.canCompleteIdentity(known, first))
+        assertFalse(owner.canCompleteIdentity(known, teachingKey(original)))
+        assertTrue(owner.mayConfirmMissingIdentity(known, teachingKey(original)))
+        assertFalse(owner.mayConfirmMissingIdentity(known, teachingKey(EASToken())))
+        val changed = session(3).apply { stuId = known.stuId; cookies["JSESSIONID"] = "other" }
+        owner.update(known, changed)
+        assertFalse(owner.canCompleteIdentity(changed, next))
+    }
+
+    @Test fun placeholdersAndCookieOnlySessionsCannotClaimAnExistingSource() {
+        val token = EASToken().apply { cookies["JSESSIONID"] = "mock"; username = "value"; id = "NULL"; stuId = " " }
+        val owner = TeachingOwner(InMemorySharedPreferences(), token)
+        assertNotEquals(teachingKey(token), owner.current)
+        assertFalse(owner.mayConfirmMissingIdentity(token, teachingKey(EASToken())))
+        assertFalse(owner.canCompleteIdentity(token, owner.current))
+    }
+
     @Test fun cancelledOfferCannotBeAutomaticallyBoundEvenAfterRestart() {
         val storage = InMemorySharedPreferences()
         val api = EASToken().apply { username = "A"; stuId = username; accessToken = "test" }

@@ -18,7 +18,6 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
 import java.sql.Timestamp
-import java.util.UUID
 
 /** 采纳待确认变更：写库失败时待确认项与“记住忽略”必须保留，多课表同事务提交。 */
 @RunWith(AndroidJUnit4::class)
@@ -31,7 +30,8 @@ class TimetablePendingConfirmationRecoveryTest {
 
     private val term = TermItem("2026-2027", "2026-2027", "1", "秋季")
     private val start = 1788105600000L
-    private lateinit var directory: File
+    private lateinit var app: BackgroundTermConsumerHarness.IsolatedApplication
+    private val directory: File get() = app.filesDir
     private lateinit var db: AppDatabase
     private lateinit var changes: TimetableChangeStore
     private lateinit var applier: TimetableSourceApplier
@@ -40,17 +40,16 @@ class TimetablePendingConfirmationRecoveryTest {
 
     @Before fun setUp() {
         val context = ApplicationProvider.getApplicationContext<Context>()
-        directory = File(context.cacheDir, "pending-recovery-${UUID.randomUUID()}").apply { mkdirs() }
-        val app = IsolatedApplication(context, directory)
+        app = BackgroundTermConsumerHarness.IsolatedApplication(context)
         db = Room.inMemoryDatabaseBuilder(app, AppDatabase::class.java).build()
         changes = TimetableChangeStore(app)
-        preferences = EasPreferenceSource(app)
+        preferences = EasPreferenceSource(app).also { it.saveEasToken(BackgroundTermConsumerHarness.account()) }
         applier = TimetableSourceApplier(app, preferences, changes, TimetableMutationLock(), db) { onScheduleChanged() }
     }
 
     @After fun tearDown() {
         db.close()
-        directory.deleteRecursively()
+        app.close()
     }
 
     private fun table(id: String): Timetable {

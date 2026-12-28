@@ -5,6 +5,7 @@ import cn.limpu.hita.data.AppDatabase
 import cn.limpu.hita.data.model.timetable.*
 import cn.limpu.hita.data.source.preference.EasPreferenceSource
 import cn.limpu.hita.data.source.preference.TeachingOwner
+import cn.limpu.hita.data.source.preference.isUnverifiedTeachingOwner
 import cn.limpu.hita.feature.timetable.version.*
 import cn.limpu.hita.utils.ColorTools
 import com.google.gson.Gson
@@ -58,10 +59,10 @@ internal class TimetableVersionStore(
     private fun owner(table: Timetable) = if (table.code.isNullOrBlank()) "local" else accountKey
     private fun ownsHistory(table: Timetable): Boolean {
         if (table.code.isNullOrBlank()) return true
-        if (activeOwner != null && activeOwner.current != accountKey) return false
+        if (accountKey.isUnverifiedTeachingOwner() || activeOwner != null && activeOwner.current != accountKey) return false
         // 旧表可能只有版本、没有导入基线。保留其本地版本功能，但不自动取得同步权限。
         return changes?.permitsSource(versions, table.id, owner(table), allowUnbound = true)
-            ?: versions.sourceOwners(table.id).let { it.isEmpty() || it.singleOrNull() == accountKey }
+            ?: versions.removalOwners(table.id).let { it.isEmpty() || it.singleOrNull() == accountKey }
     }
 
     private fun writable(table: Timetable) = !isProjection(table) &&
@@ -93,7 +94,7 @@ internal class TimetableVersionStore(
     private fun detachLegacyPersonalSubjects(forced: Map<String, Set<String>> = emptyMap()) {
         db.timetableDao().getTimetablesSync().filterNot(::isProjection).forEach { table ->
             // 不因当前表的一次提交迁移其他账号课表的个人科目。
-            if (!ownsHistory(table) && versions.sourceOwners(table.id).isNotEmpty()) return@forEach
+            if (!ownsHistory(table) && table.id !in forced) return@forEach
             val rows = db.eventItemDao().allEventsIncludingHidden(table.id)
             val teachingIds = rows.filter { it.isTeachingCourse() }.mapTo(hashSetOf()) { it.subjectId }.apply { addAll(forced[table.id].orEmpty()) }
             rows.filter { it.source != EventItem.SOURCE_EAS_IMPORT && it.subjectId in teachingIds }

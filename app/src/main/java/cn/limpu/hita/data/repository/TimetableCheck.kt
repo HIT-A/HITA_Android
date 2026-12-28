@@ -4,7 +4,7 @@ package cn.limpu.hita.data.repository
 internal enum class TimetableCheckResult(val compared: Boolean = false) {
     NO_PENDING(true), PENDING(true), OBSERVING(true), BASELINE_CREATED(true),
     NOT_DISPLAYED, OWNER_MISMATCH, OTHER_BATCH, NOT_LOGGED_IN, BUSY, DENIED, FAILED,
-    OWNER_MISSING, OWNER_CONFLICT, OWNER_CHANGED,
+    OWNER_MISSING, OWNER_CONFLICT, OWNER_CHANGED, IDENTITY_INCOMPLETE,
 }
 
 /** 仅保存在本次前台交互中。确认时必须重新从当前登录状态与数据库构造相同的证据。 */
@@ -12,6 +12,7 @@ internal data class TimetableRecovery(
     val tableId: String, val name: String, val code: String, val termId: String,
     val previous: String, val current: String, val generation: Long, val epoch: Long,
     val hasWebSession: Boolean, val hasBearer: Boolean, val baselineDigest: String,
+    val missingIdentity: Boolean = false,
 )
 
 internal class TimetableCheck(

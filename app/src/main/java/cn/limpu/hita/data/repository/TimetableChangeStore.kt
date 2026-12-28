@@ -6,6 +6,8 @@ import androidx.lifecycle.LiveData
 import androidx.lifecycle.MutableLiveData
 import cn.limpu.hita.data.model.timetable.TimePeriodInDay
 import cn.limpu.hita.data.source.dao.TimetableVersionDao
+import cn.limpu.hita.data.source.preference.isUnverifiedTeachingOwner
+import cn.limpu.hita.data.source.preference.signedOutTeachingKey
 import com.google.gson.Gson
 import java.io.File
 import java.io.IOException
@@ -353,9 +355,13 @@ class TimetableChangeStore @Inject constructor(application: Application) {
     ): Boolean {
         val selected = cached.syncSources[table]
         val sources = dao.sourceOwners(table)
-        if (sources.isEmpty()) return allowUnbound && selected == null
-        if (owner.isBlank() || owner !in sources) return false
+        if (owner.isBlank()) return false
         val owners = dao.removalOwners(table)
+        if (sources.isEmpty()) {
+            // 旧表即使丢失导入基线，也不能在另一个账号打开历史时写入第二份 INITIAL。
+            return allowUnbound && selected == null && owners.all { it == owner }
+        }
+        if (owner == signedOutTeachingKey || owner.isUnverifiedTeachingOwner() || owner !in sources) return false
         return if (selected == null) owners.singleOrNull() == owner
         else selected.owner == owner && selected.history == owners.toSet()
     }

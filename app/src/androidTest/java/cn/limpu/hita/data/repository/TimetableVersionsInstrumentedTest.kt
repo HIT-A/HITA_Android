@@ -182,14 +182,14 @@ class TimetableVersionsInstrumentedTest {
         db.timetableDao().saveTimetableSync(table)
         val a = TimetableVersionStore(db, "a").list("table").single()
         val b = TimetableVersionStore(db, "b")
-        assertEquals(1, b.list("table").size)
+        assertTrue(b.list("table").isEmpty())
+        assertEquals(listOf("a"), db.timetableVersionDao().removalOwners("table"))
         assertTrue(runCatching { b.compare("table", a.id) }.isFailure)
     }
 
     @Test fun sourceBaselineDoesNotGetTrimmedWithVersions() {
-        val owner = cn.limpu.hita.data.source.preference.EasPreferenceSource(
-            ApplicationProvider.getApplicationContext<Application>()
-        ).teachingOwner.current
+        val owner = "student-a"
+        versions = TimetableVersionStore(db, owner)
         db.timetableVersionDao().saveSource(TimetableSourceBaselineEntity(owner, "table", "baseline"))
         versions.list("table")
         repeat(8) { i -> sourceEdit(event().apply { name = "课$i" }) }

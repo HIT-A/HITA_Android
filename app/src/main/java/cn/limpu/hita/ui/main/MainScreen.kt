@@ -301,10 +301,15 @@ internal fun MainScreen(
             AlertDialog(
                 onDismissRequest = cancel,
                 title = { Text(stringResource(R.string.timetable_recovery_title)) },
-                text = { Text(stringResource(R.string.timetable_recovery_body, recovery.name.ifBlank { recovery.termId })) },
+                text = {
+                    val body = if (recovery.missingIdentity) R.string.timetable_recovery_unknown_body
+                        else R.string.timetable_recovery_body
+                    Text(stringResource(body, recovery.name.ifBlank { recovery.termId }))
+                },
                 confirmButton = {
                     TextButton(onClick = { actions.answerRecovery(recovery, true) }) {
-                        Text(stringResource(R.string.timetable_recovery_confirm))
+                        Text(stringResource(if (recovery.missingIdentity) R.string.timetable_recovery_unknown_confirm
+                            else R.string.timetable_recovery_confirm))
                     }
                 },
                 dismissButton = {

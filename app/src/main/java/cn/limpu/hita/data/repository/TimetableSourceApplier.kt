@@ -7,6 +7,7 @@ import cn.limpu.hita.data.model.timetable.EventItem
 import cn.limpu.hita.data.model.timetable.TermSubject
 import cn.limpu.hita.data.model.timetable.Timetable
 import cn.limpu.hita.data.source.preference.EasPreferenceSource
+import cn.limpu.hita.data.source.preference.isUnverifiedTeachingOwner
 import cn.limpu.hita.data.work.CourseReminderScheduler
 import cn.limpu.hita.utils.ColorTools
 import cn.limpu.hita.utils.CourseNameUtils
@@ -101,7 +102,7 @@ class TimetableSourceApplier internal constructor(
     // 已打开的旧弹窗也必须服从后续手动导入所确认的来源。
     private fun verifySelectedSource(table: String, owner: String?) {
         val current = easPreferenceSource.teachingOwner.current
-        check((owner.isNullOrBlank() || owner == current) && changeStore.permitsSource(
+        check(!current.isUnverifiedTeachingOwner() && (owner.isNullOrBlank() || owner == current) && changeStore.permitsSource(
             database.timetableVersionDao(), table, current, allowUnbound = true,
         )) { "课表来源已变化，请重新检查" }
     }
