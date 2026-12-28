@@ -1516,6 +1516,9 @@
     <string name="title_timetable_manager">课表管理</string>
     <string name="timetable_count_format">共%d个课表</string>
     <string name="pick_quety_term">选择查询学期</string>
+    <string name="score_api_denied_web_expired">本研拒绝了成绩请求（403），深圳网页会话也已过期。请重新网页登录或稍后重试。</string>
+    <string name="score_cached_failure_reason">%1$s 当前显示的是上次缓存的成绩。</string>
+    <string name="score_cached_failure_reason_time">%1$s 当前显示的是 %2$s 缓存的成绩。</string>
     <string name="score_terms_stale">成绩已更新，学期列表暂用缓存，请重试刷新学期列表。</string>
     <string name="score_start_term">起始学期</string>
     <string name="score_end_term">终止学期</string>

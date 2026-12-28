@@ -902,7 +902,9 @@ class EASRepository @Inject internal constructor(
                         }
                         ensureTicket()
                         emit(state)
-                    } else if (cached != null && !emittedRemote && !emittedStale && state.state.endsWithoutData()) {
+                    } else if (cached != null && !emittedRemote && !emittedStale &&
+                        (state.state.endsWithoutData() || state.state == DataState.STATE.NOT_AVAILABLE)
+                    ) {
                         // 刷新失败时保留上次成绩，只标记「数据是旧的」，界面据此提示并可重试。
                         emittedStale = true
                         ensureTicket()

@@ -4,6 +4,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import cn.limpu.hita.data.model.eas.CourseScoreItem
 import cn.limpu.hita.data.model.eas.EASToken
 import cn.limpu.hita.data.model.eas.ScoreSummaryScope
+import cn.limpu.hita.data.repository.BackgroundTermConsumerHarness
 import cn.limpu.hita.data.source.web.service.EASService
 import com.limpu.component.data.DataState
 import org.json.JSONObject
@@ -582,6 +583,140 @@ class ShenzhenAcademicScoreContractTest : ShenzhenAcademicContractHarness() {
         assertTrue(apiRequests.isEmpty())
         assertEquals(listOf("/cjgl/grcjcx/qzcjcx", OFFICIAL_SUMMARY_PATH), webRequests.map { it.path })
         assertOfficialSummaryRequest()
+    }
+
+    private fun scoreReply(body: String, status: Int = 200) {
+        apiResponse = { request ->
+            when (request.path) {
+                API_SCORES_PATH -> json(body, status)
+                API_SUMMARY_PATH -> json("{}")
+                else -> error("未配置 API ${request.path}")
+            }
+        }
+    }
+
+    @Test fun failedEnvelopesCannotPublishEvenAnEmptyScoreList() = runBlocking {
+        val type = EASService.TestType.NORMAL
+        for ((status, body) in listOf(
+            200 to """{"code":500,"message":"maintenance","content":[]}""",
+            200 to """{"code":500,"content":[{"kcdm":"partial"}]}""",
+            200 to """{"code":200,"success":false,"content":[]}""",
+            200 to """{"code":200,"content":[null]}""",
+            200 to """{"content":[{"kcdm":"MOCK"},{}]}""",
+            503 to API_SCORES,
+        )) {
+            scoreReply(body, status)
+            val results = listOf(
+                source.getPersonalScoresWithSummaryFlow(term, apiToken(), type).toList().single(),
+                source.getPersonalScoresOnce(term, apiToken(), type),
+                awaitState { source.getPersonalScores(term, apiToken(), type) },
+                awaitState { source.getPersonalScoresWithSummary(term, apiToken(), type) },
+            )
+            for (result in results) {
+                assertEquals("HTTP $status: $body", DataState.STATE.FETCH_FAILED, result.state)
+                assertNull(result.data)
+            }
+        }
+        assertTrue(apiRequests.all { it.path == API_SCORES_PATH })
+        assertTrue(webRequests.isEmpty())
+    }
+
+    @Test fun legitimateEmptyResponsesAreAcceptedByAllScoreRoutes() = runBlocking {
+        val type = EASService.TestType.NORMAL
+        for (body in listOf("""{"code":200,"content":[]}""", """{"content":[]}""")) {
+            scoreReply(body)
+            val flow = source.getPersonalScoresWithSummaryFlow(term, apiToken(), type).toList().last()
+            val once = source.getPersonalScoresOnce(term, apiToken(), type)
+            assertEquals(DataState.STATE.SUCCESS, flow.state)
+            assertEquals(DataState.STATE.SUCCESS, once.state)
+            assertTrue(requireNotNull(flow.data).items.isEmpty())
+            assertTrue(requireNotNull(once.data).isEmpty())
+            assertTrue(success { source.getPersonalScores(term, apiToken(), type) }.isEmpty())
+            assertTrue(success { source.getPersonalScoresWithSummary(term, apiToken(), type) }.items.isEmpty())
+        }
+    }
+
+    @Test fun webExpiryAfterApiDenialDoesNotInvalidateTheBearer() = runBlocking {
+        val type = EASService.TestType.NORMAL
+        val token = bothSessions()
+        webResponse = { request ->
+            assertEquals(WEB_SCORES_PATH, request.path)
+            assertNull(request.getHeader("authorization"))
+            json("{}", 401)
+        }
+        for ((status, body) in listOf(403 to "{}", 200 to """{"code":403}""")) {
+            scoreReply(body, status)
+            val flow = source.getPersonalScoresWithSummaryFlow(term, token, type).toList().single()
+            val once = source.getPersonalScoresOnce(term, token, type)
+            assertEquals(DataState.STATE.NOT_AVAILABLE, flow.state)
+            assertEquals(DataState.STATE.NOT_AVAILABLE, once.state)
+            assertFalse(token.shenzhenApiRejected)
+        }
+        assertEquals(4, webRequests.size)
+        scoreReply(API_SCORES)
+        assertApiScore(requireNotNull(source.getPersonalScoresOnce(term, token, type).data).single())
+        assertEquals(4, webRequests.size)
+    }
+
+    @Test fun maintenanceAndMixedSourceDenialLeaveRoomScoresAndCacheTimeUnchanged() = runBlocking {
+        BackgroundTermConsumerHarness(source).use { h ->
+            val token = bothSessions().apply {
+                stuId = "score-fixture"
+                username = stuId
+                sessionGeneration = 2209L
+            }
+            h.preferences.saveEasToken(token)
+            val type = EASService.TestType.NORMAL
+            val dao = h.database.scoreCacheDao()
+            fun cached() = dao.getScoreSync("SHENZHEN:score-fixture", term.yearCode, term.termCode, type.name)
+            webResponse = { request ->
+                when (request.path) {
+                    OFFICIAL_SUMMARY_PATH -> json(OFFICIAL_SUMMARY)
+                    WEB_SCORES_PATH -> json("{}", 401)
+                    else -> error("未配置 Web ${request.path}")
+                }
+            }
+            scoreReply(API_SCORES)
+            val first = h.repository.getPersonalScoresWithSummaryFlow(term, type).toList().last()
+            assertApiScore(requireNotNull(first.data).items.single())
+            val original = requireNotNull(cached())
+            assertTrue(original.scoresJson.contains("CS1001"))
+            for ((status, body, reason) in listOf(
+                Triple(200, """{"code":500,"message":"maintenance","content":[]}""", DataState.STATE.FETCH_FAILED),
+                Triple(200, """{"code":200,"content":[null]}""", DataState.STATE.FETCH_FAILED),
+                Triple(503, API_SCORES, DataState.STATE.FETCH_FAILED),
+                Triple(403, "{}", DataState.STATE.NOT_AVAILABLE),
+            )) {
+                scoreReply(body, status)
+                val states = h.repository.getPersonalScoresWithSummaryFlow(term, type).toList()
+                assertTrue(states.first().fromCache)
+                val last = states.last()
+                assertTrue(last.fromCache && last.refreshFailed)
+                assertEquals(reason, last.stateRetried)
+                assertEquals(original.cachedAt, last.cachedAtMillis)
+                assertApiScore(requireNotNull(last.data).items.single())
+                assertEquals("3.8", last.data?.summary?.gpa)
+                assertEquals(original, cached())
+            }
+            // 本研拒绝后，网页兜底也必须提供真实列表才能更新缓存。
+            scoreReply("{}", 403)
+            for (body in listOf(
+                "{}", """{"code":0,"content":{}}""",
+                """{"code":"error","content":{"list":[]}}""",
+                """{"success":false,"content":{"list":[]}}""",
+                """{"code":200,"content":{"list":[null]}}""",
+                """{"content":{"list":[{"kcmc":"Mock"},{}]}}""",
+            )) {
+                webResponse = { request ->
+                    assertEquals(WEB_SCORES_PATH, request.path)
+                    json(body)
+                }
+                val last = h.repository.getPersonalScoresWithSummaryFlow(term, type).toList().last()
+                assertTrue(body, last.fromCache && last.refreshFailed)
+                assertEquals(DataState.STATE.FETCH_FAILED, last.stateRetried)
+                assertEquals(original, cached())
+            }
+        }
     }
 
     private fun bothSessions() = apiToken().apply {
