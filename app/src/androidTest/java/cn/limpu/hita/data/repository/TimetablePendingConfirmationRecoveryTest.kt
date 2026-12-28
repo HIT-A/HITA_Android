@@ -153,6 +153,92 @@ class TimetablePendingConfirmationRecoveryTest {
         assertEquals(0, calls)
     }
 
+    private fun heldBatch(lessons: (MergeLesson) -> List<MergeLesson>): TimetableHeldBatch {
+        val table = table("table")
+        val old = db.eventItemDao().getImportedClassEventsOfTimetableSync(table.id).single().toMergeLesson(start)
+        val local = MergeCourse("subject-table", old.name, "CS101", listOf(old))
+        val owner = preferences.teachingOwner.current
+        SourceTimetableStore(db).save(owner, table.id,
+            SourceTimetableState(accepted = listOf(local), observed = listOf(local)))
+        val batch = TimetableHeldBatch(1L, term.id, table.id, "title", table.code.orEmpty(), start,
+            table.scheduleStructure, 1, 1, 0, listOf(local.copy(lessons = lessons(old))), ownerKey = owner)
+        changes.recordHeldBatch(batch)
+        return requireNotNull(changes.currentState().forDisplay(owner, listOf(table.id)).heldBatch)
+    }
+
+    @Test fun adoptingEarlierBatchWakesOnceAfterCommitEvenIfSchedulingFails() {
+        val batch = heldBatch { old ->
+            listOf(old.copy(fromMillis = old.fromMillis - 3_600_000L, toMillis = old.toMillis - 3_600_000L))
+        }
+        var calls = 0
+        onScheduleChanged = {
+            assertFalse(db.inTransaction())
+            assertNull(changes.currentState().heldBatch)
+            calls++
+            error("simulated scheduler failure")
+        }
+        applier.adoptHeldBatch(batch)
+        assertEquals(start + 7 * 3_600_000L,
+            db.eventItemDao().getImportedClassEventsOfTimetableSync("table").single().from.time)
+        assertEquals(1, calls)
+        assertThrows(IllegalStateException::class.java) { applier.adoptHeldBatch(batch) }
+        assertEquals(1, calls)
+    }
+
+    @Test fun changingOnlyRoomsOrKeepingBatchDoesNotWakeReminders() {
+        val batch = heldBatch { listOf(it.copy(place = "B202")) }
+        var calls = 0
+        onScheduleChanged = { calls++ }
+        applier.dismissHeldBatch(batch)
+        assertEquals(listOf("A101"), places("table"))
+        changes.recordHeldBatch(batch)
+        applier.adoptHeldBatch(batch)
+        assertEquals(listOf("B202"), places("table"))
+        assertEquals(0, calls)
+    }
+
+    @Test fun changingPeriodAndAddingASimultaneousLessonEachWakeOnce() {
+        val batch = heldBatch { listOf(it.copy(fromNumber = 2)) }
+        var calls = 0
+        onScheduleChanged = { calls++ }
+        applier.adoptHeldBatch(batch)
+        assertEquals(1, calls)
+        val course = batch.courses.single()
+        val next = batch.copy(courses = listOf(course.copy(
+            lessons = course.lessons + course.lessons.single().copy(place = "B202"))))
+        changes.recordHeldBatch(next)
+        applier.adoptHeldBatch(next)
+        assertEquals(listOf("A101", "B202"), places("table").sorted())
+        assertEquals(2, calls)
+    }
+
+    @Test fun failedBatchKeepsTheDecisionAndDoesNotWakeReminders() {
+        val batch = heldBatch { listOf(it.copy(fromNumber = 3, place = "B202")) }
+        var calls = 0
+        onScheduleChanged = { calls++ }
+        failInsertsInto()
+        assertTrue(runCatching { applier.adoptHeldBatch(batch) }.isFailure)
+        assertEquals(listOf("A101"), places("table"))
+        assertNotNull(changes.currentState().heldBatch)
+        assertEquals(0, calls)
+    }
+
+    @Test fun confirmedCourseCancellationWakesRemindersOnce() {
+        table("table")
+        val decision = TimetableDecisionItem(term.id, "table", "CS101", "subject-table", "操作系统",
+            CourseVetoReason.MISSING_FROM_SOURCE, 1, 1L, 3, null)
+        changes.recordApplied(null, listOf(decision))
+        var calls = 0
+        onScheduleChanged = {
+            assertFalse(db.inTransaction())
+            assertTrue(changes.currentState().decisions.isEmpty())
+            calls++
+        }
+        applier.adoptCourse(term.id, decision.courseKey)
+        assertTrue(places("table").isEmpty())
+        assertEquals(1, calls)
+    }
+
     @Test fun failureKeepsPendingUpdatesAndIgnoredChoices() {
         val updates = placeChange(table("table"), "B202")
         changes.recordPendingUpdates(updates)

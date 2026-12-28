@@ -53,14 +53,16 @@ class TimetableSourceApplier internal constructor(
 
     /** 采用某门待确认课程的源端版本（源端整门缺失时即删除本地该课）。 */
     fun adoptCourse(termId: String, courseKey: String) {
-        recovery.commit {
+        commitAndReschedule {
             // 在锁内重读。刷新若已确认该课回归并清掉决策，这里必须放弃删除。
             val item = changeStore.currentState().decisions.firstOrNull {
                 it.termId == termId && it.courseKey == courseKey
             } ?: error("待确认项不存在或已处理")
             verifySelectedSource(item.timetableId, null)
+            val before = reminderSlots(item.timetableId)
             applyCourseDecision(item)
             changeStore.consumeDecision(termId, courseKey)
+            before != reminderSlots(item.timetableId)
         }
     }
 
@@ -76,14 +78,26 @@ class TimetableSourceApplier internal constructor(
 
     /** 采用整批挂起的源端数据：全量替换当前课表。 */
     fun adoptHeldBatch(expected: TimetableHeldBatch? = null) {
-        recovery.commit {
+        commitAndReschedule {
             val batch = checkedBatch(expected)
+            val before = reminderSlots(batch.timetableId)
             applyHeldBatch(batch)
             if (!batch.ownerKey.isNullOrBlank()) SourceTimetableStore(database).save(batch.ownerKey, batch.timetableId,
                 SourceTimetableState(accepted = batch.courses, observed = batch.courses))
             changeStore.consumeHeldBatch()
+            before != reminderSlots(batch.timetableId)
         }
     }
+
+    // 整批或整门课写入会重建事件 ID。按课程、时段、节次和数量比较，换教室不必重排。
+    private data class ReminderSlot(
+        val subjectId: String, val start: Long, val end: Long, val period: Int, val length: Int,
+    )
+
+    private fun reminderSlots(table: String) = eventItemDao.versionClasses(table).asSequence()
+        .filter { it.isTeachingCourse() }
+        .groupingBy { ReminderSlot(it.subjectId, it.from.time, it.to.time, it.fromNumber, it.lastNumber) }
+        .eachCount()
 
     /** 持锁后重新核对，旧弹窗不能采纳或丢弃其他课表、新批次或新账号的数据。 */
     private fun checkedBatch(expected: TimetableHeldBatch?): TimetableHeldBatch {
@@ -128,7 +142,7 @@ class TimetableSourceApplier internal constructor(
      * 所有课表同一事务落库，提交成功后才清除待确认项、记住忽略；失败时两者原样保留可重试。
      */
     fun applyPendingConfirmations(adopted: Set<String>, remember: Collection<String>) {
-        val scheduleChanged = recovery.commit {
+        commitAndReschedule {
             val state = changeStore.currentState()
             val handled = adopted + remember
             val updates = state.pendingUpdates.filter { update -> update.rows.any { it.fingerprint in handled } }
@@ -141,7 +155,7 @@ class TimetableSourceApplier internal constructor(
                 if (revised.isNotEmpty()) {
                     // 旧弹窗的选择不能授权另一组调整。整批留待用户核对，已撤回的变更直接消除。
                     changeStore.recordPendingUpdates(state.pendingUpdates.mapNotNull { revised.getOrDefault(it, it) })
-                    return@commit false
+                    return@commitAndReschedule false
                 }
                 for ((timetableId, group) in updates.groupBy { it.timetableId }) {
                     val selected = group.filter { update -> update.rows.any { it.fingerprint in adopted } }
@@ -158,17 +172,20 @@ class TimetableSourceApplier internal constructor(
                     val before = row.expectedBefore
                     val after = row.afterLesson
                     row.fingerprint in adopted && (before?.fromMillis != after?.fromMillis ||
-                        before?.toMillis != after?.toMillis || before?.fromNumber != after?.fromNumber)
+                        before?.toMillis != after?.toMillis || before?.fromNumber != after?.fromNumber ||
+                        before?.lastNumber != after?.lastNumber)
                 }
             }
         }
-        // 只在课表事务成功后唤醒提醒链。调度失败不应将已提交的课表更改报告为失败。
-        if (scheduleChanged) {
-            try {
-                onScheduleChanged?.invoke()
-            } catch (error: Exception) {
-                cn.limpu.hita.utils.LogUtils.e("Course reminder reschedule failed", error)
-            }
+    }
+
+    // 只在课表事务成功后唤醒一次提醒链。调度失败不应将已提交的课表更改报告为失败。
+    private fun commitAndReschedule(change: () -> Boolean) {
+        if (!recovery.commit(change)) return
+        try {
+            onScheduleChanged?.invoke()
+        } catch (error: Exception) {
+            cn.limpu.hita.utils.LogUtils.e("Course reminder reschedule failed", error)
         }
     }
 
