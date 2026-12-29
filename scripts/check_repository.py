@@ -24,6 +24,10 @@ LAYER_ROOTS = (
     "timetable-core/src/main/",
 )
 LAYER_ALLOWLIST = "scripts/layer_allowlist.txt"
+DOC_INDEX = "docs/README.md"
+DOC_META_FILES = frozenset({"docs/README.md", "docs/document-inventory.md"})
+DOC_ARCHIVE_PREFIXES = ("docs/archive/", "docs/audit/", "docs/superpowers/", "docs/ux-motion-audit/")
+DOC_ARCHIVE_BANNER = "历史归档"
 # Deliberately textual: also checks aliases, static imports, comments and strings.
 # '*' is a literal wildcard-import token, never an allowlist pattern.
 UI_REFERENCE = re.compile(r"(?<![\w$.])cn\.limpu\.hita\.ui\.[\w$*]+(?:\.[\w$*]+)*")
@@ -143,6 +147,92 @@ def markdown_targets(text):
             yield number, reference.group(1).strip("<>")
 
 
+def resolve_markdown_target(root, source_path, destination):
+    """Return repository-relative POSIX path for a local link destination, or None for external/outside links."""
+    url = urlsplit(destination)
+    if url.scheme or url.netloc or not url.path:
+        return None
+    target = unquote(url.path)
+    candidate = (root / target.lstrip("/")) if target.startswith("/") else source_path.parent / target
+    candidate = candidate.resolve()
+    if not candidate.is_relative_to(root):
+        return None
+    return candidate.relative_to(root).as_posix()
+
+
+def doc_current_section_bounds(text):
+    """Return 1-based [start, end) line bounds of the level-2 section whose title contains 现行有效."""
+    lines = text.splitlines()
+    start, end, fence = None, len(lines) + 1, None
+    for number, line in enumerate(lines, 1):
+        marker = re.match(r"^\s{0,3}(`{3,}|~{3,})", line)
+        if marker:
+            run = marker.group(1)
+            if fence is None:
+                fence = run
+            elif run[0] == fence[0] and len(run) >= len(fence):
+                fence = None
+            continue
+        if fence:
+            continue
+        if start is None:
+            if re.match(r"^##\s+.*现行有效", line):
+                start = number + 1
+        elif re.match(r"^#{1,2}\s", line):
+            end = number
+            break
+    return None if start is None else (start, end)
+
+
+def check_doc_index(root, existing, index_text):
+    """Require docs/ root docs to be linked in DOC_INDEX and keep archive docs out of its current-docs section."""
+    errors = []
+    bounds = doc_current_section_bounds(index_text)
+    total_lines = len(index_text.splitlines())
+    if bounds is None:
+        errors.append(f"{DOC_INDEX}: missing level-2 heading containing 现行有效")
+        start, end = 1, total_lines + 1
+    else:
+        start, end = bounds
+
+    linked_targets = set()
+    current_targets = []
+    index_path = root / DOC_INDEX
+    for line, destination in markdown_targets(index_text):
+        target = resolve_markdown_target(root, index_path, destination)
+        if target is None:
+            continue
+        linked_targets.add(target)
+        if start <= line < end:
+            current_targets.append((line, target))
+
+    for relative in sorted(existing):
+        if (relative.startswith("docs/") and relative.count("/") == 1
+                and relative.endswith(".md") and relative not in DOC_META_FILES
+                and relative not in linked_targets):
+            errors.append(f"{relative}: not linked from {DOC_INDEX} (add a Markdown link to index it)")
+
+    for line, target in current_targets:
+        if not target.endswith(".md") or target == DOC_INDEX:
+            continue
+        in_archive = (
+            target.startswith(DOC_ARCHIVE_PREFIXES)
+            or (target.startswith("docs/testing/") and target != "docs/testing/README.md")
+        )
+        if in_archive:
+            errors.append(f"{DOC_INDEX}:{line}: archive path linked in current docs section: {target}")
+            continue
+        path = root / target
+        if target in existing and path.is_file():
+            try:
+                head = path.read_text(encoding="utf-8").splitlines()[:10]
+            except UnicodeError:
+                continue
+            if any(DOC_ARCHIVE_BANNER in row for row in head):
+                errors.append(f"{DOC_INDEX}:{line}: document with {DOC_ARCHIVE_BANNER} banner linked in current docs section: {target}")
+    return errors
+
+
 def check(root, base_ref=None):
     root = root.resolve()
     paths = repository_files(root)
@@ -194,6 +284,14 @@ def check(root, base_ref=None):
             tracked = name in existing or any(p.startswith(name.rstrip("/") + "/") for p in existing)
             if not candidate.exists() or not tracked:
                 errors.append(f"{relative}:{line}: missing versioned link target: {destination}")
+    index_path = root / DOC_INDEX
+    if DOC_INDEX in existing and index_path.is_file():
+        try:
+            index_text = index_path.read_text(encoding="utf-8")
+        except UnicodeError:
+            errors.append(f"{DOC_INDEX}: doc index check requires UTF-8 text")
+        else:
+            errors.extend(check_doc_index(root, existing, index_text))
     errors.extend(check_layer_dependencies(root, layer_sources, allowlist_text, base_ref))
     return errors
 
@@ -207,7 +305,7 @@ def main():
     if errors:
         print("\n".join(errors), file=sys.stderr)
         return 1
-    print("Repository checks passed: source artifacts, local Markdown file links and layer dependencies")
+    print("Repository checks passed: source artifacts, local Markdown file links, doc index and layer dependencies")
     return 0
 
 

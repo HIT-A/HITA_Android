@@ -71,7 +71,7 @@
 | 修改已有业务功能、协议或规则的现行行为 | 更新对应的已有 `docs/<主题>.md` 专题文档的**对应小节** | **不要按日期、commit 或 PR 编号新建「本次改动说明」流水文档**，也不要在文末堆「某月某日改为…」补丁；直接把旧句子改成当前真实行为。背景原因可在该小节用一两句备注保留并注明基线 |
 | 全新业务功能、独立协议或缓存/同步规则（无对应专题文档） | 新建 `docs/<英文短横线主题>.md` | 按下方 3.2 模板写，并在本页「一、现行有效文档」对应表格**加一行 Markdown 链接**。业务规则不要塞进 `README_DEV.md` 或根 `README.md` |
 | 开发环境、构建/测试命令、MockJW 联调、BuildConfig、权限、CI 操作说明 | `README_DEV.md` 对应小节 | 只写工程操作与入口。若引用某业务规则（如课表同步、成绩、登录），在 `README_DEV.md` 留 2–3 行入口摘要并链接 `docs/` 专题文档，详细规则正文放专题文档（对齐课表、登录、成绩三篇的分工） |
-| 反复出现或排查成本高、跨版本易复发的踩坑与排障结论（网关、签名、混淆、环境、版本溯源等） | `docs/experience/YYYY-MM-DD-<主题>.md` | 严格按 [experience/README.md](experience/README.md) 的六小节模板写，并在其索引表登记关键词；若已有同主题经验条目则更新原条目，不另开重复文件 |
+| 反复出现或排查成本高、跨版本易复发的踩坑与排障结论（网关、签名、混淆、环境、版本溯源等） | `docs/experience/YYYY-MM-DD-<主题>.md` | 严格按 [experience/README.md](experience/README.md) 的六小节模板写并登记到对应索引表（技术经验登记技术索引表；若犯错主体是 Agent 自身的工具/协作/流程行为，走 `agent-mistake` 专表流程，同步提炼红线到 `AGENTS.md`/`CLAUDE.md`） |
 | 发版与推送更新 | 正式版日志：`docs/releases/v<版本>.md`；公测溯源表：`app-update.md` | 正式版 Release notes 一项一行写用户可感知变化；公测逐版正文以分发仓 Pre-release 为准，本仓 `app-update.md` 维护 `sourceCommit` 与构建号对照，不重复维护两份公测日志 |
 | 一次性审计报告、功能迁移方案/实施计划、阶段验证台账等过程记录 | **新产生的**直接放进 `docs/archive/audits/`（审计）、`docs/archive/refactor/`（重构台账）或按内容建 `docs/archive/` 子目录文件，并在 [archive/README.md](archive/README.md) 登记 | 文首必须写「历史归档、基线 commit、日期、仅作追溯」横幅；**新过程记录不要再散落在 `docs/` 根目录**。`docs/` 下那 55 篇原地保留的归档参考是历史存量（为保相对链接不移动），不要往里追加现行内容 |
 
@@ -110,7 +110,9 @@
 
 ### 3.3 提交前文档自检
 
-1. **只需维护这一份现行清单**：新建 `docs/<主题>.md` 或改动文档标题定位后，更新本页「一、现行有效文档」；新建经验条目更新 `experience/README.md`；新建归档文件更新 `archive/README.md`（原地归档存量补横幅则无需改任何清单）。
+1. **只需维护这一份现行清单**：新建 `docs/<主题>.md` 或改动文档标题定位后，更新本页「一、现行有效文档」；新建经验条目更新 `experience/README.md` 对应表；新建归档文件更新 `archive/README.md`（原地归档存量补横幅则无需改任何清单）。
+   - **标题锚点约定**：`## 一、现行有效文档` 这个二级标题里的「**现行有效**」四字是 CI 检查定位锚点，调整编号或括号备注可以，但不要删掉「现行有效」四字，也不要另起别的二级标题包含它；归档区标题不要含「现行有效」。
+   - **CI 自动拦截两件事**（`scripts/check_repository.py`，仅在本文件存在时启用）：① `docs/` 根目录直属 `.md`（除 `README.md` 与 `document-inventory.md`）在本文件中没有任何有效 Markdown 链接（反引号提及或代码围栏里的示例链接不算）；② 含「现行有效」的二级标题区内链接了 `docs/archive/`、`docs/audit/`、`docs/superpowers/`、`docs/ux-motion-audit/` 路径、`docs/testing/` 下非 `README.md` 文件，或文首 10 行内带「历史归档」横幅的文档。该区标题被删掉也会直接报错（防止删标题绕过检查）。
    - [`document-inventory.md`](document-inventory.md) 是 2026-12 这次文档整理的**一次性盘点快照**，日常新增/修改文档**不需要**去改它那 121 行路径列表。
 2. **跑断链与分层门禁**（Windows 上 `python3` 不在 PATH 时用 `python`）：
 
