@@ -30,7 +30,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
@@ -47,6 +49,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.livedata.observeAsState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -263,19 +266,21 @@ private fun InfoTabScreen(
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
-private fun CampusNoticeScreen(
+internal fun CampusNoticeScreen(
     viewModel: CampusNoticeViewModel,
     campus: EASToken.Campus,
     onLogin: () -> Unit,
     refreshOnEnter: Boolean = false,
     onSilentLogin: (() -> Unit)? = null,
+    listState: LazyListState = rememberLazyListState(),
 ) {
     val openNotice = rememberNoticeOpener()
-    val notices by remember(campus) { viewModel.noticesFor(campus) }.observeAsState(emptyList())
-    val feed by remember(campus) { viewModel.feedFor(campus) }.collectAsState()
+    val feed by key(campus, viewModel) { remember { viewModel.feedFor(campus) }.collectAsState() }
+    val notices = feed.notices
     val refreshing = feed.refreshing
     val error = feed.error
     val lxgw = rememberLxgwFontFamily()
+    ResetCampusNoticeScrollOnRefresh(campus, feed.scrollToTopRequest.takeIf { notices.isNotEmpty() }, listState)
     LaunchedEffect(campus) {
         if (refreshOnEnter) viewModel.syncOnPageOpen(campus)
     }
@@ -350,17 +355,33 @@ private fun CampusNoticeScreen(
                     }
                 }
                 else -> {
-                    LazyColumn(
-                        modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 96.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        items(notices, key = { "${it.campus}:${it.id}" }) { notice ->
-                            CampusNoticeRow(notice, lxgw, openNotice)
-                        }
-                    }
+                    CampusNoticeList(
+                        notices = notices,
+                        listState = listState,
+                        fontFamily = lxgw,
+                        openNotice = openNotice,
+                    )
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun CampusNoticeList(
+    notices: List<CampusNotice>,
+    listState: LazyListState,
+    fontFamily: FontFamily,
+    openNotice: (String, String) -> Unit,
+) {
+    LazyColumn(
+        state = listState,
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 96.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        items(notices, key = { "${it.campus}:${it.id}" }) { notice ->
+            CampusNoticeRow(notice, fontFamily, openNotice)
         }
     }
 }

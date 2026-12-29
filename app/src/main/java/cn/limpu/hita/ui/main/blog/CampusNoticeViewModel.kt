@@ -12,8 +12,6 @@ class CampusNoticeViewModel @Inject constructor(
 ) : ViewModel() {
     internal fun feedFor(campus: EASToken.Campus) = repository.observeFeed(campus)
 
-    fun noticesFor(campus: EASToken.Campus) = repository.observeNotices(campus)
-
     fun syncOnPageOpen(campus: EASToken.Campus) = repository.syncOnPageOpen(campus)
 
     fun refresh(campus: EASToken.Campus) = repository.refresh(campus, force = true)

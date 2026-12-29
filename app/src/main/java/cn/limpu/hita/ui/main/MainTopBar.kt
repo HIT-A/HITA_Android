@@ -48,6 +48,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -99,6 +100,7 @@ internal fun MainTopBar(
     onTimetableVersions: () -> Unit = {},
     onAddEvent: () -> Unit,
     onSystemBars: (Boolean, Boolean) -> Unit,
+    showNoticeDot: Boolean = false,
 ) {
     val isWallpaperTab = hasWallpaper && selectedTabId == MainTab.TIMETABLE && wallpaperAlpha > 0f
     val isSoraCloud = HitaTheme.preferenceStyle == ThemeTools.STYLE.SORA_CLOUD
@@ -170,7 +172,8 @@ internal fun MainTopBar(
             else -> NavigationToolbar(
                 themeIcon = themeIcon,
                 onTheme = onTheme,
-                onOpenDrawer = onOpenDrawer
+                onOpenDrawer = onOpenDrawer,
+                showNoticeDot = showNoticeDot,
             )
         }
     }
@@ -371,12 +374,31 @@ private fun NavigationToolbar(
     themeIcon: Int,
     onTheme: () -> Unit,
     onOpenDrawer: () -> Unit,
+    showNoticeDot: Boolean,
 ) {
     Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         ToolbarTitle(stringResource(R.string.title_navigation))
         Spacer(modifier = Modifier.weight(1f))
         ToolbarIcon(themeIcon, R.string.main_change_appearance, onTheme)
-        ToolbarIcon(R.drawable.ic_baseline_menu_24, R.string.today_account, onOpenDrawer)
+        Box {
+            val unreadLabel = if (showNoticeDot) stringResource(R.string.notice_unread_dot) else null
+            ToolbarIcon(
+                R.drawable.ic_baseline_menu_24,
+                R.string.today_account,
+                onOpenDrawer,
+                modifier = if (unreadLabel != null) Modifier.semantics { stateDescription = unreadLabel } else Modifier,
+            )
+            if (showNoticeDot) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(top = 14.dp, end = 14.dp)
+                        .size(7.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.error),
+                )
+            }
+        }
     }
 }
 
@@ -387,8 +409,9 @@ private fun ToolbarIcon(
     onClick: () -> Unit,
     iconSize: Dp = 24.dp,
     buttonSize: Dp = 56.dp,
+    modifier: Modifier = Modifier,
 ) {
-    IconButton(onClick = onClick, modifier = Modifier.size(buttonSize)) {
+    IconButton(onClick = onClick, modifier = modifier.size(buttonSize)) {
         Icon(
             painter = painterResource(iconRes),
             contentDescription = stringResource(labelRes),

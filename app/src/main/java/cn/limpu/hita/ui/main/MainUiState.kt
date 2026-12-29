@@ -28,9 +28,12 @@ internal data class MainUiState(
     val showTeachingVersions: Boolean = false,
     val showDeletionHistory: Boolean = false,
     val noticeEntryVisible: Boolean = false,
-    /** 未读公告条数；只用于入口文字，不触发弹窗。 */
+    /** 未读公告条数；驱动入口文字与公告红点，不触发弹窗。 */
     val noticeUnreadCount: Int = 0,
-)
+) {
+    val noticeDotVisible: Boolean
+        get() = cn.limpu.hita.ui.main.navigation.MoreNavigationModel.noticeDotVisible(noticeUnreadCount)
+}
 
 /** A bitmap belongs to the Activity's image loader, never the retained ViewModel. */
 internal data class MainWallpaperState(

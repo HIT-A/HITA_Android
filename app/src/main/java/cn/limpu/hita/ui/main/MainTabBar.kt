@@ -83,6 +83,7 @@ internal fun MainPillTabBar(
     onSelectTab: (Int) -> Unit,
     modifier: Modifier = Modifier,
     showTimetableDot: Boolean = false,
+    showNoticeDot: Boolean = false,
 ) {
     val tabs = visibleTabs
     val view = LocalView.current
@@ -223,10 +224,13 @@ internal fun MainPillTabBar(
             Row(Modifier.selectableGroup(), verticalAlignment = Alignment.CenterVertically) {
                 tabs.forEachIndexed { index, tab ->
                     val active = index == selectedTab
-                    val hasUnread = (showBlogDot && tab == MainTab.BLOG) || (showTimetableDot && tab == MainTab.TIMETABLE)
-                    val unreadLabel = if (hasUnread) stringResource(
-                        if (tab == MainTab.TIMETABLE) R.string.timetable_check_pending else R.string.main_info_unread
-                    ) else null
+                    val hasUnread = (showBlogDot && tab == MainTab.BLOG) || (showTimetableDot && tab == MainTab.TIMETABLE) ||
+                        (showNoticeDot && tab == MainTab.NAVIGATION)
+                    val unreadLabel = if (hasUnread) {
+                        stringResource(cn.limpu.hita.ui.main.navigation.MoreNavigationModel.tabDotLabelRes(tab))
+                    } else {
+                        null
+                    }
 
                     val tint by animateColorAsState(
                         targetValue = if (active) activeColor else MaterialTheme.colorScheme.onSurface,

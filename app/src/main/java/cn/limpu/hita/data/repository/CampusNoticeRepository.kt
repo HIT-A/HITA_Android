@@ -1,11 +1,12 @@
 package cn.limpu.hita.data.repository
 
 import android.app.Application
+import android.content.Context
 import android.webkit.CookieManager
-import androidx.lifecycle.LiveData
 import cn.limpu.hita.data.AppDatabase
 import cn.limpu.hita.data.model.eas.EASToken
 import cn.limpu.hita.data.model.notice.CampusNotice
+import cn.limpu.hita.data.source.dao.CampusNoticeDao
 import cn.limpu.hita.data.source.preference.CampusNoticePreferenceSource
 import cn.limpu.hita.data.source.web.notice.BenbuNoticeParser
 import cn.limpu.hita.data.source.web.notice.CampusNoticeParser
@@ -19,7 +20,7 @@ import okhttp3.OkHttpClient
 import java.io.IOException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
-import java.util.concurrent.ConcurrentHashMap
+import java.util.UUID
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
@@ -36,7 +37,12 @@ internal sealed interface CampusNoticeArticleResult {
     data object Unavailable : CampusNoticeArticleResult
 }
 
-internal data class CampusNoticeFeedState(val refreshing: Boolean = false, val error: CampusNoticeSyncError? = null)
+internal data class CampusNoticeFeedState(
+    val notices: List<CampusNotice> = emptyList(),
+    val refreshing: Boolean = false,
+    val error: CampusNoticeSyncError? = null,
+    val scrollToTopRequest: String? = null,
+)
 
 enum class CampusNoticeSyncError {
     NEED_LOGIN,
@@ -46,8 +52,9 @@ enum class CampusNoticeSyncError {
 
 @Singleton
 class CampusNoticeRepository internal constructor(
-    application: Application,
+    context: Context,
     private val transport: CampusNoticeTransport,
+    private val dao: CampusNoticeDao = AppDatabase.getDatabase(context).campusNoticeDao(),
 ) {
     @Inject constructor(application: Application) : this(
         application,
@@ -61,21 +68,16 @@ class CampusNoticeRepository internal constructor(
         ),
     )
 
-    private val dao = AppDatabase.getDatabase(application).campusNoticeDao()
     private val prefsByCampus = mapOf(
-        EASToken.Campus.SHENZHEN to CampusNoticePreferenceSource(application, CampusNoticeParser.SHENZHEN_CAMPUS),
-        EASToken.Campus.BENBU to CampusNoticePreferenceSource(application, BenbuNoticeParser.CAMPUS),
-        EASToken.Campus.WEIHAI to CampusNoticePreferenceSource(application, WeihaiNoticeParser.CAMPUS),
+        EASToken.Campus.SHENZHEN to CampusNoticePreferenceSource(context, CampusNoticeParser.SHENZHEN_CAMPUS),
+        EASToken.Campus.BENBU to CampusNoticePreferenceSource(context, BenbuNoticeParser.CAMPUS),
+        EASToken.Campus.WEIHAI to CampusNoticePreferenceSource(context, WeihaiNoticeParser.CAMPUS),
     )
     private val executor = Executors.newFixedThreadPool(prefsByCampus.size)
     private val feedStates = prefsByCampus.mapValues { MutableStateFlow(CampusNoticeFeedState()) }
+    private val pendingForcedRefreshes = mutableSetOf<EASToken.Campus>()
 
     internal fun observeFeed(campus: EASToken.Campus) = feedStates.getValue(campus).asStateFlow()
-
-    private val noticesByCampus = ConcurrentHashMap<EASToken.Campus, LiveData<List<CampusNotice>>>()
-
-    fun observeNotices(campus: EASToken.Campus): LiveData<List<CampusNotice>> =
-        noticesByCampus.getOrPut(campus) { dao.observeLatest(campus.name) }
 
     fun syncOnPageOpen(campus: EASToken.Campus) {
         refresh(campus, force = false)
@@ -84,46 +86,89 @@ class CampusNoticeRepository internal constructor(
     @Synchronized
     fun refresh(campus: EASToken.Campus, force: Boolean) {
         val state = feedStates.getValue(campus)
-        if (state.value.refreshing) return
+        if (state.value.refreshing) {
+            // A login can finish while a request using the old session is still running.
+            if (force) pendingForcedRefreshes.add(campus)
+            return
+        }
         state.update { it.copy(refreshing = true) }
         executor.execute {
-            var error: CampusNoticeSyncError? = CampusNoticeSyncError.FAILED
-            try {
-                error = refreshFeed(campus, force)
-            } catch (failure: Exception) {
-                LogUtils.e("campus notice sync failed", failure)
-                error = classify(failure)
-            } finally {
-                state.value = CampusNoticeFeedState(error = error)
-            }
+            var forceNext = force
+            do {
+                val result = refreshFeed(campus, forceNext, state)
+                forceNext = finishRefresh(campus, result)
+            } while (forceNext)
         }
     }
 
-    private fun refreshFeed(campus: EASToken.Campus, force: Boolean): CampusNoticeSyncError? {
-        val source = sourceFor(campus)
-        val prefs = prefsByCampus.getValue(campus)
-        val cached = dao.getLatest(campus.name)
-        val invalidCache = cacheIsJunk(source, cached)
-        if (!force && !invalidCache && prefs.isFetchedToday() && prefs.parserVersion >= source.parserVersion) return null
+    @Synchronized
+    private fun finishRefresh(campus: EASToken.Campus, result: CampusNoticeFeedState): Boolean {
+        val repeat = pendingForcedRefreshes.remove(campus)
+        feedStates.getValue(campus).value = result.copy(
+            refreshing = repeat,
+            error = result.error.takeUnless { repeat },
+        )
+        return repeat
+    }
 
+    private fun refreshFeed(
+        campus: EASToken.Campus,
+        force: Boolean,
+        state: MutableStateFlow<CampusNoticeFeedState>,
+    ): CampusNoticeFeedState {
+        var feed = state.value
         try {
-            val notices = fetchLatestNotices(source)
-            if (notices.isNotEmpty()) {
+            val source = sourceFor(campus)
+            val prefs = prefsByCampus.getValue(campus)
+            val cached = dao.getLatest(campus.name)
+            feed = feed.copy(notices = cached)
+            state.value = feed
+            val invalidCache = cacheIsJunk(source, cached)
+            if (!force && !invalidCache && prefs.isFetchedToday() && prefs.parserVersion >= source.parserVersion) {
+                return feed.copy(error = null)
+            }
+
+            val notices = try {
+                fetchLatestNotices(source)
+            } catch (failure: Exception) {
+                if (invalidCache) feed = clearCachedNotices(campus, feed)
+                throw failure
+            }
+            if (notices.isEmpty()) {
+                if (!invalidCache) return feed.copy(error = null)
+                feed = clearCachedNotices(campus, feed)
+                val error = if (campus == EASToken.Campus.SHENZHEN && !hasPortalCookie()) {
+                    CampusNoticeSyncError.NEED_LOGIN
+                } else {
+                    CampusNoticeSyncError.FAILED
+                }
+                return feed.copy(error = error)
+            }
+
+            if (notices != cached) {
                 dao.replaceAll(campus.name, notices)
-                prefs.markFetchedToday(source.parserVersion)
-                return null
+                feed = feed.copy(notices = dao.getLatest(campus.name))
             }
-            if (!invalidCache) return null
-            if (cached.isNotEmpty()) dao.replaceAll(campus.name, emptyList())
-            return if (campus == EASToken.Campus.SHENZHEN && !hasPortalCookie()) CampusNoticeSyncError.NEED_LOGIN
-            else CampusNoticeSyncError.FAILED
+            prefs.markFetchedToday(source.parserVersion)
+            // Publish the committed Room ordering and its scroll request in the same state.
+            return feed.copy(
+                error = null,
+                scrollToTopRequest = if (force && feed.notices != cached) UUID.randomUUID().toString()
+                else feed.scrollToTopRequest,
+            )
         } catch (failure: Exception) {
-            if (invalidCache && cached.isNotEmpty()) dao.replaceAll(campus.name, emptyList())
             if (failure is CampusNoticeLoginRequired && campus == EASToken.Campus.SHENZHEN) {
-                return CampusNoticeSyncError.NEED_LOGIN
+                return feed.copy(error = CampusNoticeSyncError.NEED_LOGIN)
             }
-            throw failure
+            LogUtils.e("campus notice sync failed", failure)
+            return feed.copy(error = classify(failure))
         }
+    }
+
+    private fun clearCachedNotices(campus: EASToken.Campus, feed: CampusNoticeFeedState): CampusNoticeFeedState {
+        if (feed.notices.isEmpty()) return feed
+        dao.replaceAll(campus.name, emptyList())
+        return feed.copy(notices = emptyList())
     }
 
     private interface NoticeSource {

@@ -341,6 +341,7 @@ class MainActivity : HiltBaseActivity<MainViewBinding>(),
         super.onResume()
         if (!isFinishing) viewModel.foregroundReturn(hostId)
         viewModel.refreshVisibleTabs()
+        viewModel.refreshNoticeUnread()
         if (BuildConfig.ATRUST_SDK_ENABLED) {
             lifecycleScope.launch {
                 runCatching { ShenzhenATrustAccess.manager(applicationContext).onForeground() }
@@ -404,7 +405,7 @@ class MainActivity : HiltBaseActivity<MainViewBinding>(),
     private fun openUrl(url: String) = startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
 
     /**
-     * 从抽屉/设置里的公告入口打开公告列表。
+     * 从侧边栏的公告入口打开公告列表。
      * 这里只负责导航；弹窗式的前台打扰由 MainViewModel 的排队逻辑决定。
      */
     private fun showStartupNotice() {

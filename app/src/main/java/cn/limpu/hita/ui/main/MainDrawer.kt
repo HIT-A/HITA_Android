@@ -32,6 +32,8 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -77,6 +79,7 @@ internal fun MainDrawer(
     noticeEntryVisible: Boolean,
     onNotices: () -> Unit,
     modifier: Modifier = Modifier,
+    noticeHasUnread: Boolean = false,
 ) {
     val isAppleGlass = themeStyle == ThemeTools.STYLE.APPLE_GLASS
     val isCyber = themeStyle == ThemeTools.STYLE.CYBER
@@ -214,7 +217,7 @@ internal fun MainDrawer(
                 )
                 DrawerItem(R.drawable.ic_info, stringResource(R.string.name_ua_and_pp), onAgreement)
                 if (noticeEntryVisible) {
-                    DrawerItem(R.drawable.ic_info, stringResource(R.string.notices_title), onNotices)
+                    DrawerItem(R.drawable.ic_info, stringResource(R.string.notices_title), onNotices, hasBadge = noticeHasUnread)
                 }
                 DrawerItem(
                     R.drawable.ic_baseline_edit_24,
@@ -339,11 +342,13 @@ private fun DrawerHeader(drawerState: DrawerUserState, onClick: () -> Unit, onAv
 }
 
 @Composable
-private fun DrawerItem(icon: Int, title: String, onClick: () -> Unit) {
+private fun DrawerItem(icon: Int, title: String, onClick: () -> Unit, hasBadge: Boolean = false) {
+    val unreadLabel = if (hasBadge) stringResource(R.string.notice_unread_dot) else null
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
+            .then(if (unreadLabel != null) Modifier.semantics { stateDescription = unreadLabel } else Modifier)
             .padding(horizontal = 32.dp, vertical = 16.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -362,5 +367,14 @@ private fun DrawerItem(icon: Int, title: String, onClick: () -> Unit) {
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(start = 16.dp)
         )
+        if (hasBadge) {
+            Spacer(modifier = Modifier.weight(1f))
+            Box(
+                modifier = Modifier
+                    .size(6.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.error),
+            )
+        }
     }
 }

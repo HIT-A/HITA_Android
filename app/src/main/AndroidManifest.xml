@@ -253,6 +253,11 @@
         <activity android:name=".ui.blog.BlogReaderActivity" />
         <activity android:name=".ui.links.UsefulLinksActivity" />
         <activity android:name=".ui.main.navigation.MoreFeaturesActivity" />
+        <activity android:name=".ui.main.navigation.FunctionExtensionActivity" />
+        <activity android:name=".ui.main.navigation.AcademicFunctionsActivity" />
+        <activity android:name=".ui.eas.imp.OpenLabImportActivity" android:exported="false" />
+        <activity android:name=".ui.main.navigation.CourseResourcesActivity" />
+        <activity android:name=".ui.main.navigation.SettingsFunctionsActivity" />
         <activity android:name=".ui.news.lecture.ActivityLecture" />
         <activity android:name=".ui.news.NewsDetailActivity" />
         <activity android:name=".ui.resource.InternalWebActivity" />

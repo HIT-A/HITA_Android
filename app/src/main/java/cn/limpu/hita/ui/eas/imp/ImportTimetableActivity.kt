@@ -1,5 +1,6 @@
 package cn.limpu.hita.ui.eas.imp
 
+import android.content.Intent
 import android.os.Bundle
 import android.view.HapticFeedbackConstants
 import android.widget.EditText
@@ -64,6 +65,7 @@ import cn.limpu.hita.data.analytics.UsageAnalyticsClient
 import cn.limpu.hita.data.analytics.UsageAnalyticsDimensions
 import cn.limpu.hita.data.analytics.UsageAnalyticsEvent
 import cn.limpu.hita.data.model.eas.EASToken
+import cn.limpu.hita.data.repository.canImportOpenLab
 import cn.limpu.hita.data.model.eas.TermItem
 import cn.limpu.hita.data.model.timetable.TimePeriodInDay
 import cn.limpu.hita.data.repository.SnapshotRetention
@@ -127,7 +129,8 @@ class ImportTimetableActivity :
         autoImportPending = intent.getBooleanExtra("autoImport", false)
         refreshLocalUiOnly()
         (binding.root as ComposeView).setContent {
-            HitaComposeTheme() {
+            HitaComposeTheme {
+                val token by easRepository.observeEasToken().observeAsState(easRepository.getEasToken())
                 ImportTimetableScreen(
                     viewModel = viewModel,
                     isRefreshing = isRefreshing,
@@ -146,6 +149,12 @@ class ImportTimetableActivity :
                     onWebLogin = { launchCurrentWebLogin() },
                     onShowSnapshots = { showSnapshotHistory() },
                     onPickTerm = { pickTerm() },
+                    onImportOpenLab = if (token.canImportOpenLab()) {
+                        {
+                            startActivity(Intent(this, OpenLabImportActivity::class.java)
+                                .putExtra(OpenLabImportActivity.EXTRA_FROM_TIMETABLE_IMPORT, true))
+                        }
+                    } else null,
                     onImport = {
                         ensureLoggedInForImport {
                             if (
@@ -673,6 +682,7 @@ private fun ImportTimetableScreen(
     onWebLogin: () -> Unit,
     onShowSnapshots: () -> Unit,
     onPickTerm: () -> Unit,
+    onImportOpenLab: (() -> Unit)?,
     onImport: () -> Unit,
     onPickDate: () -> Unit,
     onShiftWeek: (Int) -> Unit,
@@ -792,6 +802,19 @@ private fun ImportTimetableScreen(
                     onPickTerm = onPickTerm,
                     onImport = onImport
                 )
+            }
+            if (onImportOpenLab != null) {
+                item {
+                    TextButton(
+                        onClick = onImportOpenLab,
+                        modifier = Modifier.padding(horizontal = tokens.spacing.lg),
+                        enabled = !importing,
+                    ) {
+                        Icon(painterResource(R.drawable.ic_import), contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.size(tokens.spacing.xs))
+                        Text(stringResource(R.string.weihai_lab_import_entry))
+                    }
+                }
             }
             item {
                 Row(

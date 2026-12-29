@@ -36,7 +36,7 @@ import cn.limpu.hita.ui.main.MainTab
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
 
-/** 底部功能页：独立开关底部导航的待办、资讯与助手三个模块。返回即回到设置页。 */
+/** 底部功能页：独立开关底部导航的待办、资讯与助手三个模块。从「功能扩展」进入，返回即回到功能扩展页。 */
 @AndroidEntryPoint
 class MoreFeaturesActivity : AppCompatActivity() {
 

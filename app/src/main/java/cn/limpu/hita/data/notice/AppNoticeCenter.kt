@@ -41,9 +41,9 @@ data class AppNotice(
 object AppNoticeCenter {
 
     private const val TAG = "AppNoticeCenter"
-    private const val CACHE_KEY = "cached_notices_v1"
-    private const val PREFS_NAME = "app_notice"
-    private const val SEEN_KEY = "seen_notice_ids_v1"
+    internal const val CACHE_KEY = "cached_notices_v1"
+    internal const val PREFS_NAME = "app_notice"
+    internal const val SEEN_KEY = "seen_notice_ids_v1"
 
     /** 本地内置公告 id（用户群）。换新公告时改 id，打开应用会再弹一次。 */
     const val LOCAL_GROUP_NOTICE_ID = "local_qq_group_1093659013"

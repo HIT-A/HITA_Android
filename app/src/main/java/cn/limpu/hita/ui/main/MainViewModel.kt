@@ -366,6 +366,23 @@ internal class MainViewModel @Inject constructor(
         publishNotices(AppNoticeCenter.mergedActiveNotices(application))
     }
 
+    private val noticePrefsListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        if (key == AppNoticeCenter.SEEN_KEY || key == AppNoticeCenter.CACHE_KEY) refreshNoticeUnread()
+    }
+    private var noticePrefsRegistered = false
+
+    /** 公告列表页标记已读或缓存更新后重算未读数，驱动汉堡按钮、更多 Tab 与抽屉红点。 */
+    fun refreshNoticeUnread() {
+        if (!noticePrefsRegistered) {
+            noticePrefsRegistered = true
+            application.getSharedPreferences(
+                AppNoticeCenter.PREFS_NAME,
+                android.content.Context.MODE_PRIVATE,
+            ).registerOnSharedPreferenceChangeListener(noticePrefsListener)
+        }
+        publishNotices(AppNoticeCenter.mergedActiveNotices(application))
+    }
+
     /** The host is about to launch the silent WebView login; keep the request for its result. */
     fun silentRenewalLaunched(): Boolean {
         if (activeSilentRenewal != null) return false
@@ -500,6 +517,12 @@ internal class MainViewModel @Inject constructor(
     }
 
     override fun onCleared() {
+        if (noticePrefsRegistered) {
+            application.getSharedPreferences(
+                AppNoticeCenter.PREFS_NAME,
+                android.content.Context.MODE_PRIVATE,
+            ).unregisterOnSharedPreferenceChangeListener(noticePrefsListener)
+        }
         activeHost = null
         startup.close()
         effectQueue.close()

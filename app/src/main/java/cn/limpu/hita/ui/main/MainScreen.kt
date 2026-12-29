@@ -191,6 +191,7 @@ internal fun MainScreen(
                     wallpaperAlpha = wallpaperAlpha,
                     wallpaperTitleColor = wallpaperTitleColor,
                     onOpenDrawer = onOpenDrawer,
+                    showNoticeDot = state.noticeDotVisible,
                     onTheme = onTheme,
                     onWallpaper = onWallpaper,
                     onWallpaperLongPress = onWallpaperLongPress,
@@ -226,6 +227,7 @@ internal fun MainScreen(
                     tabs = visibleTabs,
                     showBlogDot = showBlogDot,
                     showTimetableDot = state.timetableDotVisible,
+                    showNoticeDot = state.noticeDotVisible,
                     alpha = tabBarAlpha,
                     themeStyle = themeStyle,
                     hazeState = null,
@@ -242,6 +244,7 @@ internal fun MainScreen(
                     visibleTabs = visibleTabs,
                     showBlogDot = showBlogDot,
                     showTimetableDot = state.timetableDotVisible,
+                    showNoticeDot = state.noticeDotVisible,
                     alpha = tabBarAlpha,
                     themeStyle = themeStyle,
                     hazeState = null,
@@ -285,6 +288,7 @@ internal fun MainScreen(
                 onGitHubRadiant = onGitHubRadiant,
                 onRewardCode = { showRewardCode = true },
                 noticeEntryVisible = state.noticeEntryVisible,
+                noticeHasUnread = state.noticeDotVisible,
                 onNotices = actions.notices,
                 modifier = Modifier
                     .align(Alignment.CenterEnd)

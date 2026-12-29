@@ -3,12 +3,22 @@ package cn.limpu.hita.ui.main.navigation
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -38,24 +48,26 @@ import cn.limpu.hita.ui.design.hitaSumiBrushUnderline
 
 @Composable
 internal fun NavigationGroup(
-    title: String,
+    title: String? = null,
     content: @Composable () -> Unit,
 ) {
     val tokens = HitaTheme.tokens
-    Text(
-        text = title,
-        color = MaterialTheme.colorScheme.onSurface,
-        fontSize = 18.sp,
-        fontWeight = FontWeight.Bold,
-        modifier = Modifier
-            .padding(
-                start = tokens.spacing.lg,
-                top = tokens.spacing.lg,
-                end = tokens.spacing.lg,
-                bottom = tokens.spacing.xs
-            )
-            .hitaSumiBrushUnderline()
-    )
+    if (!title.isNullOrBlank()) {
+        Text(
+            text = title,
+            color = MaterialTheme.colorScheme.onSurface,
+            fontSize = 18.sp,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier
+                .padding(
+                    start = tokens.spacing.lg,
+                    top = tokens.spacing.lg,
+                    end = tokens.spacing.lg,
+                    bottom = tokens.spacing.xs
+                )
+                .hitaSumiBrushUnderline()
+        )
+    }
     val cardShape = hitaStyleCardShape(tokens.radius.lg, 14.dp)
     Card(
         modifier = Modifier
@@ -151,6 +163,46 @@ internal fun CircleIcon(icon: Int) {
             contentDescription = null,
             tint = iconTint,
             modifier = Modifier.size(22.dp)
+        )
+    }
+}
+
+/** 更多页二级目录共用的页面骨架：顶栏返回 + 可纵向滚动内容区。 */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun MoreDirectoryScaffold(
+    title: String,
+    onBack: () -> Unit,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val tokens = HitaTheme.tokens
+    Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
+        topBar = {
+            TopAppBar(
+                title = { Text(title) },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(
+                            painter = painterResource(androidx.appcompat.R.drawable.abc_ic_ab_back_material),
+                            contentDescription = stringResource(R.string.today_back),
+                        )
+                    }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.background,
+                ),
+            )
+        },
+    ) { padding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding)
+                .verticalScroll(rememberScrollState())
+                .padding(bottom = tokens.spacing.xl),
+            verticalArrangement = Arrangement.spacedBy(tokens.spacing.sm),
+            content = content,
         )
     }
 }

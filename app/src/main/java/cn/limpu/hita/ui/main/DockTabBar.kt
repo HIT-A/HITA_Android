@@ -196,6 +196,7 @@ internal fun DockTabBar(
     onSelectTab: (Int) -> Unit,
     modifier: Modifier = Modifier,
     showTimetableDot: Boolean = false,
+    showNoticeDot: Boolean = false,
 ) {
     val density = LocalDensity.current
     val view = LocalView.current
@@ -212,8 +213,6 @@ internal fun DockTabBar(
     val latestOnSelect = rememberUpdatedState(onSelectTab)
     val reduced = LocalHitaReducedMotion.current
     val latestReduced = rememberUpdatedState(reduced)
-    val unreadLabel = stringResource(R.string.main_info_unread)
-    val changeLabel = stringResource(R.string.timetable_check_pending)
 
     val interaction = remember {
         DockInteraction(
@@ -441,7 +440,13 @@ internal fun DockTabBar(
                 Row(modifier = Modifier.fillMaxSize()) {
                     tabs.forEachIndexed { index, tab ->
                         val active = index == selectedTab
-                        val hasUnread = (showBlogDot && tab == MainTab.BLOG) || (showTimetableDot && tab == MainTab.TIMETABLE)
+                        val hasUnread = (showBlogDot && tab == MainTab.BLOG) || (showTimetableDot && tab == MainTab.TIMETABLE) ||
+                            (showNoticeDot && tab == MainTab.NAVIGATION)
+                        val dotStateLabel = if (hasUnread) {
+                            stringResource(cn.limpu.hita.ui.main.navigation.MoreNavigationModel.tabDotLabelRes(tab))
+                        } else {
+                            null
+                        }
                         Box(
                             modifier = Modifier
                                 .weight(1f)
@@ -457,7 +462,7 @@ internal fun DockTabBar(
                                     role = Role.Tab
                                     selected = index == selectedTab
                                     contentDescription = titles[index]
-                                    if (hasUnread) stateDescription = if (tab == MainTab.TIMETABLE) changeLabel else unreadLabel
+                                    if (dotStateLabel != null) stateDescription = dotStateLabel
                                     onClick {
                                         onSelectTab(index)
                                         true
