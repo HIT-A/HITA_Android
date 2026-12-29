@@ -1,5 +1,9 @@
 # 三校区EAS系统架构设计说明
 
+> **历史设计文档，非现行接口契约**：本文写于早期架构设计阶段，后续仅做包名机械迁移，文中的 `ScoreActivity`、`jwdb.hit.edu.cn`、「威海考试暂不支持」以及固定 `EASToken` 构造 `EASRepository` 等示例已与现行代码不符，请勿据此配置入口或判断功能支持范围。
+>
+> 现行约定请查阅：[登录态持久化与本部 HTTPS 网关](/docs/login-session-persistence.md)、[威海教务入口](/docs/weihai-eas-network-entry.md)、[教务课表同步与账号归属](/docs/timetable-source-sync.md)和 [README_DEV.md](/README_DEV.md)；域名常量以 `BenbuGateway`、`WeihaiEasEntryPolicy`、`ShenzhenAcademicWebSource` 源码为准。
+
 ## 概述
 
 HITAX应用支持哈尔滨工业大学三个校区的教务系统：

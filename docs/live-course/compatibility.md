@@ -15,3 +15,4 @@
 - Android 16 及以上：请求 promoted ongoing notification，是否展示为系统 Live Update 由设备和用户设置决定。
 - 旧版 Android 或 OEM 未提升：继续显示同一份 ongoing 通知。
 - 通知权限关闭：不显示，也不保留过期活动。
+- ColorOS 待验证关注点：promoted notification 是否进入流体云、缩略态/展开态/锁屏/息屏表现、关闭系统实时活动权限后的降级、课程开始与下课取消及连续两节课切换；须附系统版本、机型和截图才可标为已支持。

@@ -1,5 +1,7 @@
 # 课表显示目标与课表管理重构 实施计划
 
+> **历史归档（设计/计划快照，仅作追溯）**：本文记录设计或实施当时的状态，非现行规范，与当前代码冲突时以代码和现行文档为准；请勿向本文追加现行规则。现行文档入口见 [文档索引](../../README.md)。
+
 **Goal:** 按 spec 完成 7 项课表域需求：对比界面重构、经典主题配色去重、字体三档、课表管理/导入流程重构（组合课表）、我的课表重命名、主课表按显示目标过滤切换。
 **Architecture:** DB 15→16 加 `timetable_group` 表与 `timetable.groupId` 列；主课表引入持久化「显示目标」（独立课表/组合课表）并按其过滤事件；颜色经纯 Kotlin 分配器按显示目标全课程稳定分配 12 色板；UI 全部 Compose + HitaTheme 语义色。
 **Spec:** [docs/superpowers/specs/2026-10-10-timetable-display-management-design.md](../specs/2026-10-10-timetable-display-management-design.md)

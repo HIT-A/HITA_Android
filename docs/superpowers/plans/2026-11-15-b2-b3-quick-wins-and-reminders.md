@@ -1,5 +1,7 @@
 # B2/B3 低成本对齐与提醒 实施计划
 
+> **历史归档（设计/计划快照，仅作追溯）**：本文记录设计或实施当时的状态，非现行规范，与当前代码冲突时以代码和现行文档为准；请勿向本文追加现行规则。现行文档入口见 [文档索引](../../README.md)。
+
 **Goal:** 补齐 8 项低风险功能：公告去重、成绩分布、身份可见性、周号跳转、外链白名单、提醒多档、考试提醒、分源搜索。
 **Architecture:** 全部落在既有 ViewModel/Repository/Worker 上，新增的都是纯函数计算器与轻量偏好存储；提醒复用单一 WorkManager 链。
 **Spec:** [2026-11-15-b2-b3-quick-wins-and-reminders-spec.md](../specs/2026-11-15-b2-b3-quick-wins-and-reminders-spec.md)

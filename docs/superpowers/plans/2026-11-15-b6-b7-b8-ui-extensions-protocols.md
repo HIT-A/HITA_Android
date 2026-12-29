@@ -1,5 +1,7 @@
 # B6/B7/B8 UI、扩展栏与协议 实施计划
 
+> **历史归档（设计/计划快照，仅作追溯）**：本文记录设计或实施当时的状态，非现行规范，与当前代码冲突时以代码和现行文档为准；请勿向本文追加现行规则。现行文档入口见 [文档索引](../../README.md)。
+
 **Goal:** 补齐小课程条、小组件深链与配置、「扩展」栏与四项校园扩展、培养方案三校区、高校课表协议导入。
 **Architecture:** UI 层全部复用 `HitaTheme` 令牌与 `NavigationGroup`/`NavigationRow`；扩展功能分层为「可无凭据验证的纯函数」与「需真实门户的抓取」；协议导入只做 JSON。
 **Spec:** [2026-11-15-b6-b7-b8-ui-extensions-protocols-spec.md](../specs/2026-11-15-b6-b7-b8-ui-extensions-protocols-spec.md)

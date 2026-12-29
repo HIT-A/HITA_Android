@@ -246,6 +246,104 @@ class RepositoryCheckTest(unittest.TestCase):
         self.assertEqual(1, len(errors), errors)
         self.assertIn("cannot read layer baseline", errors[0])
 
+    def write_doc_index(self, current=(), archive=(), heading="## 一、现行有效文档"):
+        lines = ["# 文档索引", ""]
+        if heading is not None:
+            lines += [heading, ""]
+        lines += [f"- [doc]({link})" for link in current]
+        lines += ["", "## 二、归档参考", ""]
+        lines += [f"- [arch]({link})" for link in archive]
+        self.write("docs/README.md", "\n".join(lines) + "\n")
+
+    def test_doc_index_checks_only_run_when_docs_readme_exists(self):
+        self.write("docs/guide.md", "# Guide\n")
+        self.assertEqual([], checker.check(self.root))
+        self.write_doc_index(["guide.md"])
+        self.write("docs/document-inventory.md", "# Inventory\n")
+        for sub in ("experience/e.md", "superpowers/s.md", "archive/a.md", "testing/t.md"):
+            self.write(f"docs/{sub}", "# Sub\n")
+        self.assertEqual([], checker.check(self.root))
+
+    def test_doc_index_requires_root_docs_to_have_real_links(self):
+        self.write("docs/foo.md", "# Foo\n")
+        self.write("docs/bar.md", "# Bar\n")
+        self.write("docs/document-inventory.md", "# Inventory\n")
+        self.write_doc_index(["foo.md"])
+        errors = checker.check(self.root)
+        self.assertEqual(1, len(errors), errors)
+        self.assertIn("docs/bar.md", errors[0])
+        self.assertIn("not linked from docs/README.md", errors[0])
+
+        # Plain text mentions, inline code spans and fenced examples do not count as links.
+        self.write("docs/README.md",
+                   "## 一、现行有效文档\n`bar.md` 文字提及\n```md\n- [bar](bar.md)\n```\n"
+                   "## 二、归档参考\n[foo](foo.md)\n")
+        errors = checker.check(self.root)
+        self.assertEqual(1, len(errors), errors)
+        self.assertIn("docs/bar.md", errors[0])
+
+        # Relative ./, root-absolute /docs/..., fragments and reference-style links all resolve.
+        self.write("docs/README.md",
+                   "## 一、现行有效文档\n"
+                   "[foo](./foo.md) [bar](</docs/bar.md#part>)\n"
+                   "## 二、归档参考\n")
+        self.assertEqual([], checker.check(self.root))
+
+    def test_doc_index_supports_reference_style_links(self):
+        self.write("docs/foo.md", "# Foo\n")
+        self.write("docs/README.md",
+                   "## 一、现行有效文档\n见 [foo][f]\n\n[f]: <foo.md>\n\n## 二、归档参考\n")
+        self.assertEqual([], checker.check(self.root))
+
+    def test_current_docs_section_rejects_archive_paths(self):
+        cases = [
+            "archive/old.md",
+            "audit/old.md",
+            "superpowers/specs/old.md",
+            "ux-motion-audit/old.md",
+            "testing/test-ledger.md",
+        ]
+        for target in cases:
+            with self.subTest(target=target):
+                self.write(f"docs/{target}", "# Old\n")
+                self.write_doc_index([target])
+                errors = checker.check(self.root)
+                self.assertEqual(1, len(errors), errors)
+                self.assertIn("archive path linked in current docs section", errors[0])
+                self.assertIn(f"docs/{target}", errors[0])
+        # Same files linked from the archive section (or testing/README.md in current) are fine.
+        self.write("docs/testing/README.md", "# Testing\n")
+        self.write_doc_index(["testing/README.md"], archive=[f for f in cases])
+        self.assertEqual([], checker.check(self.root))
+
+    def test_current_docs_section_rejects_banner_files_outside_archive_dirs(self):
+        banner_doc = "# Old Topic\n\n> **历史归档（旧记录）**：仅作追溯。\n"
+        self.write("docs/old-topic.md", banner_doc)
+        # Linked only in archive section: passes both checks.
+        self.write_doc_index(archive=["old-topic.md"])
+        self.assertEqual([], checker.check(self.root))
+        # Linked in current section: fails check 2 even though it is indexed.
+        self.write_doc_index(current=["old-topic.md"])
+        errors = checker.check(self.root)
+        self.assertEqual(1, len(errors), errors)
+        self.assertIn("历史归档", errors[0])
+        self.assertIn("docs/old-topic.md", errors[0])
+
+    def test_current_docs_section_anchor_and_boundaries(self):
+        self.write("docs/foo.md", "# Foo\n\n> 历史归档\n")
+        # Missing current-docs heading fails closed instead of silently disabling check 2.
+        self.write_doc_index(current=["foo.md"], heading="## 一、普通说明")
+        errors = checker.check(self.root)
+        self.assertTrue(any("missing level-2 heading containing 现行有效" in e for e in errors), errors)
+
+        # Heading inside a fenced block does not count as the section anchor.
+        self.write("docs/README.md", "# 文档索引\n```md\n## 一、现行有效文档\n```\n## 二、归档参考\n")
+        self.assertTrue(any("missing level-2 heading containing 现行有效" in e for e in checker.check(self.root)))
+
+        # Numbering/format variations containing 现行有效 work, and stop at next H2.
+        self.write_doc_index(current=[], archive=["foo.md"], heading="## 现行有效文档（更新后）")
+        self.assertEqual([], checker.check(self.root))
+
     def test_external_symlink_source_is_rejected_without_reading_its_content(self):
         with tempfile.TemporaryDirectory() as external:
             target = Path(external) / "Example.kt"

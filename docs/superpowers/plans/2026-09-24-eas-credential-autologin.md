@@ -1,5 +1,7 @@
 # EAS Credential Storage and Automatic Session Recovery Implementation Plan
 
+> **历史归档（设计/计划快照，仅作追溯）**：本文记录设计或实施当时的状态，非现行规范，与当前代码冲突时以代码和现行文档为准；请勿向本文追加现行规则。现行文档入口见 [文档索引](../../README.md)。
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Save EAS campus credentials in Android Keystore-backed encrypted storage and reuse them for Shenzhen relogin and Benbu/Weihai WebView autofill.
