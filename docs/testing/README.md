@@ -2,7 +2,7 @@
 
 本目录记录 HITA_Android 的测试分层、测试集、执行方式与质量约束。基线 commit `5992ba3`。
 
-> 快照边界：`test-ledger.md`（2026-11-08 基线）与 `feature-test-mapping.md`（标题「阶段一」）保留建设期统计与覆盖结论，不随每次提交更新，其中的测试数、零覆盖清单和「UI Automator 断言为 0」等不代表当前代码状态；当前执行约束以下方「硬约束」和实际 JUnit XML 为准。本次 beta 新增的课表同步、归属、登录与成绩测试入口见[教务课表同步](../timetable-source-sync.md#验证入口与边界)、[登录态持久化](../login-session-persistence.md)和 [README_DEV.md](../../README_DEV.md)。
+> 快照边界：本目录除本 `README.md` 外的其余 **6 篇**文档——`test-ledger.md`（2026-11-08 基线）、`feature-test-mapping.md`、`four-tier-design.md`（均为阶段一标题）、`architecture-decision.md`（方案决策记录）、`flaky-test-governance.md`（阶段一 Flaky 分析）、`deletion-rationale.md`（CL-1~3 删除台账）——都是 2026-11 测试体系建设期的过程记录，**只作归档参考、不随每次提交更新**（原地保留原因见 [文档盘点与处置清单](../document-inventory.md) 第五节）。其中的测试总数、「零覆盖清单」、「零 UI 断言」、`Thread.sleep` 点位统计和「尚未执行」标注都不代表当前代码状态；只有下方的「四类测试」「六个测试集」「报告」与「硬约束」是现行规则，实际通过数一律以本次 JUnit XML 为准。MockJW 联调与课表/归属/登录/成绩测试入口见 [README_DEV.md](../../README_DEV.md)、[教务课表同步](../timetable-source-sync.md#验证入口与边界) 和 [登录态持久化](../login-session-persistence.md)。
 
 ## 四类测试
 
