@@ -255,7 +255,9 @@ class MoreDirectoryE2eTest {
                 val bounds = android.graphics.Rect().also(node::getBoundsInScreen)
                 if (res != R.string.title_navigation || bounds.top > device.displayHeight / 2) {
                     // Compose may expose the text/description as a child of the control with the state.
+                    // Long-lived tabs hit a stale UiAutomation node cache on stateDescription-only updates.
                     val badge = generateSequence(node) { it.parent }.take(3)
+                        .onEach { it.refresh() }
                         .any { it.stateDescription?.toString() == unread }
                     if (badge == expected) return true
                 }

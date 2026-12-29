@@ -156,6 +156,12 @@ PDF resources come from the pinned PDFBox Android dependency. Initialize `PDFBox
 - **不查代码就写符号与类型**：凭旧文档或印象写类/方法/存储介质（如把 Room 表 `score_detail_cache` 当偏好、抄已删的 `AgentChatViewModel.parsePdfFile`）→ 落笔前先 `git grep` 核实类、常量、方法存在与类型（含大小写）。
 - **把跳过/环境异常混报通过**：MockJW 被 CI 跳过说成无回归、symlink 权限报错 `WinError 1314` 说成通过或逻辑缺陷 → 明确区分「通过/跳过/环境失败/逻辑失败」，通过数只认本次 JUnit XML。
 
+### CI 失败处理与经验回填（Agent 必遵）
+
+- **先查库再动手**：CI 失败后先按 [CI 失败经验库](docs/experience/ci-failures.md) 第 1 节确认失败的 job 与具体报错/测试类，并用报错关键词在该文档检索已知根因；禁止不查原因就 `gh run rerun --failed` 碰运气，禁止靠快速连推触发 `cancel-in-progress` 掩盖红灯，禁止把「本地单次跑过」当作偶发失败已修复。
+- **按失败 job 做对应验证**：`assembleDebug` + `testDebugUnitTest` **不编译也不运行 `src/androidTest`**，UI 或测试改动必须跑受影响的设备测试（至少先编译 `assembleDebugAndroidTest`）。模拟器参数对齐 CI（API 35 `google_apis`、`x86_64`、4G RAM、`swiftshader_indirect`、关动画），且只操作专用测试 AVD。
+- **修好后同批回填经验文档**：修复 CI 失败的同一批提交里，把案例追加到 [CI 失败经验库](docs/experience/ci-failures.md)（写 run ID、commit SHA、失败 job/测试、报错签名、已证实根因与推断的区分、修复与验证证据），新发现的流程坑补进「CI 流程易错细节」节；新增一级类别时在 [经验库索引](docs/experience/README.md) 的 CI 专库节登记。日常 CI 失败只更新这一个文档，不新建零散 CI 复盘文件。
+
 ## Development Workflow
 
 ### 每次会话开始时 — Claude 必须执行
