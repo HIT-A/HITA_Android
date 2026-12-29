@@ -1,5 +1,7 @@
 # HITA 课表主页入口与双人对比 Implementation Plan
 
+> **历史归档（设计/计划快照，仅作追溯）**：本文记录设计或实施当时的状态，非现行规范，与当前代码冲突时以代码和现行文档为准；请勿向本文追加现行规则。现行文档入口见 [文档索引](../../README.md)。
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** 从课表主页完成分享和好友管理，只允许相同作息结构的双方按完整节次对比，在原周课表展示共同空闲及同节有课冲突，排除午休与课间。

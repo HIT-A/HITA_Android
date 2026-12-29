@@ -225,24 +225,17 @@ Windows 上若命令名为 `python` 或只有 `py -3`（`python3` 不在 PATH �
 - Grader 会话、缓存和按账号隔离的完成状态采用加密偏好原子保存，排除云备份及设备迁移。校园网直连 `grader.hitsz.edu.cn`，校外经 aTrust 网关 `grader-hitsz-edu-cn-s.hitsz.edu.cn`；写请求绑定入口会话与 CSRF，预签名上传直送签发地址且不带会话 cookie。校外对象存储不可达时提示改用校园网或 aTrust 客户端；最终请求无明确回执时提示先到 Grader 核对，不自动重发。刷新失败保留已有数据，过期会话需要重新登录。
 - 教务与校园服务页面（考试、成绩、空教室、个人成绩明细、培养方案、深圳课程浏览、实验中心）会把上一次成功的结果缓存在本机：进页面先渲染缓存、后台再刷新，刷新失败保留内容并在顶部提示数据时间与原因（深圳 `NOT_AVAILABLE` 受限回退失败也属于保留缓存的分支），而不是把整页换成错误卡片。缓存按账号隔离（实验中心快照与考试快照存在偏好里，教务查询结果存在 `score_detail_cache`；仅远端 `SUCCESS` 且非缓存、非刷新失败时才写回缓存）。登录身份不完整时的会话与归属隔离规则见[教务课表同步](docs/timetable-source-sync.md)。
 
-### 深圳成绩查询与学期区间（3.3.6-beta.9）
+### 深圳成绩查询规则入口
 
-- **主通道与回退**：深圳「本研」API 通道成绩列表走 `POST /app/cjgl/xscjList`（本科/研究生由 `token.getStudentType()` 选定唯一角色，请求体带 `xn`、`xq`、`qzqmFlag` 等）。主 API 认证过期直接返回 `NOT_LOGGED_IN`；HTTP 403（含 HTTP 200 但 `code == 403`）且已有网页会话时回退网页接口 `/cjgl/grcjcx/grcjcx`（`RESIT` 走 `/qzcjcx`，带 `pylx`、`pageSize=1000` 与 `RoleCode`、Referer，走网页 Cookie 不带 bearer），响应在 `content.list`。
-- **可选汇总不污染主成绩**：本研成绩列表成功后，累计汇总 `/app/cjgl/xfj` 和网页学期 GPA `/cjgl/grcjcx/getgpa` 都是可选补查。`/app/cjgl/xfj` 返回 401 时直接原样返回响应，不触发 API 静默续登、不置 `token.shenzhenApiRejected`（因此后续学期仍走 API）；网页 `/getgpa` 会话过期只不更新学期 GPA，保留已发出的成绩与累计汇总。只有成绩列表本身来自网页、后续 `/getgpa` 过期时才调用 `ScoreQueryStatePolicy.sessionExpired` 置 `stateRetried = NOT_LOGGED_IN`（`state` 仍为 `SUCCESS`，保留列表和汇总并附「深圳 Web 会话已失效」）。学期列表刷新失败但本研成绩新鲜成功时，单独提示 `score_terms_stale`（「成绩已更新，学期列表暂用缓存，请重试刷新学期列表。」），不弹重新登录横幅。
-- **响应结构与逐行校验**（`4206975b` 后叠加 `1d389376`）：本研 API 须 HTTP 200、含 `code` 时 `code` 为 `200`、含 `success` 时为真、`content` 为 JSON 数组，且每行 `kcdm` 或 `kcmc` 至少一个非空（排除字符串 `"null"`）。网页解析要求 `code`（若有）为整数 `0` 或 `200`（其他业务码抛出带 `msg`/`message` 的错误）、`success`（若有）为 `"true"`（忽略大小写）、`content` 为含 `list` 数组的对象且每行 `kcdm`/`kcmc` 至少一个非空。维护页或错误包里的空壳/坏行一律判 `FETCH_FAILED`，绝不覆盖 `score_detail_cache`；显式合法的空数组 `[]` 才是有效空成绩，允许更新/清空缓存。
-- **区分两种登录/受限状态**：
-  - 纯网页会话过期（非本研 403 回退或纯网页通道过期）：返回 `NOT_LOGGED_IN` +「深圳 Web 会话已失效」，界面提示重新登录并保留原缓存成绩与时间。
-  - 本研 403 受限（`apiDenied = true`）回退网页且网页也过期：返回 `state = NOT_AVAILABLE` + `ShenzhenImportApi.DENIED`（合并区间或经缓存映射时体现为 `stateRetried = NOT_AVAILABLE`）。它**不置 `shenzhenApiRejected`**、不标主会话过期，后续本研接口恢复后仍直接走 API；页面顶部走普通警告/重试横幅而非「重新登录」横幅，文案为 `score_api_denied_web_expired`（「本研拒绝了成绩请求（403），深圳网页会话也已过期。请重新网页登录或稍后重试。」）加当前缓存时间说明。无网页会话时本研 403 直接返回 `FETCH_FAILED` + `DENIED`。
-- **学期区间与合并**：可选学期先按校区/培养类型过滤（威海研究生与本科规则不同），按 `(yearCode, termCode)` 去重，学年降序、同学年内按夏(`3`) → 春(`2`) → 寒(`4`) → 秋(`1`) 排序。起止学期取闭区间（含两端，按从新到旧顺序串行查询）；选起始学期保留当前终止学期、选终止保留当前起始，若选成倒置区间则 `.ifEmpty { listOf(chosen) }` 退化为只查刚选的单学期，不交换两端；手动选单学期也切为单学期，切换账号/校区/培养类型清空已保存的学期选择。多学期合并时，任一学期最终非 `SUCCESS` 或无数据立即发出失败，不展示残缺合并列表；全部成功时对 `termName` 匹配 `20\d{2}.*[秋冬寒春夏]` 或 `20\d{2}-20\d{2}-?[1-4]` 的记录按完整 Gson JSON 跨学期去重，汇总只保留首个 `CUMULATIVE`（网页 `SELECTED_TERM` 学期 GPA 不作跨学期累计汇总），展示缓存时 `cachedAtMillis` 取最旧缓存学期；重登标记 `NOT_LOGGED_IN` 优先于 `NOT_AVAILABLE`。
-- **验证入口与边界**：`ScoreTermSelectionTest`、`ScoreQueryStatePolicyTest`（JVM）与 `ShenzhenAcademicScoreContractTest`（插桩契约）覆盖上述排序、状态保留、信封拒绝与缓存不改写规则；真实深圳账号触发 403 与网页 GPA 过期的端到端组合仍需真机验证。
+深圳成绩的本研 API 与网页回退通道、可选汇总隔离、403 `NOT_AVAILABLE` 与网页过期 `NOT_LOGGED_IN` 双状态区分、响应逐行校验、学期区间与合并规则，统一维护在 [深圳成绩查询与学期区间](docs/score-query.md)。本处只保留工程与缓存入口说明；修改成绩行为规则时请更新该专题文档，不要在本节续写长规则。
 
-协议依据、验收记录和未验证范围见[威海研究生登录与 Grader 待办设计](docs/superpowers/specs/2026-11-07-weihai-graduate-grader-todos-design.md)。
+协议依据、验收记录和未验证范围见[威海研究生登录与 Grader 待办设计](docs/superpowers/specs/2026-11-07-weihai-graduate-grader-todos-design.md)（历史设计稿，仅作归档参考）。
 
 ## 文档与构建产物
 
-文档入口见 [docs/README.md](docs/README.md)：`docs/` 根目录只放当前有效的功能说明与协议约定，已完成的一次性审计、重构台账与测试体系建设期记录归入 [docs/archive/](docs/archive/README.md)（分 `refactor/`、`audits/`、`testing/` 三类，不再随代码更新）。
+文档入口与「现行有效 / 归档参考」分区见 [docs/README.md](docs/README.md)。当前有效的业务行为规则放 `docs/` 根目录专题文档并在索引现行区登记；一次性审计、重构台账与早期设计归入 [docs/archive/](docs/archive/README.md)（分 `refactor/`、`audits/`、`testing/`、`design/` 四类）或保留在索引标明的原地归档参考文件中，均不随代码更新。补充文档的位置与写作结构见 [docs/README.md 维护规范](docs/README.md)。
 
-完整架构与开发约定见 `CLAUDE.md`（Codex 适配副本为 `AGENTS.md`，内容一致）。使用统计契约和验证范围见 [统计 v2](docs/analytics-v2.md)。课表分享、双人对比与课表管理重构的交付说明见 [docs/timetable-sharing.md](docs/timetable-sharing.md)、[docs/timetable-comparison.md](docs/timetable-comparison.md) 和 [docs/timetable-display-management.md](docs/timetable-display-management.md)；教务源同步、变更确认与账号归属的现行规则见 [docs/timetable-source-sync.md](docs/timetable-source-sync.md)。登录态与网络入口见 [登录态持久化](docs/login-session-persistence.md)、[通知门户登录](docs/notice-portal-login.md) 和 [威海教务入口](docs/weihai-eas-network-entry.md)。设计说明保留在 `docs/superpowers/specs/`。
+完整架构与开发约定见 `CLAUDE.md`（Codex 适配副本为 `AGENTS.md`，内容一致）。使用统计契约和验证范围见 [统计 v2](docs/analytics-v2.md)。课表分享、双人对比与课表管理重构的交付说明见 [docs/timetable-sharing.md](docs/timetable-sharing.md)、[docs/timetable-comparison.md](docs/timetable-comparison.md) 和 [docs/timetable-display-management.md](docs/timetable-display-management.md)；教务源同步、变更确认与账号归属的现行规则见 [docs/timetable-source-sync.md](docs/timetable-source-sync.md)。登录态与网络入口见 [登录态持久化](docs/login-session-persistence.md)、[通知门户登录](docs/notice-portal-login.md) 和 [威海教务入口](docs/weihai-eas-network-entry.md)，深圳成绩规则见 [深圳成绩查询与学期区间](docs/score-query.md)。早期设计稿保留在 `docs/superpowers/specs/`，仅作归档参考（文首有归档提示）。
 
 APK 和构建元信息从 CI / Release 获取；源码树不保存旧 `app/debug/` 安装包。`app/schemas/` 和 `hitauser/schemas/` 是 Room 数据库历史结构，供迁移验证使用，不能作为旧生成数据删除。
 

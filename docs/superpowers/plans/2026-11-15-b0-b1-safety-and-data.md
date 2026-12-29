@@ -1,5 +1,7 @@
 # B0/B1 安全与数据正确性 实施计划
 
+> **历史归档（设计/计划快照，仅作追溯）**：本文记录设计或实施当时的状态，非现行规范，与当前代码冲突时以代码和现行文档为准；请勿向本文追加现行规则。现行文档入口见 [文档索引](../../README.md)。
+
 **Goal:** 让 Agent 写操作经确认、投稿幂等键稳定、手动教务导入先出差异再落库。
 **Architecture:** 新增 `ReActToolOutcome` 承载工具状态并在 `LlmChatService` 分发点插入确认；幂等键抽成纯函数供两条投稿路径共用；导入复用既有 `TimetableRefreshMergePolicy` 生成预览。
 **Spec:** [2026-11-15-b0-b1-safety-and-data-spec.md](../specs/2026-11-15-b0-b1-safety-and-data-spec.md)

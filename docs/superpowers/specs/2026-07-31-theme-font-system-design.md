@@ -1,5 +1,7 @@
 # Theme Font System Design
 
+> **历史归档（设计/计划快照，仅作追溯）**：本文记录设计或实施当时的状态，非现行规范，与当前代码冲突时以代码和现行文档为准；请勿向本文追加现行规则。现行文档入口见 [文档索引](../../README.md)。
+
 ## Goal
 
 Make each UI style select a coherent font scheme so body text, labels, titles,

@@ -94,7 +94,7 @@ agent/
 
 - **PrServerClient**: GitHub HOA repo interactions (course resources, README, PR submission)
 - **AgentBackendClient**: AI tool backend (Bocha search, RAG, web crawling)
-- **EASWebSource**: 教务系统数据接口（Jsoup HTML / JSON）：`BenbuEASWebSource`（本部，URL 统一取 `BenbuGateway` 的 HTTPS `:1080` 常量，门户别名带 `-s`、教务等不带 `-s`）、`WeihaiEASWebSource` 与威海研究生源、`ShenzhenAcademicWebSource` / `ShenzhenTimetableWebSource`（深圳本研 API 与网页会话兜底）；成绩响应结构与 403/网页过期双状态规则见 [README_DEV](README_DEV.md)
+- **EASWebSource**: 教务系统数据接口（Jsoup HTML / JSON）：`BenbuEASWebSource`（本部，URL 统一取 `BenbuGateway` 的 HTTPS `:1080` 常量，门户别名带 `-s`、教务等不带 `-s`）、`WeihaiEASWebSource` 与威海研究生源、`ShenzhenAcademicWebSource` / `ShenzhenTimetableWebSource`（深圳本研 API 与网页会话兜底）；成绩响应结构与 403/网页过期双状态规则见 [成绩查询规则](docs/score-query.md)
 - Retrofit services defined in `data/source/web/service/`
 
 ### UI Layer
@@ -136,7 +136,7 @@ PDF resources come from the pinned PDFBox Android dependency. Initialize `PDFBox
 
 以下仅约束 Agent 自身的工具操作；需要真人或 r 老师完成的动作不得代办、代签或伪称已执行。用户当次明确指令优先，本节优先于下文与之冲突的默认流程（尤其覆盖旧有的「Review 和构建通过后 commit 无需确认」和「紧急修复直接合入 main」两条默认说法）。
 
-1. **文档与经验库**：功能/配置改动同步更新相关文档（写明背景、影响、验证方式，验证方式只写实际跑过的命令与结果，单列未验证项）；发版或推送更新时同步核对相关功能文档与版本溯源表（如 `docs/app-update.md`）。反复或有参考价值的问题写入 `docs/experience/`（格式见 [经验库](docs/experience/README.md)）并登记关键词索引。
+1. **文档与经验库**：动笔前先查 [文档索引与维护规范](docs/README.md) 的「放哪决策表」和模板，确认目标不在归档参考区。功能/配置改动**优先更新已有专题文档的对应小节**（写清现行规则、背景、影响与验证方式，验证只写实际跑过的结果并单列未验证项；不按 PR/日期新建功能流水文档，不改根 `README.md`）；全新业务文档放 `docs/<主题>.md` 并在 `docs/README.md` 登记，环境/命令/联调说明写 `README_DEV.md`；发版或推送更新同步核对文档与 `docs/app-update.md` 版本溯源。反复或有参考价值的问题按 [经验库](docs/experience/README.md) 格式写入 `docs/experience/` 并登记关键词索引（日常新增文档无需改 `docs/document-inventory.md` 盘点快照）。
 2. **提交前群说明**：本地 `git commit` 前须先在协作群说明「修改内容、影响范围、验证方式」。没有经用户授权的群消息工具时，把三段说明交用户发群，**确认已发后才 commit**；严禁把会话汇报当作已发群。用户当次明确豁免时可提交，并注明豁免。
 3. **实机自测后推送/合并**：push 或合并 PR 到 `beta` 前，须用户明确告知开发者本人实机自测通过并授权推送/合并（编译、JVM 单测、模拟器测试不算）。发用户群的测试版只用合入 `beta` 后从 `beta` 构建且测试无问题的包。
 4. **新 beta 门禁**：准备发新 beta 前，核对至少两名开发者已验证测试包（覆盖修改与未修改部分）且 Mock 回归已实际运行通过（CI 默认不传 `mockJw`，跳过不算通过）；证据不齐只报告缺口，不推进发布。
