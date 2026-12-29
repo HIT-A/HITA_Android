@@ -1,5 +1,7 @@
 # 暗色模式对比度审计报告
 
+> 归档审计报告：一次性修复记录（「29 项失败明细」为当时修复前状态）。`scripts/check_dark_contrast.py` 于 2026-12-29 实测仍 `exit=0`，获取当前最新对比度结果直接运行该脚本。
+
 由 `scripts/check_dark_contrast.py` 生成，覆盖 `app/src/main/res/values-night/` 全部 XML 颜色对与 `HitaComposeTheme.kt` 中 7 套 Compose 主题的 `ColorScheme` 组合。
 判定基准：WCAG AA —— 正文文本 4.5:1，图形元素与大号文字 3:1。
 

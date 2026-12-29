@@ -212,7 +212,7 @@ Windows 上若命令名为 `python` 或只有 `py -3`（`python3` 不在 PATH �
 - **硬编码中文**：UI 文案放 `strings.xml`（当前仅中文 `values/`）
 - **本部网关别名**：改本部入口只改 `BenbuGateway`（门户 `i-hit-edu-cn-s` 带 `-s`，教务与业务子系统不带 `-s`，全部 HTTPS `:1080`）；不要改回 `http://` 或给教务域加 `-s`，否则在 `:1080` 网关复现 `400 Bad Request`。`network_security_config.xml` 对 `*.vpn.hit.edu.cn` 保留的明文放行只是兼容旧链接/跳转，不代表业务入口仍用 HTTP
 - **正式版预发布过滤**：不要恢复 `UPDATE_ALLOW_PRERELEASE` 或在主仓 Releases 勾选 Pre-release 发 Beta/RC；预发布只走分发仓清单与主动订阅。Retrofit `suspend` 接口依赖 `app/proguard-rules.pro` 的 `kotlin.coroutines.Continuation` keep 规则，不要删
-- **实用网址维护**：条目定义在 `app/src/main/java/cn/limpu/hita/ui/links/UsefulLinksActivity.kt`，标题资源在 `app/src/main/res/values/strings.xml`，按校区和栏目分别维护；新增或调整链接时核对这两个文件与明文/HTTPS 放行规则（早期 `docs/useful-links.md` 为一次性新增流水，仅作历史参考）
+- **实用网址维护**：条目定义在 `app/src/main/java/cn/limpu/hita/ui/links/UsefulLinksActivity.kt`，标题资源在 `app/src/main/res/values/strings.xml`，按校区和栏目分别维护；新增或调整链接时核对这两个文件与明文/HTTPS 放行规则（不另建 Markdown 流水清单）
 
 ## 教务登录与外部待办
 
