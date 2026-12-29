@@ -21,6 +21,8 @@
 
 `python3 scripts/test-report.py --root .` 聚合 Gradle JUnit XML；只统计实际存在的 XML，不推断未执行的测试。
 
+> **CI 测试失败排查与历史案例**：遇到 GitHub Actions 失败（JVM、模拟器设备测试、编译或仓库门禁），先查 [CI 失败经验库](../experience/ci-failures.md)（含历史失败根因与修复提交、CI 流程易错细节与复现参数）；修复完成后按 Agent 工作流把新案例回填到该文档，不要只写进聊天记录或只重跑一次 CI。
+
 ## 硬约束
 
 1. 未经实际执行不得记为通过；静态测试数不能代替 XML。

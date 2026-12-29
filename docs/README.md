@@ -43,7 +43,8 @@
 
 | 目录/文件 | 内容与状态边界 |
 | --- | --- |
-| [experience/](experience/README.md) | 工程经验库（可检索的排障与预防经验，带关键词索引） |
+| [experience/](experience/README.md) | 工程经验库（可检索的排障与预防经验，带关键词索引；CI 失败经验集中放在 `ci-failures.md`） |
+| [experience/ci-failures.md](experience/ci-failures.md) | **CI 失败经验库**：远程历史 CI 失败根因与修复提交、典型偶发/逻辑失败案例、CI 流程易错细节与 Agent 回填规范（CI 失败先查此文，修好后同批回填） |
 | [testing/README.md](testing/README.md) | 测试分层、测试集脚本与现行硬约束（`testing/` 内其余 6 篇为建设期快照，见下文归档区） |
 | [releases/](releases/) | 正式版更新日志存档（`v3.1.2`–`v3.3.5`）；公测版本与源码提交对照见 [app-update.md](app-update.md)，公测 Release notes 以分发仓预发布正文为准 |
 | [live-course/compatibility.md](live-course/compatibility.md) | 实时课程通用降级规则、厂商实测记录与 ColorOS 待验证关注点（当前厂商均如实标为「未测试」） |
@@ -72,6 +73,7 @@
 | 全新业务功能、独立协议或缓存/同步规则（无对应专题文档） | 新建 `docs/<英文短横线主题>.md` | 按下方 3.2 模板写，并在本页「一、现行有效文档」对应表格**加一行 Markdown 链接**。业务规则不要塞进 `README_DEV.md` 或根 `README.md` |
 | 开发环境、构建/测试命令、MockJW 联调、BuildConfig、权限、CI 操作说明 | `README_DEV.md` 对应小节 | 只写工程操作与入口。若引用某业务规则（如课表同步、成绩、登录），在 `README_DEV.md` 留 2–3 行入口摘要并链接 `docs/` 专题文档，详细规则正文放专题文档（对齐课表、登录、成绩三篇的分工） |
 | 反复出现或排查成本高、跨版本易复发的踩坑与排障结论（网关、签名、混淆、环境、版本溯源等） | `docs/experience/YYYY-MM-DD-<主题>.md` | 严格按 [experience/README.md](experience/README.md) 的六小节模板写并登记到对应索引表（技术经验登记技术索引表；若犯错主体是 Agent 自身的工具/协作/流程行为，走 `agent-mistake` 专表流程，同步提炼红线到 `AGENTS.md`/`CLAUDE.md`） |
+| CI 构建/检查/仪器测试失败的经验与教训 | [experience/ci-failures.md](experience/ci-failures.md)（唯一集中文档） | 新案例追加到对应类别小节（含 run ID、SHA、报错签名、根因、修复与验证），流程类坑更新「CI 流程易错细节清单」；新增一级类别才在 `experience/README.md` 补类别行，不新建零散 CI 复盘文档 |
 | 发版与推送更新 | 正式版日志：`docs/releases/v<版本>.md`；公测溯源表：`app-update.md` | 正式版 Release notes 一项一行写用户可感知变化；公测逐版正文以分发仓 Pre-release 为准，本仓 `app-update.md` 维护 `sourceCommit` 与构建号对照，不重复维护两份公测日志 |
 | 一次性审计报告、功能迁移方案/实施计划、阶段验证台账等过程记录 | **新产生的**直接放进 `docs/archive/audits/`（审计）、`docs/archive/refactor/`（重构台账）或按内容建 `docs/archive/` 子目录文件，并在 [archive/README.md](archive/README.md) 登记 | 文首必须写「历史归档、基线 commit、日期、仅作追溯」横幅；**新过程记录不要再散落在 `docs/` 根目录**。`docs/` 下那 55 篇原地保留的归档参考是历史存量（为保相对链接不移动），不要往里追加现行内容 |
 
