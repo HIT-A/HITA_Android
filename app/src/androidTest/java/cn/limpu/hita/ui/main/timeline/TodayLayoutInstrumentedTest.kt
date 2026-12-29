@@ -120,6 +120,9 @@ class TodayLayoutInstrumentedTest {
     }
 
     @Test fun summariesStayFixedAndLastEventDoesNotOverlapThem() = host { _, _ ->
+        tag("today-agenda-scroll")
+        // Ignore the activity's opening transform, not movement caused by scrolling.
+        settle()
         val before = bounds(tag("today-fixed-summaries"))
         scroll()
         assertEquals(before, bounds(tag("today-fixed-summaries")))
