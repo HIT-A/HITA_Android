@@ -2,6 +2,8 @@
 
 本目录记录 HITA_Android 的测试分层、测试集、执行方式与质量约束。基线 commit `5992ba3`。
 
+> 快照边界：`test-ledger.md`（2026-11-08 基线）与 `feature-test-mapping.md`（标题「阶段一」）保留建设期统计与覆盖结论，不随每次提交更新，其中的测试数、零覆盖清单和「UI Automator 断言为 0」等不代表当前代码状态；当前执行约束以下方「硬约束」和实际 JUnit XML 为准。本次 beta 新增的课表同步、归属、登录与成绩测试入口见[教务课表同步](../timetable-source-sync.md#验证入口与边界)、[登录态持久化](../login-session-persistence.md)和 [README_DEV.md](../../README_DEV.md)。
+
 ## 四类测试
 
 | 类 | 范围 | 命令 |

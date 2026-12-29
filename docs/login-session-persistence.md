@@ -3,7 +3,7 @@
 ## 问题
 
 本部、威海通过教务网页登录获取课表，深圳通过统一身份认证（aTrust + CAS）网页登录。
-网页登录产生的**业务会话 cookie** 是服务端会话级（`JSESSIONID` / `SESSION` / `route` /
+网页登录产生的**业务会话 cookie** 是服务端会话级（`JSESSIONID` / `SESSION` / `HIT` / `route` /
 `wengine_vpn_ticket`），应用每次冷启动后携带旧 cookie 请求，服务端判定失效，于是每次重开
 应用都会弹一次「教务登录已过期」（`eas_session_expired_message`：课表自动刷新失败）。
 
@@ -50,8 +50,10 @@
 客户端不做额外 TTL 截断，会话按服务端签发的时间存活；免登录窗口由最长的身份票据决定：
 
 - 深圳：`CASTGC` 14 天 → 目标「一周只重新登录一次」成立，上限约 14 天。
-- 本部 / 威海：`vpn.hit.edu.cn` 零信任网关票据与 `wengine_vpn_ticket` 的生命周期由服务端
-  决定，未持有账号未实测，机制与深圳一致。
+- 本部：收集的是 aTrust 网关应用域（`jwts-hit-edu-cn.vpn.hit.edu.cn:1080` 等）上的教务会话
+  `JSESSIONID` + `HIT`，`vpn.hit.edu.cn` / `ivpn.hit.edu.cn` 根门户只作引导与连接页（见下文「本部 aTrust 网关 Web 登录」）。
+- 威海：`webvpn.hitwh.edu.cn` 网关票据与 `wengine_vpn_ticket` 的生命周期由服务端决定，
+  未持有账号未实测。
 
 ## 取证
 
@@ -104,6 +106,42 @@ adb exec-out run-as <pkg> cat app_webview/Default/Cookies > ck.db
 登录完成的落点：aTrust 放行后 jw 代理会回跳到 `https://jw-hitsz-edu-cn.hitsz.edu.cn/cas`，
 页面内容就是教务首页，因此 `/cas` 也计入深圳的已登录落点。
 
+## 本部 aTrust 网关 Web 登录（3.3.6-beta.7，`66872749`）
+
+本部 WebView 登录、数据源请求与调试导出统一使用 `BenbuGateway` 常量。旧配置使用明文 `http://` 且门户不带 `-s` 别名，在 `:1080` 网关触发 `400 Bad Request`；现全部切到 `https://` + 端口 `1080`，并区分门户别名：
+
+| 用途 | 地址 |
+| --- | --- |
+| 门户首页 `PORTAL_HOME` | `https://i-hit-edu-cn-s.vpn.hit.edu.cn:1080/portal/home/`（门户 HTTPS 别名带 `-s`） |
+| 教务入口 `TEACHING_LOGIN` | `https://jwts-hit-edu-cn.vpn.hit.edu.cn:1080/loginCAS`（教务别名不带 `-s`） |
+| 实践 / 电子实验 / 研究生 / 研究生课 | `https://sjjx-hit-edu-cn.vpn.hit.edu.cn:1080`、`https://eelabinfo-hit-edu-cn.vpn.hit.edu.cn:1080`、`https://yjsgl-hit-edu-cn.vpn.hit.edu.cn:1080`、`https://gcourse-hit-edu-cn.vpn.hit.edu.cn:1080`（均不带 `-s`） |
+
+- **跳转顺序与网关壳页**（`BenbuLoginNavigation`）：
+  - `isPortalHome` 认可新 HTTPS 门户（必须 `https` 且端口 `1080`）以及旧别名 `i-hit-edu-cn.vpn.hit.edu.cn` / `i-hit-edu-cn.ivpn.hit.edu.cn`（端口 `-1` 或 `1080`）的 `/portal/home` 或 `/portal`；到达门户首页只触发打开 `/loginCAS`，不结束登录。
+  - `isConnectedVpnPage` 要求 `https://vpn.hit.edu.cn` 或 `https://ivpn.hit.edu.cn`（端口 `-1` 或 `443`），path 为 `/portal` 或 `/portal/index`，hash route 为 `/service`、`/user_info` 或 `/portal/index` 空 route；`shortcut.html`、`#/login`、`#/mfa` 和空 route 的 `/portal/` 都不算已连接，也不按深圳信任门户规则处理。
+  - `resumeAcademicLoginAfterVpn` 每次登录最多自动续跳一次，要求未完成、未发生本部页面失败、`view.url == url` 且非成功页、非 `/authserver/login`、非 `/authserver/reAuthCheck/`。本部 `isIvpnRedirectPage` 分支已删除静默模式未连上立即取消的旧逻辑。
+- **会话收集与成功判定**（`WebLoginSuccessPolicy` + `WebViewLoginActivity`）：
+  - `canCollectBenbuSession` 只允许教务 host（`jwts.hit.edu.cn`、`jwts-hit-edu-cn.vpn.hit.edu.cn`、`jwts-hit-edu-cn.ivpn.hit.edu.cn`）且 path 不含 `authserver`（忽略大小写）；门户页和身份认证页不能收集会话。
+  - `isBenbuAuthenticatedPage` 还要求 path 不含 `login`（因此 `/loginCAS` 本身不算已登录成功页），且 `JSESSIONID` 与 `HIT` 均非空白。Cookie 轮询的 `hasRequiredCookies` 对本部检查 `JSESSIONID`（或 URL `jsessionid` 参数）与 `HIT` 存在。
+  - `cookieUrls` 顺序为 `TEACHING_LOGIN` → `PORTAL_BASE/` → `PORTAL_HOME`，`collectCookies()` 逐个读取并用 `putIfAbsent` 合并，教务域自身的 `JSESSIONID` 不会被门户同名 Cookie 覆盖。
+- **落库前二次校验与退登边界**（`BenbuEASWebSource`、`EASRepository`）：
+  - 本科 Cookie 登录要求 `JSESSIONID` + `HIT`，并 POST `/kjscx/queryJxlListBySjid` 得到 HTTP 200、非会话失效且 body 为 JSON 对象数组（含合法空数组 `[]`，防止 CAS/VPN 登录页跟随跳转后的 HTTP 200 被误判成功）。
+  - 本部研究生（`password == "graduate"`）要求 `JSESSIONID` + `sdp_user_token`，并请求 `/yjsgl/common/getXsJbxx` 返回 JSON `isSuccess == true`。
+  - `WEB_SESSION_COOKIE_TARGETS` 的本部项包含 `TEACHING_BASE`、`PORTAL_BASE`、`https://vpn.hit.edu.cn`、`https://ivpn.hit.edu.cn` 下的 `JSESSIONID` / `HIT`；不包含共享身份域 `ids.hit.edu.cn`，退登不清共享 CAS 票据。
+- **错误页、迟到回调与手动重试**：
+  - 主框架 `onReceivedError` / `onReceivedHttpError` 只在当前文档（`isCurrentPage` 比较去 `#` 后的 URL）触发 `markBenbuLoadFailure`：置 `benbuPageFailed = true`（`onPageStarted` 新导航重置），停止 Cookie 轮询、隐藏进度与 MFA 提示、作废凭据捕获状态。
+  - `benbuPageFailed` 或非当前文档会使后续 `onPageCommitVisible`、`onPageFinished`、Cookie 收尾与 VPN 续跳直接忽略，防止错误页或迟到回调提前跳转/提前成功。
+  - 附加电子实验 token 阶段失败（`navigatingToEelab`）用已收集的教务 Cookie 继续收尾；其余失败在静默模式返回 `RESULT_CANCELED`，交互模式保留 WebView 并显示 `benbu_gateway_load_failed`（「本部登录页面加载失败。请点右上角“重试”重新打开校园门户。」）。「重试」只重置状态并加载固定 `BenbuGateway.PORTAL_HOME`，不重放带临时参数的认证回调 URL。
+- **验证与边界**：`BenbuLoginNavigationTest`（JVM）覆盖上述 URL 规则；`BenbuWebEntryInstrumentedTest` 覆盖 HTTPS 登录/退登域规则，其中公开入口不出现 400 并到达认证表单的用例需显式传 `-Pandroid.testInstrumentationRunnerArguments.benbuPublicEntry=true` 才启用（不输入账号、只观察 DOM，上限 45 秒）。真实本部账号端到端登录仍需真机验证。
+
+## 身份不完整时的登录会话隔离（3.3.6-beta.9，`46e29929`）
+
+网页 Cookie 登录证明会话可用，但未必证明学号。`EASRepository` 在 `saveEasToken(..., freshLogin = true)` 且新 token `!hasTeachingIdentity()`（`stuId`、`id`、`username` 无一为有效标识，有效指非空白且不等于 `"null"` / `"value"`）时：
+
+- 不调用 `mergeWithStoredEasToken` 继承旧 token 的学号、内部 `id` 或旧 Cookie；新会话自己的 Cookie 正常落盘用于查询，`password` 置空。
+- 强制分配新的 `sessionGeneration` 并按账号变更处理（清理已忽略调课指纹、断开旧深圳隧道），避免旧请求结果写入新会话。
+- `TeachingOwner` 为本次登录生成随机的内存态 `unverified:<CAMPUS>:<UUID>` 归属键（不持久化映射），只允许首次手动导入一张全新课表；关联已有课表须经学号补齐和首页按表确认，具体权限矩阵与恢复流程见[教务课表同步、变更确认与账号归属](timetable-source-sync.md#身份不完整会话隔离与按表确认恢复)。
+
 ## 无感登录（三校区）
 
 1. aTrust 门户登录页（`#/login`）自动勾选《用户协议》并点「登录」
@@ -129,7 +167,7 @@ adb exec-out run-as <pkg> cat app_webview/Default/Cookies > ck.db
 | 到达页面 | 有已保存账号密码 | 没有凭据 |
 |---|---|---|
 | CAS `/authserver/login`（三校区） | 不中止，自动填充并提交一次 | 取消，交回宿主提示手动登录 |
-| aTrust 门户认证页（`#/login`、`shortcut.html`） | 不中止，自动勾选协议并点登录 | 取消 |
+| 深圳 aTrust 信任门户认证页（`#/login`、`shortcut.html`） | 不中止，自动勾选协议并点登录 | 取消 |
 | MFA / 滑块等交互页 | 取消 | 取消 |
 | 提交脚本返回 `submitted:false` | 立即取消，不空等到 18 s 超时 | — |
 

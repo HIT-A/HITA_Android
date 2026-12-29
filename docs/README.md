@@ -13,6 +13,7 @@
 | [timetable-sharing.md](timetable-sharing.md) | 离线课表分享（HITA1 token / ICS） |
 | [timetable-comparison.md](timetable-comparison.md) | 课表双人对比与共同空闲时间 |
 | [timetable-display-management.md](timetable-display-management.md) | 课表显示目标与课表管理 |
+| [timetable-source-sync.md](timetable-source-sync.md) | 教务课表刷新、分组调课确认、个人编辑保护、账号归属、12 节作息与调课提醒重排 |
 | [useful-links.md](useful-links.md) | 实用网址的维护方式 |
 | [pdf-resources.md](pdf-resources.md) | PDF 资源与中文解析验证 |
 
@@ -28,7 +29,7 @@
 
 | 目录 | 内容 |
 |---|---|
-| [testing/](testing/) | 四层测试设计、测试台账、映射与现行硬约束 |
+| [testing/](testing/) | 四层测试设计、现行执行硬约束与阶段一测试记录（历史快照） |
 | [releases/](releases/) | 各版本更新日志 |
 | [live-course/](live-course/) | 实时课程的厂商兼容性实测记录 |
 | [superpowers/](superpowers/) | 功能设计稿（specs）与实施计划（plans） |

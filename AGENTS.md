@@ -82,18 +82,19 @@ agent/
 
 **Tool data sources**: Local timetable capabilities use the Android data layer, and academic queries use `EASRepository`. Course resource queries use `PrServerClient`; search, RAG, and crawling use `AgentBackendClient`.
 
-### Timetable Sharing & Comparison
+### Timetable Sharing, Source Sync & Comparison
 
 - **Protocol**: `timetable-core/src/main/kotlin/cn/limpu/hita/feature/timetableshare/protocol/` — offline HITA1 token codec (Base64URL + GZIP + compact JSON), `StrictShareJson` bounded lexical validation, `ShareLimits` resource caps, FULL/BUSY privacy modes. No backend, no encryption or signing.
 - **Comparison**: `timetable-core/src/main/kotlin/cn/limpu/hita/feature/timetablecompare/` — pure-Kotlin `TimetableComparisonEngine` (common free time / same-slot conflicts); standalone UI under `ui/main/timetable/compare/`.
-- **Repositories**: `TimetableSharingRepository` (snapshot build), `FriendTimetableRepository` (transactional friend import/confirm), `TimetableExportRepository` (ICS/token export; oversized multi-token share falls back to a `.txt` attachment), `SharedTimetableImporter` (bounded friend token/ICS → entities, 8 MiB cap), `TimetableComparisonRepository` (transactional reads), `DisplayScopeResolver` (display target — single timetable or group — driving main grid, timeline, widgets, reminders and Agent queries), `TimetableSnapshotStore`/`TimetableSourceApplier` (per-account EAS refresh snapshots and adoption preserving local rename/group).
-- Feature docs: [timetable-sharing](docs/timetable-sharing.md), [timetable-comparison](docs/timetable-comparison.md), [timetable-display-management](docs/timetable-display-management.md).
+- **Repositories**: `TimetableSharingRepository` (snapshot build), `FriendTimetableRepository` (transactional friend import/confirm), `TimetableExportRepository` (ICS/token export; oversized multi-token share falls back to a `.txt` attachment), `SharedTimetableImporter` (bounded friend token/ICS → entities, 8 MiB cap), `TimetableComparisonRepository` (transactional reads), `DisplayScopeResolver` (display target — single timetable or group — driving main grid, timeline, widgets, reminders and Agent queries).
+- **Source sync & ownership**: `SourceTimetableDiff`/`SourceTimetableStore` (per-`(ownerKey, timetableId)` EAS baseline diff, `retained` links and 3-observation/48h removal gate), `TimetableChangeStore`/`TimetableChangeRecovery` (`pendingUpdates`/`heldBatch`, per-table `syncSources` and `permitsSource`, transactional `timetable_change_outbox`), `TimetableSourceApplier` (confirmed per-occurrence writes, `recheckPending` offline recheck before applying old offers, post-commit reminder reschedule when lesson times/periods change), `TeachingOwner` (`teachingKey` ownership, random `unverified:` incomplete-identity keys, per-table confirmed recovery), `CampusDefaultSchedule` (undergraduate 12-period defaults and exact-prefix completion; graduate schedules untouched). Exam writes share `permitsSource`; manual source checks do not write courses or exams. `TimetableSnapshotStore` is legacy snapshot restore only (new refreshes do not create file snapshots).
+- Feature docs: [timetable-sharing](docs/timetable-sharing.md), [timetable-comparison](docs/timetable-comparison.md), [timetable-display-management](docs/timetable-display-management.md), [timetable-source-sync](docs/timetable-source-sync.md).
 
 ### Network Clients
 
 - **PrServerClient**: GitHub HOA repo interactions (course resources, README, PR submission)
 - **AgentBackendClient**: AI tool backend (Bocha search, RAG, web crawling)
-- **EASWebSource**: 教务系统 HTML scraping with Jsoup (BenbuEASWebSource for 本部, WeihaiEASWebSource for 威海)
+- **EASWebSource**: 教务系统数据接口（Jsoup HTML / JSON）：`BenbuEASWebSource`（本部，URL 统一取 `BenbuGateway` 的 HTTPS `:1080` 常量，门户别名带 `-s`、教务等不带 `-s`）、`WeihaiEASWebSource` 与威海研究生源、`ShenzhenAcademicWebSource` / `ShenzhenTimetableWebSource`（深圳本研 API 与网页会话兜底）；成绩响应结构与 403/网页过期双状态规则见 [README_DEV](README_DEV.md)
 - Retrofit services defined in `data/source/web/service/`
 
 ### UI Layer
@@ -105,10 +106,13 @@ agent/
 
 ### Key BuildConfig Fields
 
-Defined in `app/build.gradle`:
-- `HOA_BASE_URL` — course resource server
+Defined in `app/build.gradle` (AGP also generates `APPLICATION_ID`, `DEBUG`, `VERSION_NAME`, `VERSION_CODE`):
+- `HOA_BASE_URL` / `HOA_API_KEY` — course resource server and API key (key empty in code, injected at build)
 - `AGENT_BACKEND_BASE_URL` — AI agent backend
-- `HOA_API_KEY` — API key (empty in code, injected at build)
+- `DEEPSEEK_API_KEY` / `ZHIPU_API_KEY` — LLM provider keys (empty locally by default, runtime default applies)
+- `ATRUST_SDK_ENABLED` — whether local/CI Sangfor aTrust AAR is bundled (auto-detected from `app/libs/SangforSDK.aar`, do not set manually)
+- `UPDATE_URL` — fixed `releases/latest` page opened by the version-announcement dialog button; update checks do not read it
+- `UPDATE_VERSION_NAME` / `UPDATE_VERSION_CODE` / `UPDATE_LOG` — legacy fields, unreferenced in current code (update checks use `BuildConfig.VERSION_NAME` / `VERSION_CODE`). `UPDATE_ALLOW_PRERELEASE` was removed in beta.1; stable filtering is hardcoded in `UpdatePolicy.stableVersion`.
 
 ## Coding Conventions
 
@@ -122,9 +126,9 @@ Defined in `app/build.gradle`:
 
 ### Repository and PDF checks
 
-`./project_health_check.sh` validates required project files and repository hygiene. `./code_consistency_check.sh` runs the same hygiene gate; it does not assign arbitrary scores to names or constants. CI schedules JVM tests for all four Android modules and `:timetable-core:test :timetable-core:jar`, builds the app Debug APK, and runs all four modules' instrumentation tests serially on an API 35 emulator. JVM XML and device XML retain their module paths; `style` currently has real device tests and no JVM test sources, so its `NO-SOURCE` JVM task is not test evidence. CI explicitly runs `:style:verifyReleaseResources :style:assembleRelease` with `--rerun-tasks --no-build-cache`; keep Release resource verification enabled. This library build does not require app Release signing. Local Markdown file links, runtime databases, APKs and stale build artifacts are checked by `python3 scripts/check_repository.py`; Room JSON schemas and source fonts are retained.
+`./project_health_check.sh` validates required project files and repository hygiene. `./code_consistency_check.sh` runs the same hygiene gate; it does not assign arbitrary scores to names or constants. CI schedules JVM tests for all four Android modules and `:timetable-core:test :timetable-core:jar`, builds the app Debug APK, and runs all four modules' instrumentation tests serially on an API 35 emulator. JVM XML and device XML retain their module paths; `style` currently has real device tests and no JVM test sources, so its `NO-SOURCE` JVM task is not test evidence. CI explicitly runs `:style:verifyReleaseResources :style:assembleRelease` with `--rerun-tasks --no-build-cache`; keep Release resource verification enabled. This library build does not require app Release signing. Local Markdown file links, runtime databases, APKs and stale build artifacts are checked by `python3 scripts/check_repository.py`; Room JSON schemas and source fonts are retained. CI runs `scripts/ci/repository-checks.sh` (`test_check_repository.py`, `test_android_resources.py`, `check_android_resources.py`, then `check_repository.py`): `check_android_resources.py` checks every staged blob in the Git index against `scripts/android_resources.json` SHA-256 pins (allowlisted image/font/Gradle Wrapper/`hita.bks` paths only) and blocks unregistered binaries, APKs, keys and local config files. Stage resource edits with `git add` before running it locally.
 
-The same checker rejects textual `cn.limpu.hita.ui.` references in Kotlin/Java sources under `app/src/main/java/cn/limpu/hita/data/` and `timetable-core/src/main/`; the original app protocol/comparison paths remain guarded if files are reintroduced there. Historical exceptions in `scripts/layer_allowlist.txt` match an exact source path plus reference; remove the entry when its reference disappears. PR CI compares exceptions with the PR base commit and rejects additions or replacements. Run `python3 scripts/check_repository.py --base-ref origin/beta` locally after fetching; see [README_DEV.md](README_DEV.md) for scope and baseline initialization.
+The same checker rejects textual `cn.limpu.hita.ui.` references in Kotlin/Java sources under `app/src/main/java/cn/limpu/hita/data/` and `timetable-core/src/main/`; the original app protocol/comparison paths remain guarded if files are reintroduced there. Historical exceptions in `scripts/layer_allowlist.txt` match an exact source path plus reference; remove the entry when its reference disappears. PR CI compares exceptions with the PR base commit and rejects additions or replacements. Push CI (push branches include `main` and `beta`) also passes `github.event.before` as the baseline (falling back to `origin/main` for new branches with an all-zero `before`), and CI checkout uses `fetch-depth: 0`. Only local runs without `--base-ref` check current state alone. Run `python3 scripts/check_repository.py --base-ref origin/beta` locally after fetching; see [README_DEV.md](README_DEV.md) for scope and baseline initialization.
 
 PDF resources come from the pinned PDFBox Android dependency. Initialize `PDFBoxResourceLoader` in `HApplication` before parsing; do not reflect into internal CMap caches or re-copy library assets. Chinese PDF regression tests use predefined GB1/CNS1 CMaps without embedded ToUnicode shortcuts; run `PdfResourceInstrumentedTest` on a device after changing PDF dependencies or packaging.
 
@@ -193,7 +197,7 @@ chore/xxx       # 构建、发布、文档等维护
 3. 按[公测流程](https://github.com/HIT-A/HITA_Android_Beta/blob/main/docs/release.md)核验签名、附件和镜像，在分发仓库运行 `python -B -m tools.check_source --fetch` 校验构建来源，通过后再单独更新分发仓库的 `main/update.json`。仅推送客户端代码不会改变推荐。
 若升级 `AppDatabase.VERSION`，同步更新 `AppDatabaseUpgradePathTest.SHIPPED_VERSIONS` 并验证数据库升级。
 
-历史版本 `3.3.6-beta.6` 的原始构建源码为 [`27c4827b`](https://github.com/HIT-A/HITA_Android/commit/27c4827be8ab503b06c62fa5e39a68a711cae725)。该版预发布标签指向整合前的分发记录，追溯构建应以 `sourceCommit` 为准。保留既有标签、附件和清单历史。
+公测构建源码按分发清单 `sourceCommit` 追溯，不要把分发标签当源码提交。`3.3.6-beta.6`–`3.3.6-beta.9` 的构建号与 `sourceCommit` 对照（含 beta.6 预发布标签指向整合前分发记录的特殊说明）统一维护在 [应用内更新](docs/app-update.md#公测源码与推荐)，不在此重复抄录。保留既有标签、附件和清单历史。
 
 **Release notes 模板**：
 ```
@@ -213,3 +217,5 @@ chore/xxx       # 构建、发布、文档等维护
 - **数据库迁移**：Room schema 变更需要升 `AppDatabase.VERSION` + 在 `ALL_MIGRATIONS` 中注册 migration，否则老用户安装会 crash（没有破坏性回退；`AppDatabaseMigrationChainTest` 会拦下迁移链缺口）
 - **主线程网络请求**：所有 EAS/Retrofit 调用必须在协程里，不要在主线程做网络 IO
 - **Hardcoded 中文**：UI 文字放 `strings.xml`（当前仅中文 `values/`，无英文资源）
+- **本部网关别名**：本部入口只改 `BenbuGateway`（HTTPS `:1080`，门户带 `-s`，教务等不带 `-s`），不要改回 `http://` 或给教务域加 `-s`（会触发 400）
+- **Retrofit `suspend` 混淆**：`GitHubService` 使用 `suspend` 接口，`app/proguard-rules.pro` 的 `kotlin.coroutines.Continuation` keep 规则不能删

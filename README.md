@@ -39,14 +39,15 @@ git switch --no-track -c fix/timetable-sync origin/beta
 
 ```bash
 python3 scripts/check_repository.py --base-ref origin/beta
+python3 scripts/test_android_resources.py
 python3 scripts/check_android_resources.py
 ```
 
-第一个命令按 PR 目标分支检查新增分层例外和链接。第二个检查 Git 暂存区。变更图片、字体、Gradle Wrapper 或信任库时，核实来源并同步 [资源 SHA-256 清单](scripts/android_resources.json)。
+第一个命令检查仓库卫生、本地 Markdown 链接目标和分层引用规则；带 `--base-ref` 时额外要求分层例外相对基线只能删减。后两个分别做资源检查器自测和受控资源检查：后者全量检查 Git 索引中所有已跟踪文件的暂存 blob（不读未暂存的工作区改动），核对 [资源 SHA-256 清单](scripts/android_resources.json) 中登记的资源，并拦截未登记二进制、安装包、密钥与本地配置。变更受控图片、字体、Gradle Wrapper 或 `hita.bks` 信任库时，先 `git add`，核实来源并同步更新该清单（仅清单允许的路径可登记）。Windows 上 `python3` 不在 PATH 时可改用 `python` 或 `py -3`。CI 在 PR 和 push（含 `beta`）时还会以基线 SHA 比较分层例外（新分支 push 回退到 `origin/main`），详见 [README_DEV.md](README_DEV.md)。
 
 ## 发布边界
 
 1. **固定源码。** 版本改动先合入 `beta`，用 `git rev-parse HEAD` 记录干净构建的完整提交号。正式和公测构建号共用递增序列。
-2. **分发公测包。** Beta 和 RC 只在 [HITA_Android_Beta](https://github.com/HIT-A/HITA_Android_Beta) 创建预发布。按[分发流程](https://github.com/HIT-A/HITA_Android_Beta/blob/main/docs/release.md)验证签名、附件、镜像后，单独更新该仓库的推荐清单。构建提交写入 `sourceCommit`。
+2. **分发公测包。** Beta 和 RC 只在 [HITA_Android_Beta](https://github.com/HIT-A/HITA_Android_Beta) 创建预发布。按[分发流程](https://github.com/HIT-A/HITA_Android_Beta/blob/main/docs/release.md)验证签名、附件、镜像后，单独更新该仓库的推荐清单。构建提交写入 `sourceCommit`（`3.3.6-beta.6`–`3.3.6-beta.9` 的构建号与源码提交对照见[应用内更新](docs/app-update.md)）。
 3. **合入正式版。** 冻结候选提交，核对正式仓库的紧急修复，使用更高构建号和相同签名，验证从旧正式版和公测版覆盖升级。保留正式版说明与发布配置，经评审后合入 `main`。
 4. **保护旧客户端。** 本仓库的 Releases 只发正式版。旧正式客户端会从仓库级发布列表选取预发布版本，在本仓库勾选 Pre-release 也可能触发误推。详情见[更新机制](docs/app-update.md)。
