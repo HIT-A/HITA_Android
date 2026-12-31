@@ -58,6 +58,8 @@ data/
 
 Room databases: `AppDatabase` (app module, currently version 21 — v15 added timetable sharing tables `timetable_share_identity`/`friend_timetable`, v16 added timetable groups via `timetable_group` + `timetable.groupId`, v17 grouped legacy manual course batches, v18 added the timetable file-publication outbox, v19 added event deletion recovery, v20 added course versions and account-scoped source baselines, v21 added personal teaching-occurrence visibility), `UserDatabase` (hitauser module), and the independent `UsageQueueDatabase` analytics queue. Keep historical exported schemas for migrations. See [analytics v2](docs/analytics-v2.md).
 
+Campus directory: bundled offline campus contacts JSON lives in `app/src/main/assets/campus_contacts/` (LF-normalized content identical to iOS HITA-Aura `eeb081a`); parser/search/repository under `app/src/main/java/cn/limpu/hita/data/contacts/`, UI in `ui/campus/contacts/CampusContactsActivity`, More entry/login visibility in pure `MoreVisibilityPolicy`. More page item gating and directory rules: see [docs/campus-contacts.md](docs/campus-contacts.md).
+
 ### Agent / AI System (ReAct Framework)
 
 The AI assistant lives under `app/.../agent/`:
@@ -74,11 +76,11 @@ agent/
 
 **Chat attachments**: `agent/attachment/AndroidChatAttachmentSource` owns Android URI/display-name adaptation, `ChatAttachmentProcessor` owns bounded byte caching and typed text/media/failure results, and `DocumentTextParser` owns bounded PDF/DOCX/XLSX/PPTX/TXT parsing. `AgentChatViewModel` only coordinates attachment results with session/request delivery; it does not parse documents or own temporary files. `ChatModule` wires the processor and loader through Hilt.
 
-**Chat ReAct path**: `LlmChatService.chat()` calls `localReAct()` to run the reasoning/tool loop on Android. Chat tools implement `ReActTool`, are registered in `ReActToolRegistry`, receive `ReActToolInput`, and return textual observations. Model requests go through `LlmClient` and the configured provider. The chat entry point currently does not use the backend ReAct loop.
+**Chat ReAct path**: `LlmChatService.chat()` runs `runLocalReActLoop()` on Android. Chat tools implement `ReActTool`, `SuspendingReActTool`, or `OutcomeReActTool` and are registered in `ReActToolRegistry`. `ReActToolCatalog` metadata is the single source for prompt tool lines, display names, and login flags; `AgentToolAccess` enforces login/campus/owner-scope policy in tool execution code (not just prompts), and `LlmChatService.isLoopAccessUnchanged` aborts the loop before further model calls if login state or campus changes mid-run. Model requests go through `LlmClient` (built-in/custom DeepSeek or custom OpenAI-compatible Base URL + model via `AiChatProvider.CUSTOM_OPENAI`); image/video attachment understanding uses `ZhipuClient`. The chat entry point does not use the backend ReAct loop. See [docs/agent.md](docs/agent.md).
 
 **Typed agent path**: `TimetableAgentEngine` and `SubjectReadmeAgentEngine` implement `AgentEngine`. Their tools implement `AgentTool<I, O>` and are registered in `AgentToolRegistry`. `AgentOrchestrator` delegates execution to the engine; `AgentToolExecutor` handles timeouts, retries, and result callbacks. These interfaces are distinct from the chat `ReActTool` interface.
 
-**Tool data sources**: Local timetable capabilities use the Android data layer, and academic queries use `EASRepository`. Course resource queries use `PrServerClient`; search, RAG, and crawling use `AgentBackendClient`.
+**Tool data sources**: Local timetable capabilities follow `DisplayScopeResolver` and use `TimetableRepository` (read via `AgentReadGateway` for new read tools); scores/exams use `EASRepository` captured sessions and account-scoped caches (`score_cache`, `ExamCacheStore`) plus `ExamMemoStore`. Campus contacts use the bundled offline `CampusContactsRepository` (`data/contacts/`) scoped to the logged-in campus. `search_course` / `get_course_detail` / `search_teacher` / `web_search` / `rag_search` / `crawl_*` use `AgentBackendClient`; `search_external_resource` uses `HoaRepository` and `ExternalResourceRepository`; `submit_review` preview/submit uses `PrServerClient`.
 
 ### Timetable Sharing, Source Sync & Comparison
 
@@ -135,7 +137,7 @@ PDF resources come from the pinned PDFBox Android dependency. Initialize `PDFBox
 以下仅约束 Agent 自身的工具操作；需要真人或 r 老师完成的动作不得代办、代签或伪称已执行。用户当次明确指令优先，本节优先于下文与之冲突的默认流程（尤其覆盖旧有的「Review 和构建通过后 commit 无需确认」和「紧急修复直接合入 main」两条默认说法）。
 
 1. **文档与经验库**：动笔前先查 [文档索引与维护规范](docs/README.md) 的「放哪决策表」和模板，确认目标不在归档参考区。功能/配置改动**优先更新已有专题文档的对应小节**（写清现行规则、背景、影响与验证方式，验证只写实际跑过的结果并单列未验证项；不按 PR/日期新建功能流水文档，不改根 `README.md`）；全新业务文档放 `docs/<主题>.md` 并在 `docs/README.md` 登记，环境/命令/联调说明写 `README_DEV.md`；发版或推送更新同步核对文档与 `docs/app-update.md` 版本溯源。反复或有参考价值的问题按 [经验库](docs/experience/README.md) 格式写入 `docs/experience/` 并登记关键词索引（日常新增文档无需改 `docs/document-inventory.md` 盘点快照）。
-2. **提交前群说明**：本地 `git commit` 前须先在协作群说明「修改内容、影响范围、验证方式」。没有经用户授权的群消息工具时，把三段说明交用户发群，**确认已发后才 commit**；严禁把会话汇报当作已发群。用户当次明确豁免时可提交，并注明豁免。
+2. **本地提交纪律**：Agent 本地 commit 不设协作群消息前置门禁（该门禁已取消；发 beta 版等发布动作仍须按第 3–5、10 条门禁执行）。提交信息使用 conventional commits，仅暂存本功能明确文件。
 3. **实机自测后推送/合并**：push 或合并 PR 到 `beta` 前，须用户明确告知开发者本人实机自测通过并授权推送/合并（编译、JVM 单测、模拟器测试不算）。发用户群的测试版只用合入 `beta` 后从 `beta` 构建且测试无问题的包。
 4. **新 beta 门禁**：准备发新 beta 前，核对至少两名开发者已验证测试包（覆盖修改与未修改部分）且 Mock 回归已实际运行通过（CI 默认不传 `mockJw`，跳过不算通过）；证据不齐只报告缺口，不推进发布。
 5. **转正式门禁**：`beta` 发布未满 48 小时、缺两人期满复测通过确认或有未闭环遗留问题时，不执行也不准备 `beta` → `main` 发布合并，提示修复后递增版本号进新一轮 beta。
@@ -193,7 +195,7 @@ git log HEAD..origin/beta --oneline   # main 分支上改为 origin/main
 | 3. 写代码 | 按方案实现，修改最少文件 | Claude |
 | 4. Review | 让 Claude 检查自己写的代码有没有问题 | Claude |
 | 5. 构建验证 | `./gradlew assembleDebug` 与 `./gradlew testDebugUnitTest`，同步相关文档与经验库 | Agent 或开发者 |
-| 6. Commit | 满足开发者守则第 2 条门禁后按功能分类提交，conventional commits 格式 | Agent |
+| 6. Commit | 本地验证通过后按功能分类提交，conventional commits 格式（仅暂存明确文件） | Agent |
 
 ### 分支规范
 ```
@@ -206,7 +208,7 @@ chore/xxx       # 构建、发布、文档等维护
 
 ### 提交与推送纪律
 
-- 本地 commit 前先过开发者守则第 2 条（协作群三段说明已发或用户当次明确豁免）；Review 与本地验证通过后按功能分类 commit，message 与群说明一致。用户明确要求不提交时不提交。
+- Review 与本地验证通过后按功能分类 commit（conventional commits），仅暂存本功能明确文件。本地 commit 无协作群消息前置要求；用户明确要求不提交时不提交。
 - Push、合并 PR 前先过开发者守则第 3 条（开发者本人实机自测通过 + 用户授权）；只推 `origin`，不维护或推送 `fork`。
 - Commit 授权不包含 Push；不得因已提交而自动推送、合并或发布。
 
@@ -215,7 +217,7 @@ chore/xxx       # 构建、发布、文档等维护
 - [ ] 改动限定在功能范围内，没有顺手改无关文件
 - [ ] 删掉调试用的 log / Toast
 - [ ] 硬编码的字符串优先放 `strings.xml`
-- [ ] 文档已按守则第 1 条同步，协作群说明已发或获豁免
+- [ ] 文档已按守则第 1 条同步
 - [ ] Commit message 说明「做了什么、为什么」
 
 ### Android 公测发布
