@@ -71,29 +71,14 @@ class GetCourseDetailTool : ReActTool {
         }
     }
 
-    private fun extractCourseCode(actionInput: String): String {
-        val keys = listOf("course_code", "code", "param")
-        keys.forEach { key ->
-            val regex = Regex(""""$key"\s*:\s*"([^"]+)"""")
-            val value = regex.find(actionInput)?.groupValues?.getOrNull(1)?.trim()
-            if (!value.isNullOrBlank()) {
-                return value
-            }
-        }
-        return actionInput.trim().removeSurrounding("{", "}")
-    }
+    private fun extractCourseCode(actionInput: String): String =
+        ReActToolArgs.stringParam(actionInput, listOf("course_code", "code", "param"))
 
-    private fun extractFocusQuery(text: String): String {
-        val keys = listOf("query", "keyword", "topic", "course_name", "project", "item")
-        keys.forEach { key ->
-            val regex = Regex(""""$key"\s*:\s*"([^"]+)"""")
-            val value = regex.find(text)?.groupValues?.getOrNull(1)?.trim()
-            if (!value.isNullOrBlank()) {
-                return value
-            }
-        }
-        return ""
-    }
+    private fun extractFocusQuery(text: String): String =
+        ReActToolArgs.optString(
+            ReActToolArgs.parseObject(text),
+            "query", "keyword", "topic", "course_name", "project", "item",
+        )
 
     private fun extractCharRange(actionInput: String): TextRange? {
         val start = extractInt(actionInput, "start", "char_start", "offset", "from")
@@ -107,14 +92,8 @@ class GetCourseDetailTool : ReActTool {
         }
     }
 
-    private fun extractInt(text: String, vararg keys: String): Int? {
-        keys.forEach { key ->
-            val regex = Regex(""""$key"\s*:\s*(\d+)""")
-            val value = regex.find(text)?.groupValues?.getOrNull(1)?.toIntOrNull()
-            if (value != null) return value
-        }
-        return null
-    }
+    private fun extractInt(text: String, vararg keys: String): Int? =
+        ReActToolArgs.optInt(ReActToolArgs.parseObject(text), *keys)
 
     private fun focusedSnippets(markdown: String, focusQuery: String): String {
         if (focusQuery.isBlank()) return ""

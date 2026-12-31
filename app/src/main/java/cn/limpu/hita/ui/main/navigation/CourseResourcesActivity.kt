@@ -9,6 +9,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import cn.limpu.hita.R
 import cn.limpu.hita.data.repository.EASRepository
+import cn.limpu.hita.ui.campus.contacts.CampusContactsActivity
 import cn.limpu.hita.ui.design.HitaComposeTheme
 import cn.limpu.hita.ui.links.UsefulLinksActivity
 import cn.limpu.hita.utils.ActivityUtils
@@ -16,7 +17,7 @@ import cn.limpu.hita.utils.ActivityUtils.CourseResourceMode
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
 
-/** 「课程资源」二级目录。 */
+/** 「更多资源」二级目录：保留原课程资源入口，登录后可进入校园通讯录。 */
 @AndroidEntryPoint
 class CourseResourcesActivity : AppCompatActivity() {
 
@@ -51,12 +52,24 @@ class CourseResourcesActivity : AppCompatActivity() {
                                     ActivityUtils.startCourseResourceSearchActivity(context, mode = CourseResourceMode.SUBMIT)
                                 },
                             )
-                            if (easToken.isLogin()) {
+                            if (MoreVisibilityPolicy.showUsefulLinks(easToken.isLogin())) {
                                 NavigationRow(
                                     icon = R.drawable.ic_baseline_link_24,
                                     title = stringResource(R.string.navi_useful_links),
                                     subtitle = stringResource(R.string.navi_useful_links_sub),
                                     onClick = { ActivityUtils.startActivity(context, UsefulLinksActivity::class.java) },
+                                )
+                            }
+                        }
+                        if (MoreVisibilityPolicy.showCampusContacts(easToken.isLogin())) {
+                            NavigationGroup {
+                                NavigationRow(
+                                    icon = R.drawable.ic_baseline_local_phone_24,
+                                    title = stringResource(R.string.campus_contacts_title),
+                                    subtitle = stringResource(R.string.campus_contacts_entry_subtitle),
+                                    onClick = {
+                                        ActivityUtils.startActivity(context, CampusContactsActivity::class.java)
+                                    },
                                 )
                             }
                         }

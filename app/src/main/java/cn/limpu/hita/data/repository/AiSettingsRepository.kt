@@ -15,11 +15,15 @@ private const val SP_NAME_AI_SETTINGS_MIGRATED = "ai_settings_secure_v2"
 private const val KEY_CHAT_PROVIDER = "chat_provider"
 private const val KEY_CUSTOM_DEEPSEEK_API_KEY = "custom_deepseek_api_key"
 private const val KEY_CUSTOM_ZHIPU_API_KEY = "custom_zhipu_api_key"
+private const val KEY_CUSTOM_OPENAI_BASE_URL = "custom_openai_base_url"
+private const val KEY_CUSTOM_OPENAI_API_KEY = "custom_openai_api_key"
+private const val KEY_CUSTOM_OPENAI_MODEL = "custom_openai_model"
 private const val ENCRYPTED_PREFS_KEY_PREFIX = "__androidx_security_crypto_encrypted_prefs"
 
 enum class AiChatProvider(val value: String) {
     BUILTIN_DEEPSEEK("builtin_deepseek"),
-    CUSTOM_DEEPSEEK("custom_deepseek");
+    CUSTOM_DEEPSEEK("custom_deepseek"),
+    CUSTOM_OPENAI("custom_openai");
 
     companion object {
         fun from(value: String?): AiChatProvider {
@@ -32,6 +36,9 @@ data class AiSettings(
     val chatProvider: AiChatProvider,
     val customDeepSeekApiKey: String,
     val customZhipuApiKey: String,
+    val customOpenAiBaseUrl: String = "",
+    val customOpenAiApiKey: String = "",
+    val customOpenAiModel: String = "",
 )
 
 /**
@@ -52,6 +59,9 @@ class AiSettingsRepository(context: Context) {
             chatProvider = AiChatProvider.from(preference.getString(KEY_CHAT_PROVIDER, null)),
             customDeepSeekApiKey = preference.getString(KEY_CUSTOM_DEEPSEEK_API_KEY, "").orEmpty(),
             customZhipuApiKey = preference.getString(KEY_CUSTOM_ZHIPU_API_KEY, "").orEmpty(),
+            customOpenAiBaseUrl = preference.getString(KEY_CUSTOM_OPENAI_BASE_URL, "").orEmpty(),
+            customOpenAiApiKey = preference.getString(KEY_CUSTOM_OPENAI_API_KEY, "").orEmpty(),
+            customOpenAiModel = preference.getString(KEY_CUSTOM_OPENAI_MODEL, "").orEmpty(),
         )
     }
 
@@ -60,6 +70,9 @@ class AiSettingsRepository(context: Context) {
             .putString(KEY_CHAT_PROVIDER, settings.chatProvider.value)
             .putString(KEY_CUSTOM_DEEPSEEK_API_KEY, settings.customDeepSeekApiKey.trim())
             .putString(KEY_CUSTOM_ZHIPU_API_KEY, settings.customZhipuApiKey.trim())
+            .putString(KEY_CUSTOM_OPENAI_BASE_URL, settings.customOpenAiBaseUrl.trim())
+            .putString(KEY_CUSTOM_OPENAI_API_KEY, settings.customOpenAiApiKey.trim())
+            .putString(KEY_CUSTOM_OPENAI_MODEL, settings.customOpenAiModel.trim())
             .apply()
     }
 
@@ -90,6 +103,9 @@ internal sealed interface AiSettingsLegacyStoragePolicy {
             KEY_CHAT_PROVIDER,
             KEY_CUSTOM_DEEPSEEK_API_KEY,
             KEY_CUSTOM_ZHIPU_API_KEY,
+            KEY_CUSTOM_OPENAI_BASE_URL,
+            KEY_CUSTOM_OPENAI_API_KEY,
+            KEY_CUSTOM_OPENAI_MODEL,
         )
 
         fun inspect(raw: Map<String, *>): AiSettingsLegacyStoragePolicy {
@@ -178,6 +194,15 @@ internal class AiSettingsStorage(
             values[KEY_CUSTOM_ZHIPU_API_KEY]
                 ?.takeIf { it.isNotBlank() }
                 ?.let { editor.putString(KEY_CUSTOM_ZHIPU_API_KEY, it) }
+            values[KEY_CUSTOM_OPENAI_BASE_URL]
+                ?.takeIf { it.isNotBlank() }
+                ?.let { editor.putString(KEY_CUSTOM_OPENAI_BASE_URL, it) }
+            values[KEY_CUSTOM_OPENAI_API_KEY]
+                ?.takeIf { it.isNotBlank() }
+                ?.let { editor.putString(KEY_CUSTOM_OPENAI_API_KEY, it) }
+            values[KEY_CUSTOM_OPENAI_MODEL]
+                ?.takeIf { it.isNotBlank() }
+                ?.let { editor.putString(KEY_CUSTOM_OPENAI_MODEL, it) }
             if (!editor.commit()) {
                 LogUtils.e("AI settings plaintext migration failed; keeping legacy file")
                 return

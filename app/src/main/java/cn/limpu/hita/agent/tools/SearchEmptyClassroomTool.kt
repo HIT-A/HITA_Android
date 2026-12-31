@@ -24,6 +24,9 @@ class SearchEmptyClassroomTool internal constructor(
     })
 
     override suspend fun execute(input: ReActToolInput): String {
+        if (!input.easRepository.getEasToken().isLogin()) {
+            return AgentToolAccess.loginRequiredJson("空教室实时查询")
+        }
         val session = input.easRepository.captureQuerySession()
         return session.whileCurrent { execute(input, session) }
     }

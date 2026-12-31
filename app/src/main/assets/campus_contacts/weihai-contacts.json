@@ -1,0 +1,2487 @@
+{
+  "campus": "weihai",
+  "campusTitle": "哈尔滨工业大学（威海）",
+  "areaCode": "0631",
+  "switchboard": "0631-5687002",
+  "address": "山东省威海市环翠区文化西路2号",
+  "postalCode": "264209",
+  "directoryURL": "https://www.hitwh.edu.cn/dqjg/list.htm",
+  "updatedAt": "2026-12-31",
+  "quickScenarios": [
+    "报警值班",
+    "水电暖报修",
+    "校园网一卡通",
+    "本科教务",
+    "研究生",
+    "心理咨询",
+    "医保报销",
+    "宿舍公寓",
+    "财务报销",
+    "图书馆",
+    "出国交流",
+    "计算机"
+  ],
+  "emergencyHotlines": [
+    {
+      "id": "wh-hotline-police",
+      "title": "24h 校园报警值班",
+      "subtitle": "南门值班 · 保卫办 5686908",
+      "phone": "0631-5687110",
+      "badge": "24小时",
+      "symbol": "shield.lefthalf.filled",
+      "tint": "red",
+      "officeLocation": "警务室204 / 南门",
+      "sourceURL": "http://hq.hitwh.edu.cn/547/list.htm"
+    },
+    {
+      "id": "wh-hotline-repair",
+      "title": "24h 水电暖报修",
+      "subtitle": "后勤保卫处动力维修",
+      "phone": "0631-5687043",
+      "badge": "24小时",
+      "symbol": "wrench.and.screwdriver.fill",
+      "tint": "orange",
+      "officeLocation": "动力办公室",
+      "sourceURL": "http://hq.hitwh.edu.cn/547/list.htm"
+    },
+    {
+      "id": "wh-hotline-nic",
+      "title": "网信综合服务大厅",
+      "subtitle": "校园网 · 一卡通 · 邮箱",
+      "phone": "0631-5687702",
+      "badge": "网信",
+      "symbol": "wifi",
+      "tint": "blue",
+      "officeLocation": "图书馆南一楼服务大厅",
+      "sourceURL": "http://nic.hitwh.edu.cn/jgry/list.htm"
+    },
+    {
+      "id": "wh-hotline-switchboard",
+      "title": "校区总值班 / 总机",
+      "subtitle": "校区办公室综合转接",
+      "phone": "0631-5687002",
+      "badge": "总机",
+      "symbol": "building.2.fill",
+      "tint": "indigo",
+      "officeLocation": "主楼",
+      "sourceURL": "http://office.hitwh.edu.cn/ryfg/list.htm"
+    },
+    {
+      "id": "wh-hotline-psy",
+      "title": "紫丁香书院 / 心理",
+      "subtitle": "学工心理与书院服务",
+      "phone": "0631-5687859",
+      "badge": "心理",
+      "symbol": "heart.text.square.fill",
+      "tint": "teal",
+      "officeLocation": "大学生活动中心",
+      "sourceURL": "http://zdx.hitwh.edu.cn/ryfg/list.htm"
+    },
+    {
+      "id": "wh-hotline-med",
+      "title": "医保与卫生防疫",
+      "subtitle": "异地就医 5687650 · 综合办 5686918",
+      "phone": "0631-5687650",
+      "badge": "医保",
+      "symbol": "cross.case.fill",
+      "tint": "green",
+      "officeLocation": "主楼 H311 / 校医院",
+      "sourceURL": "http://hq.hitwh.edu.cn/547/list.htm"
+    }
+  ],
+  "departments": [
+    {
+      "id": "wh-jwc",
+      "name": "教务部 / 教务处 / 研究生处",
+      "shortName": "教务/研处",
+      "category": "academic",
+      "summary": "本科生教务运行、学籍选课、成绩管理与研究生招生培养学位事务",
+      "officeLocation": "主楼（H楼）3楼",
+      "mainPhone": "0631-5687010",
+      "email": "jwc@hitwh.edu.cn",
+      "sourceURL": "http://jwc.hitwh.edu.cn/jgsz/list.htm",
+      "accessNote": null,
+      "keywords": [
+        "教务部",
+        "教务处",
+        "本科教务",
+        "选课",
+        "成绩单",
+        "学籍",
+        "研究生处",
+        "研招",
+        "学位"
+      ],
+      "entries": [
+        {
+          "id": "wh-jwc-ug",
+          "unit": "本科生教务处",
+          "person": null,
+          "role": null,
+          "duties": "本科教学运行、选课排课、学籍成绩管理",
+          "phones": [
+            "0631-5687010"
+          ],
+          "email": "jwc@hitwh.edu.cn",
+          "officeLocation": "主楼3楼",
+          "keywords": [
+            "本科教务",
+            "选课",
+            "成绩单"
+          ]
+        },
+        {
+          "id": "wh-jwc-grad",
+          "unit": "研究生处",
+          "person": "梁老师",
+          "role": "研招联系",
+          "duties": "威海校区研究生招生、培养、学籍与学位管理",
+          "phones": [
+            "0631-5687780",
+            "0631-5687145"
+          ],
+          "email": null,
+          "officeLocation": "主楼",
+          "keywords": [
+            "研究生",
+            "研招",
+            "学位"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "wh-zsb",
+      "name": "本科生招生办公室",
+      "shortName": "招生办",
+      "category": "academic",
+      "summary": "威海校区高考本科招生咨询与各省招生组联系",
+      "officeLocation": "主楼 H345",
+      "mainPhone": "0631-5689455",
+      "email": "zsb@hitwh.edu.cn",
+      "sourceURL": "https://zsb.hitwh.edu.cn/pages/contact.html",
+      "accessNote": null,
+      "keywords": [
+        "本科招生",
+        "招生办",
+        "高考",
+        "招生组"
+      ],
+      "entries": [
+        {
+          "id": "wh-zsb-main",
+          "unit": "招生办公室",
+          "person": null,
+          "role": null,
+          "duties": "本科招生咨询（QQ群 531785291）",
+          "phones": [
+            "0631-5689455",
+            "0631-5687186"
+          ],
+          "email": "zsb@hitwh.edu.cn",
+          "officeLocation": "H345",
+          "keywords": [
+            "招生",
+            "高考"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "wh-ce",
+      "name": "继续教育学院 / 国际教育学院",
+      "shortName": "继教/国教",
+      "category": "academic",
+      "summary": "继续教育培训、出国留学项目与国际教育事务",
+      "officeLocation": "文化西路2号",
+      "mainPhone": "0631-5687270",
+      "email": "gjjy@hitwh.edu.cn",
+      "sourceURL": "http://ce.hitwh.edu.cn/lxwm_3148/list.htm",
+      "accessNote": null,
+      "keywords": [
+        "继续教育",
+        "国际教育",
+        "留学基地"
+      ],
+      "entries": [
+        {
+          "id": "wh-ce-main",
+          "unit": "继续教育学院",
+          "person": null,
+          "role": null,
+          "duties": "继续教育业务咨询",
+          "phones": [
+            "0631-5687270",
+            "0631-5687271"
+          ],
+          "email": null,
+          "officeLocation": "文化西路2号",
+          "keywords": [
+            "继续教育"
+          ]
+        },
+        {
+          "id": "wh-sie-main",
+          "unit": "国际教育学院",
+          "person": null,
+          "role": null,
+          "duties": "学院咨询 5678731；监督电话 5678315",
+          "phones": [
+            "0631-5678731",
+            "0631-5678315"
+          ],
+          "email": "gjjy@hitwh.edu.cn",
+          "officeLocation": "文化西路2号",
+          "keywords": [
+            "国际教育"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "wh-xg",
+      "name": "学生工作部（处）/ 紫丁香书院 / 团委",
+      "shortName": "学工/书院/团委",
+      "category": "studentAffairs",
+      "summary": "学生日常教育管理、资困助学、心理健康、国防征兵、就业指导与共青团社团",
+      "officeLocation": "大学生活动中心 415~423",
+      "mainPhone": "0631-5687637",
+      "email": "yangjunmin@hit.edu.cn",
+      "sourceURL": "http://hitxg.hitwh.edu.cn/znfg/list.htm",
+      "accessNote": null,
+      "keywords": [
+        "学工处",
+        "学生处",
+        "紫丁香书院",
+        "团委",
+        "心理咨询",
+        "资助",
+        "就业",
+        "双创",
+        "社团",
+        "征兵",
+        "武装部"
+      ],
+      "entries": [
+        {
+          "id": "wh-xg-main",
+          "unit": "学工处综合联系",
+          "person": null,
+          "role": null,
+          "duties": "学生工作部（处）综合办公电话",
+          "phones": [
+            "0631-5687637"
+          ],
+          "email": null,
+          "officeLocation": "大学生活动中心",
+          "keywords": [
+            "学工处"
+          ]
+        },
+        {
+          "id": "wh-xg-yang",
+          "unit": "部（处）长 / 武装部长",
+          "person": "杨俊敏",
+          "role": "部（处）长",
+          "duties": "主持全面工作与辅导员队伍建设",
+          "phones": [
+            "0631-5687012"
+          ],
+          "email": "yangjunmin@hit.edu.cn",
+          "officeLocation": "大学生活动中心418",
+          "keywords": [
+            "学工"
+          ]
+        },
+        {
+          "id": "wh-xg-gao",
+          "unit": "教育管理 / 资助 / 心理 / 国防",
+          "person": "高仕宁",
+          "role": "副部（处）长",
+          "duties": "分管教育管理、资困助学、心理教育、国防教育",
+          "phones": [
+            "0631-5673839"
+          ],
+          "email": "hitgaoshining@163.com",
+          "officeLocation": "大学生活动中心420",
+          "keywords": [
+            "资助",
+            "心理",
+            "国防",
+            "征兵"
+          ]
+        },
+        {
+          "id": "wh-xg-liu",
+          "unit": "就业指导 / 创新创业",
+          "person": "刘健",
+          "role": "副部（处）长",
+          "duties": "分管毕业生就业指导服务、创新创业教育",
+          "phones": [
+            "0631-5687313"
+          ],
+          "email": "hitliujian@hit.edu.cn",
+          "officeLocation": "大学生活动中心423",
+          "keywords": [
+            "就业",
+            "招聘",
+            "双创"
+          ]
+        },
+        {
+          "id": "wh-zdx",
+          "unit": "紫丁香书院（含心理服务）",
+          "person": null,
+          "role": null,
+          "duties": "书院事务与学生心理健康咨询服务",
+          "phones": [
+            "0631-5687859",
+            "0631-5687319",
+            "0631-5687867"
+          ],
+          "email": null,
+          "officeLocation": "大学生活动中心",
+          "keywords": [
+            "紫丁香书院",
+            "心理咨询",
+            "心理"
+          ]
+        },
+        {
+          "id": "wh-league-zhou",
+          "unit": "团委",
+          "person": "周光凯",
+          "role": "团委书记",
+          "duties": "负责共青团全面工作，分管校会、校研会、学生社团",
+          "phones": [
+            "0631-5687589"
+          ],
+          "email": "zhougk@hit.edu.cn",
+          "officeLocation": "大学生活动中心416",
+          "keywords": [
+            "团委",
+            "社团",
+            "学生会"
+          ]
+        },
+        {
+          "id": "wh-league-zhong",
+          "unit": "团委",
+          "person": "仲惟嘉",
+          "role": "团委副书记",
+          "duties": "负责团委宣传部、校园文化建设、社会实践、书院建设",
+          "phones": [
+            "0631-5687015"
+          ],
+          "email": null,
+          "officeLocation": "大学生活动中心415",
+          "keywords": [
+            "实践",
+            "团委"
+          ]
+        },
+        {
+          "id": "wh-league-feng",
+          "unit": "团委",
+          "person": "冯云腾",
+          "role": "团委副书记",
+          "duties": "负责团委办公室、组织部、创新创业、志愿服务",
+          "phones": [
+            "0631-5687015"
+          ],
+          "email": null,
+          "officeLocation": "大学生活动中心415",
+          "keywords": [
+            "志愿服务",
+            "双创",
+            "团委"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "wh-hq",
+      "name": "后勤保卫处（总务 / 保卫 / 公寓 / 饮食 / 医保）",
+      "shortName": "后勤保卫处",
+      "category": "logisticsSecurity",
+      "summary": "24小时报警值班、水电暖报修、学生公寓、食堂餐饮、物业绿化、居民医保防疫与实验室安全",
+      "officeLocation": "主楼 H308~H408 / 警务室 / 8公寓",
+      "mainPhone": "0631-5687990",
+      "email": "hqbwc@hitwh.edu.cn",
+      "sourceURL": "http://hq.hitwh.edu.cn/547/list.htm",
+      "accessNote": null,
+      "keywords": [
+        "后勤保卫处",
+        "总务",
+        "保卫",
+        "报警",
+        "24小时",
+        "报修",
+        "水电暖",
+        "公寓",
+        "宿舍",
+        "食堂",
+        "物业",
+        "医保",
+        "校医院",
+        "实验室安全"
+      ],
+      "entries": [
+        {
+          "id": "wh-hq-alarm24",
+          "unit": "24 小时报警与水电暖报修",
+          "person": null,
+          "role": null,
+          "duties": "南门24h报警值班 5687110；24h水电暖维修 5687043",
+          "phones": [
+            "0631-5687110",
+            "0631-5687043"
+          ],
+          "email": "hqbwc@hitwh.edu.cn",
+          "officeLocation": "南门 / 动力办",
+          "keywords": [
+            "报警",
+            "水电暖",
+            "报修",
+            "24小时"
+          ]
+        },
+        {
+          "id": "wh-hq-yuanguanglong",
+          "unit": "处领导 / 工程管理办",
+          "person": "袁广龙",
+          "role": "处长",
+          "duties": "主持后勤保卫处全面工作，分管核算监督、工程管理",
+          "phones": [
+            "0631-5687123"
+          ],
+          "email": null,
+          "officeLocation": "H308B",
+          "keywords": [
+            "后勤",
+            "工程"
+          ]
+        },
+        {
+          "id": "wh-hq-chichunxia",
+          "unit": "处领导 / 实验室安全办",
+          "person": "迟春霞",
+          "role": "党总支书记",
+          "duties": "分管保卫办公室、实验室安全管理办公室",
+          "phones": [
+            "0631-5687066"
+          ],
+          "email": null,
+          "officeLocation": "H308C",
+          "keywords": [
+            "保卫",
+            "实验室安全"
+          ]
+        },
+        {
+          "id": "wh-hq-maofenghu",
+          "unit": "学生公寓管理办公室",
+          "person": "毛凤虎",
+          "role": "副处长",
+          "duties": "分管学生公寓管理、物业管理",
+          "phones": [
+            "0631-5687119"
+          ],
+          "email": null,
+          "officeLocation": "H217A",
+          "keywords": [
+            "宿舍",
+            "公寓",
+            "物业"
+          ]
+        },
+        {
+          "id": "wh-hq-qiankai",
+          "unit": "学生饮食管理办公室",
+          "person": "钱恺",
+          "role": "副处长",
+          "duties": "分管综合管理、学生饮食管理",
+          "phones": [
+            "0631-5687158"
+          ],
+          "email": null,
+          "officeLocation": "H311",
+          "keywords": [
+            "食堂",
+            "餐饮"
+          ]
+        },
+        {
+          "id": "wh-hq-lianli",
+          "unit": "核算监督办公室",
+          "person": "连丽",
+          "role": "主任",
+          "duties": "核算监督与后勤综合业务",
+          "phones": [
+            "0631-5687990"
+          ],
+          "email": "hqbwc@hitwh.edu.cn",
+          "officeLocation": "H310",
+          "keywords": [
+            "后勤综合"
+          ]
+        },
+        {
+          "id": "wh-hq-lixiaoling",
+          "unit": "核算监督办公室",
+          "person": "李晓玲",
+          "role": "副主任",
+          "duties": "制度建设、合同审核与资产监督",
+          "phones": [
+            "0631-5687608"
+          ],
+          "email": null,
+          "officeLocation": "H310",
+          "keywords": [
+            "监督"
+          ]
+        },
+        {
+          "id": "wh-hq-wangming",
+          "unit": "综合管理办公室",
+          "person": "汪明",
+          "role": "主任",
+          "duties": "全面负责综合管理办公室工作",
+          "phones": [
+            "0631-5687367"
+          ],
+          "email": null,
+          "officeLocation": "H408C",
+          "keywords": [
+            "综合办"
+          ]
+        },
+        {
+          "id": "wh-hq-xuwenxia",
+          "unit": "综合管理办（医保与防疫）",
+          "person": "许雯霞",
+          "role": "副主任",
+          "duties": "学生城乡居民基本医疗保险及卫生防疫（异地报销参考 5687650）",
+          "phones": [
+            "0631-5686918",
+            "0631-5687650"
+          ],
+          "email": null,
+          "officeLocation": "H311",
+          "keywords": [
+            "医保",
+            "校医院",
+            "防疫"
+          ]
+        },
+        {
+          "id": "wh-hq-suntingting",
+          "unit": "学生饮食管理办公室",
+          "person": "孙婷婷",
+          "role": "副主任",
+          "duties": "食堂采购仓储与日常管理",
+          "phones": [
+            "0631-5678186"
+          ],
+          "email": null,
+          "officeLocation": "学子餐厅五楼",
+          "keywords": [
+            "食堂"
+          ]
+        },
+        {
+          "id": "wh-hq-yinxiaopeng",
+          "unit": "学生公寓管理办公室",
+          "person": "尹小鹏",
+          "role": "副主任",
+          "duties": "公寓安全监督、检查与服务管理",
+          "phones": [
+            "0631-5678460"
+          ],
+          "email": null,
+          "officeLocation": "8公寓8-203",
+          "keywords": [
+            "宿舍",
+            "公寓"
+          ]
+        },
+        {
+          "id": "wh-hq-peixinjun",
+          "unit": "物业管理办公室",
+          "person": "裴新军",
+          "role": "主任",
+          "duties": "校园物业管理",
+          "phones": [
+            "0631-5682934"
+          ],
+          "email": null,
+          "officeLocation": "H217B",
+          "keywords": [
+            "物业"
+          ]
+        },
+        {
+          "id": "wh-hq-xulong",
+          "unit": "物业管理办公室",
+          "person": "徐龙",
+          "role": "副主任",
+          "duties": "环卫绿化、售卖机与应急处置",
+          "phones": [
+            "0631-5680073"
+          ],
+          "email": null,
+          "officeLocation": "H217B",
+          "keywords": [
+            "物业",
+            "绿化"
+          ]
+        },
+        {
+          "id": "wh-hq-guoyuefeng",
+          "unit": "动力与节能管理办公室",
+          "person": "郭跃峰",
+          "role": "主任",
+          "duties": "全面负责水电暖动力保障与节能管理",
+          "phones": [
+            "0631-5687688"
+          ],
+          "email": null,
+          "officeLocation": "H408B",
+          "keywords": [
+            "水电暖"
+          ]
+        },
+        {
+          "id": "wh-hq-liangwei",
+          "unit": "动力与节能管理办公室",
+          "person": "梁伟",
+          "role": "主任助理",
+          "duties": "水、电、暖运行与维修管理",
+          "phones": [
+            "0631-5687237"
+          ],
+          "email": null,
+          "officeLocation": "电力中心东面",
+          "keywords": [
+            "水电暖",
+            "维修"
+          ]
+        },
+        {
+          "id": "wh-hq-zouzqiang",
+          "unit": "保卫办公室",
+          "person": "邹志强",
+          "role": "主任",
+          "duties": "全面负责保卫办公室治安与安全工作",
+          "phones": [
+            "0631-5686908"
+          ],
+          "email": null,
+          "officeLocation": "警务室204",
+          "keywords": [
+            "保卫",
+            "报警"
+          ]
+        },
+        {
+          "id": "wh-hq-wanghuan",
+          "unit": "保卫办公室",
+          "person": "王欢",
+          "role": "主任助理",
+          "duties": "技防安全、特种设备与保卫综合",
+          "phones": [
+            "0631-5687464"
+          ],
+          "email": null,
+          "officeLocation": "警务室204",
+          "keywords": [
+            "保卫"
+          ]
+        },
+        {
+          "id": "wh-hq-liuwenjun",
+          "unit": "实验室安全管理办公室",
+          "person": "刘文军",
+          "role": "副主任",
+          "duties": "实验室安全隐患排查、准入考核与危化品管理",
+          "phones": [
+            "0631-5688063"
+          ],
+          "email": null,
+          "officeLocation": "警务室205",
+          "keywords": [
+            "实验室安全",
+            "危化品"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "wh-nic",
+      "name": "网络安全与信息化工作办公室",
+      "shortName": "网信办",
+      "category": "itLibrary",
+      "summary": "校园网、校园一卡通、学校邮箱、微信结算、统一身份认证、多媒体教室与网络安全",
+      "officeLocation": "图书馆南一楼 101~104 / 服务大厅",
+      "mainPhone": "0631-5687702",
+      "email": "yinms@hit.edu.cn",
+      "sourceURL": "http://nic.hitwh.edu.cn/jgry/list.htm",
+      "accessNote": null,
+      "keywords": [
+        "网信办",
+        "网络中心",
+        "校园网",
+        "一卡通",
+        "校园卡",
+        "邮箱",
+        "统一身份认证",
+        "VPN",
+        "多媒体"
+      ],
+      "entries": [
+        {
+          "id": "wh-nic-yinmengshi",
+          "unit": "综合服务部（前台服务大厅）",
+          "person": "殷梦实",
+          "role": "主任",
+          "duties": "前台受理、一卡通、校园网、学校邮箱、微信结算",
+          "phones": [
+            "0631-5687702"
+          ],
+          "email": "yinms@hit.edu.cn",
+          "officeLocation": "图书馆南一楼服务大厅",
+          "keywords": [
+            "一卡通",
+            "校园卡",
+            "校园网",
+            "邮箱"
+          ]
+        },
+        {
+          "id": "wh-nic-chenlizhang",
+          "unit": "主任室",
+          "person": "陈立章",
+          "role": "主任",
+          "duties": "主持网络与信息中心全面工作",
+          "phones": [
+            "0631-5687129"
+          ],
+          "email": "chenlz@hit.edu.cn",
+          "officeLocation": "图书馆南一楼101",
+          "keywords": [
+            "网信办"
+          ]
+        },
+        {
+          "id": "wh-nic-licongsheng",
+          "unit": "基础支撑部",
+          "person": "李从生",
+          "role": "主任助理兼主任",
+          "duties": "校园网、多媒体、视频会议、自助设备与中心机房运维",
+          "phones": [
+            "0631-5687184"
+          ],
+          "email": "lcs@hit.edu.cn",
+          "officeLocation": "图书馆南一楼102",
+          "keywords": [
+            "校园网",
+            "多媒体"
+          ]
+        },
+        {
+          "id": "wh-nic-liubo",
+          "unit": "信息服务部",
+          "person": "刘博",
+          "role": "主任助理兼主任",
+          "duties": "统一身份认证、公共基础平台与业务系统对接",
+          "phones": [
+            "0631-5687610"
+          ],
+          "email": "liub@hit.edu.cn",
+          "officeLocation": "图书馆南一楼103",
+          "keywords": [
+            "统一身份认证",
+            "登录异常"
+          ]
+        },
+        {
+          "id": "wh-nic-xuxin",
+          "unit": "网络安全部",
+          "person": "徐欣",
+          "role": "主任",
+          "duties": "校园网络安全、等保测评与安全保障",
+          "phones": [
+            "0631-5687865"
+          ],
+          "email": "xuxin@hit.edu.cn",
+          "officeLocation": "图书馆南一楼104",
+          "keywords": [
+            "网络安全"
+          ]
+        },
+        {
+          "id": "wh-nic-yangjunguo",
+          "unit": "基础支撑部",
+          "person": "杨君国",
+          "role": "工程师",
+          "duties": "多媒体与视频会议基础设施建设运维",
+          "phones": [
+            "0631-5687184"
+          ],
+          "email": "dmt@hitwh.edu.cn",
+          "officeLocation": "图书馆南一楼102",
+          "keywords": [
+            "多媒体"
+          ]
+        },
+        {
+          "id": "wh-nic-ningzejun",
+          "unit": "基础支撑部",
+          "person": "宁泽君",
+          "role": "工程师",
+          "duties": "校园网络设施运维与故障处理",
+          "phones": [
+            "0631-5682533"
+          ],
+          "email": "ningzejun@hitwh.edu.cn",
+          "officeLocation": "主楼465",
+          "keywords": [
+            "网络故障"
+          ]
+        },
+        {
+          "id": "wh-nic-shenyinghong",
+          "unit": "信息服务部",
+          "person": "沈英洪",
+          "role": "主管工程师",
+          "duties": "信息化校园建设，主责一卡通与保密相关",
+          "phones": [
+            "0631-5687184"
+          ],
+          "email": "syh@hit.edu.cn",
+          "officeLocation": "图书馆南一楼102",
+          "keywords": [
+            "一卡通"
+          ]
+        },
+        {
+          "id": "wh-nic-quyun",
+          "unit": "信息服务部",
+          "person": "曲芸",
+          "role": "主管工程师",
+          "duties": "网上服务、OA 及移动门户相关",
+          "phones": [
+            "0631-5687610"
+          ],
+          "email": "quluan@hit.edu.cn",
+          "officeLocation": "图书馆南一楼103",
+          "keywords": [
+            "OA",
+            "门户"
+          ]
+        },
+        {
+          "id": "wh-nic-wangxudong",
+          "unit": "多媒体教室管理",
+          "person": "王旭东",
+          "role": null,
+          "duties": "G楼、M楼多媒体教室设备保障",
+          "phones": [
+            "0631-5687310",
+            "0631-5687493"
+          ],
+          "email": null,
+          "officeLocation": "M103 / G107",
+          "keywords": [
+            "多媒体教室",
+            "G楼",
+            "M楼"
+          ]
+        },
+        {
+          "id": "wh-nic-tanyuanping",
+          "unit": "多媒体教室管理",
+          "person": "谭远平",
+          "role": null,
+          "duties": "主楼多媒体教室设备保障",
+          "phones": [
+            "15662366277"
+          ],
+          "email": null,
+          "officeLocation": "主楼462",
+          "keywords": [
+            "多媒体教室",
+            "主楼"
+          ]
+        },
+        {
+          "id": "wh-nic-zhangni",
+          "unit": "多媒体教室管理",
+          "person": "张妮",
+          "role": null,
+          "duties": "N楼多媒体教室设备保障（另张少平 15698209920）",
+          "phones": [
+            "0631-5687194",
+            "15698209920"
+          ],
+          "email": null,
+          "officeLocation": "N259",
+          "keywords": [
+            "多媒体教室",
+            "N楼"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "wh-lib",
+      "name": "图书馆",
+      "shortName": "图书馆",
+      "category": "itLibrary",
+      "summary": "图书借阅、信息咨询、学位论文电子版提交与保密论文档案咨询",
+      "officeLocation": "图书馆 A/C 区",
+      "mainPhone": "0631-5687504",
+      "email": "tsgxxzx@126.com",
+      "sourceURL": "http://lib.hitwh.edu.cn/ryfg/list.htm",
+      "accessNote": null,
+      "keywords": [
+        "图书馆",
+        "借书",
+        "学位论文",
+        "论文提交",
+        "保密论文",
+        "数据库"
+      ],
+      "entries": [
+        {
+          "id": "wh-lib-guihongbin",
+          "unit": "馆长室",
+          "person": "桂洪斌",
+          "role": "馆长",
+          "duties": "主持图书馆全面工作",
+          "phones": [
+            "0631-5687019"
+          ],
+          "email": "gzxx@hitwh.edu.cn",
+          "officeLocation": "C413",
+          "keywords": [
+            "图书馆"
+          ]
+        },
+        {
+          "id": "wh-lib-lirongtian",
+          "unit": "馆长助理",
+          "person": "李荣添",
+          "role": "馆长助理",
+          "duties": "意识形态、保密、文化建设等日常业务",
+          "phones": [
+            "0631-5687122"
+          ],
+          "email": "38275904@qq.com",
+          "officeLocation": "C411",
+          "keywords": [
+            "图书馆"
+          ]
+        },
+        {
+          "id": "wh-lib-hutingjun",
+          "unit": "资源建设与读者服务",
+          "person": "胡廷俊",
+          "role": "主任",
+          "duties": "资源建设部与读者服务部（信息咨询部 5687504）",
+          "phones": [
+            "0631-5687797",
+            "0631-5687504"
+          ],
+          "email": "1397928180@qq.com",
+          "officeLocation": "A102",
+          "keywords": [
+            "借阅",
+            "读者服务",
+            "数据库"
+          ]
+        },
+        {
+          "id": "wh-lib-liujunjie",
+          "unit": "技术支持部（论文提交）",
+          "person": "刘俊杰",
+          "role": "主任",
+          "duties": "学位论文电子版提交与技术支持（林老师 / libdzzy@hitwh.edu.cn）",
+          "phones": [
+            "0631-5684468"
+          ],
+          "email": "liujunjie@hit.edu.cn",
+          "officeLocation": "C509",
+          "keywords": [
+            "学位论文",
+            "论文提交"
+          ]
+        },
+        {
+          "id": "wh-lib-xu",
+          "unit": "档案室（保密论文）",
+          "person": "徐老师",
+          "role": null,
+          "duties": "保密学位论文咨询",
+          "phones": [
+            "0631-5687341"
+          ],
+          "email": null,
+          "officeLocation": "图书馆1楼档案室",
+          "keywords": [
+            "保密论文"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "wh-cwc",
+      "name": "财务处",
+      "shortName": "财务处",
+      "category": "financeAssets",
+      "summary": "财务报销、学费住宿费与预算核算咨询",
+      "officeLocation": "主楼",
+      "mainPhone": "0631-5687807",
+      "email": null,
+      "sourceURL": "http://cwc.hitwh.edu.cn/ryfgjlxfs/list.htm",
+      "accessNote": "「人员分工及联络方式」详情页仅限威海校园网 IP 访问，在校内或登录 WebVPN 后点按原页可查看完整科室分机",
+      "keywords": [
+        "财务处",
+        "报销",
+        "学费",
+        "住宿费",
+        "核算"
+      ],
+      "entries": [
+        {
+          "id": "wh-cwc-main",
+          "unit": "财务处综合业务电话",
+          "person": null,
+          "role": null,
+          "duties": "综合业务与值班参考电话",
+          "phones": [
+            "0631-5687807",
+            "0631-5687227",
+            "0631-5680538"
+          ],
+          "email": null,
+          "officeLocation": "主楼",
+          "keywords": [
+            "报销",
+            "财务"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "wh-zcc",
+      "name": "资产管理处 · 基建处",
+      "shortName": "资产/基建",
+      "category": "financeAssets",
+      "summary": "资产管理、招投标采购、公用房管理与基建工程",
+      "officeLocation": "主楼 / H318 / H319",
+      "mainPhone": "0631-5687937",
+      "email": "zuoxu@hit.edu.cn",
+      "sourceURL": "http://zcc.hitwh.edu.cn/ryfg/list.htm",
+      "accessNote": "资产处人员分工在官网以图片发布，可点按原页查看；基建处公开 7 个岗位分机",
+      "keywords": [
+        "资产管理处",
+        "招投标",
+        "采购",
+        "公用房",
+        "基建处"
+      ],
+      "entries": [
+        {
+          "id": "wh-zcc-main",
+          "unit": "资产管理处",
+          "person": null,
+          "role": null,
+          "duties": "固定资产、公用房与招投标采购咨询",
+          "phones": [
+            "0631-5687937"
+          ],
+          "email": null,
+          "officeLocation": "主楼",
+          "keywords": [
+            "资产",
+            "招投标",
+            "公用房"
+          ]
+        },
+        {
+          "id": "wh-dev-zuoxu",
+          "unit": "基建处",
+          "person": "左旭",
+          "role": "处长助理",
+          "duties": "工程前期手续、竣工验收与综合管理",
+          "phones": [
+            "0631-5687982"
+          ],
+          "email": "zuoxu@hit.edu.cn",
+          "officeLocation": "H319",
+          "keywords": [
+            "基建"
+          ]
+        },
+        {
+          "id": "wh-dev-sunbo",
+          "unit": "基建处",
+          "person": "孙波",
+          "role": "主任经济师",
+          "duties": "项目立项、概算合同与工程款拨付",
+          "phones": [
+            "0631-5687986"
+          ],
+          "email": "24467023@qq.com",
+          "officeLocation": "H318",
+          "keywords": [
+            "造价",
+            "基建"
+          ]
+        },
+        {
+          "id": "wh-dev-xiaofangyu",
+          "unit": "基建处",
+          "person": "肖方雨",
+          "role": "主任总工程师",
+          "duties": "工程施工准备、现场管理监督与验收",
+          "phones": [
+            "0631-5678961"
+          ],
+          "email": "xiaofangyu202205@163.com",
+          "officeLocation": "H318",
+          "keywords": [
+            "施工",
+            "基建"
+          ]
+        },
+        {
+          "id": "wh-dev-wangqinrong",
+          "unit": "基建处",
+          "person": "王钦戎",
+          "role": "工程师",
+          "duties": "水暖工程、招标采购与行政档案",
+          "phones": [
+            "0631-5687116"
+          ],
+          "email": "wqinrong@126.com",
+          "officeLocation": "H318",
+          "keywords": [
+            "水暖",
+            "基建"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "wh-intl",
+      "name": "国际合作处",
+      "shortName": "国际合作处",
+      "category": "administration",
+      "summary": "学生出国交流派出、奖学金、中外合作办学与因公出国（境）手续",
+      "officeLocation": "主楼 H220 / H221",
+      "mainPhone": "0631-5677209",
+      "email": "dongke@hitwh.edu.cn",
+      "sourceURL": "http://international.hitwh.edu.cn/2017/1130/c4895a151783/page.htm",
+      "accessNote": null,
+      "keywords": [
+        "国际合作处",
+        "出国交流",
+        "交换生",
+        "奖学金",
+        "合作办学",
+        "签证",
+        "因公出国"
+      ],
+      "entries": [
+        {
+          "id": "wh-intl-dongke",
+          "unit": "处长室",
+          "person": "董科",
+          "role": "处长",
+          "duties": "主持国际合作处全面工作、合作办学（总机 5677209 / 5677192）",
+          "phones": [
+            "0631-5678615",
+            "0631-5677209"
+          ],
+          "email": "dongke@hitwh.edu.cn",
+          "officeLocation": "H220",
+          "keywords": [
+            "国际合作"
+          ]
+        },
+        {
+          "id": "wh-intl-guoweihua",
+          "unit": "合作办学与外专",
+          "person": "郭卫华",
+          "role": "处长助理",
+          "duties": "中外合作办学、外国专家引进与引智项目",
+          "phones": [
+            "0631-5687667"
+          ],
+          "email": "guowh@hit.edu.cn",
+          "officeLocation": "H221",
+          "keywords": [
+            "合作办学",
+            "外专"
+          ]
+        },
+        {
+          "id": "wh-intl-liuqian",
+          "unit": "学生交流与派出",
+          "person": "刘倩",
+          "role": "职员",
+          "duties": "学生交流项目推广、派出手续、海外奖学金与海外校友",
+          "phones": [
+            "0631-5678752"
+          ],
+          "email": "liuqian@hit.edu.cn",
+          "officeLocation": "H221",
+          "keywords": [
+            "学生派出",
+            "出国交流",
+            "交换生"
+          ]
+        },
+        {
+          "id": "wh-intl-yinyuye",
+          "unit": "学生交流与派出",
+          "person": "尹玉叶",
+          "role": "职员",
+          "duties": "学生交流项目推广、派出手续与奖学金管理",
+          "phones": [
+            "0631-5687815"
+          ],
+          "email": "yuyeyin@hit.edu.cn",
+          "officeLocation": "H221",
+          "keywords": [
+            "出国交流",
+            "交换生"
+          ]
+        },
+        {
+          "id": "wh-intl-liuxinkuan",
+          "unit": "因公出国与外事",
+          "person": "刘新宽",
+          "role": "职员",
+          "duties": "师生因公临时出国（境）、外籍师资签证、国际会议申报",
+          "phones": [
+            "0631-5687517"
+          ],
+          "email": "liuxinkuan0901@hit.edu.cn",
+          "officeLocation": "H220",
+          "keywords": [
+            "因公出国",
+            "签证"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "wh-hr-office",
+      "name": "人力资源处 · 校区办公室 · 校友办",
+      "shortName": "人资/校区办/校友",
+      "category": "administration",
+      "summary": "师资人才招聘、博士后、劳资社保公积金、校区总值班室与校友服务",
+      "officeLocation": "主楼 H223 / H224",
+      "mainPhone": "0631-5687002",
+      "email": "gangchen@hit.edu.cn",
+      "sourceURL": "http://hr.hitwh.edu.cn/jgsz/list.htm",
+      "accessNote": null,
+      "keywords": [
+        "校区办公室",
+        "人力资源处",
+        "社保",
+        "公积金",
+        "招聘",
+        "博士后",
+        "校友办"
+      ],
+      "entries": [
+        {
+          "id": "wh-office-main",
+          "unit": "校区办公室",
+          "person": null,
+          "role": null,
+          "duties": "校区总机与总值班（人员分工表见官网图片）",
+          "phones": [
+            "0631-5687002"
+          ],
+          "email": null,
+          "officeLocation": "主楼",
+          "keywords": [
+            "校区办",
+            "总机"
+          ]
+        },
+        {
+          "id": "wh-hr-chengang",
+          "unit": "人力资源处",
+          "person": "陈刚",
+          "role": "处长",
+          "duties": "主持人力资源处全面工作，师资人才与博士后建设",
+          "phones": [
+            "0631-5687338"
+          ],
+          "email": "gangchen@hit.edu.cn",
+          "officeLocation": "H224B",
+          "keywords": [
+            "人资处",
+            "人事"
+          ]
+        },
+        {
+          "id": "wh-hr-menglinghong",
+          "unit": "人力资源处",
+          "person": "孟令宏",
+          "role": "副处长",
+          "duties": "职员调配、劳资、人事档案与人事信息化",
+          "phones": [
+            "0631-5687318"
+          ],
+          "email": "meng.linghong@hitwh.edu.cn",
+          "officeLocation": "H224C",
+          "keywords": [
+            "调配",
+            "人事档案"
+          ]
+        },
+        {
+          "id": "wh-hr-songsensen",
+          "unit": "师资人才办",
+          "person": "宋森森",
+          "role": "主任",
+          "duties": "人才计划、教学科研岗位招聘与考核",
+          "phones": [
+            "0631-5687501"
+          ],
+          "email": "gougou8023@163.com",
+          "officeLocation": "H223",
+          "keywords": [
+            "招聘",
+            "人才"
+          ]
+        },
+        {
+          "id": "wh-hr-wuxiao",
+          "unit": "师资人才办",
+          "person": "吴潇",
+          "role": "副主任",
+          "duties": "职称评聘、教师资格证、留访学与科研启动费",
+          "phones": [
+            "0631-5687060"
+          ],
+          "email": "wuxiao@hit.edu.cn",
+          "officeLocation": "H223",
+          "keywords": [
+            "职称",
+            "教师资格"
+          ]
+        },
+        {
+          "id": "wh-hr-longfeifei",
+          "unit": "博士后管理办",
+          "person": "龙斐斐",
+          "role": "主任",
+          "duties": "博士后进出站、在站考核、基金资助与教师发展",
+          "phones": [
+            "0631-5687398"
+          ],
+          "email": "long.feifei@hitwh.edu.cn",
+          "officeLocation": "H223",
+          "keywords": [
+            "博士后"
+          ]
+        },
+        {
+          "id": "wh-hr-zhangguifang",
+          "unit": "劳资工作办",
+          "person": "张桂芳",
+          "role": "主任",
+          "duties": "工资薪酬、社保公积金、考勤请销假与退休医保",
+          "phones": [
+            "0631-5687306"
+          ],
+          "email": "zhang.guifang@hitwh.edu.cn",
+          "officeLocation": "H224A",
+          "keywords": [
+            "工资",
+            "社保",
+            "公积金",
+            "请假"
+          ]
+        },
+        {
+          "id": "wh-hr-songyanjun",
+          "unit": "劳资工作办",
+          "person": "宋岩军",
+          "role": "职员",
+          "duties": "薪酬福利、社保公积金、考勤请假",
+          "phones": [
+            "0631-5687306"
+          ],
+          "email": "yyd@hit.edu.cn",
+          "officeLocation": "H224A",
+          "keywords": [
+            "社保",
+            "公积金"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "wh-fac-cst",
+      "name": "计算机科学与技术学院（软件学院）",
+      "shortName": "计算机学院",
+      "category": "faculties",
+      "summary": "威海校区计算机与软件学院办公指南全员（组织员/行政/科研/教学/研究生/学工办10人及各系负责人），直拨电话与房间号齐全。",
+      "officeLocation": "研究院 1 号楼北 4-5 层",
+      "mainPhone": "0631-5687506",
+      "email": null,
+      "sourceURL": "https://cst.hitwh.edu.cn/bgzn/list.htm",
+      "accessNote": null,
+      "keywords": [
+        "计算机科学与技术学院",
+        "软件学院",
+        "CS",
+        "网安",
+        "人工智能"
+      ],
+      "entries": [
+        {
+          "id": "wh-cst-1",
+          "unit": "学院党委",
+          "person": "于庆革",
+          "role": "组织员",
+          "duties": "学院组织员",
+          "phones": [
+            "0631-5687679"
+          ],
+          "email": null,
+          "officeLocation": "研究院北405",
+          "keywords": [
+            "计算机",
+            "组织员"
+          ]
+        },
+        {
+          "id": "wh-cst-2",
+          "unit": "学院办公室",
+          "person": "张永梅",
+          "role": "行政秘书",
+          "duties": "学院行政秘书",
+          "phones": [
+            "0631-5687506"
+          ],
+          "email": null,
+          "officeLocation": "研究院北407",
+          "keywords": [
+            "计算机",
+            "院办"
+          ]
+        },
+        {
+          "id": "wh-cst-3",
+          "unit": "学院办公室",
+          "person": "苑新玲",
+          "role": "科研秘书",
+          "duties": "学院科研秘书",
+          "phones": [
+            "0631-5687627"
+          ],
+          "email": null,
+          "officeLocation": "研究院北407",
+          "keywords": [
+            "科研"
+          ]
+        },
+        {
+          "id": "wh-cst-4",
+          "unit": "学院办公室",
+          "person": "王昆",
+          "role": "教学秘书",
+          "duties": "学院本科教学秘书",
+          "phones": [
+            "0631-5687627"
+          ],
+          "email": null,
+          "officeLocation": "研究院北407",
+          "keywords": [
+            "教务",
+            "教学秘书"
+          ]
+        },
+        {
+          "id": "wh-cst-5",
+          "unit": "学院办公室",
+          "person": "刘见朋",
+          "role": "教学秘书",
+          "duties": "学院本科教学秘书",
+          "phones": [
+            "0631-5687629"
+          ],
+          "email": null,
+          "officeLocation": "研究院北407",
+          "keywords": [
+            "教务",
+            "教学秘书"
+          ]
+        },
+        {
+          "id": "wh-cst-6",
+          "unit": "学院办公室",
+          "person": "王雅茹",
+          "role": "研究生秘书",
+          "duties": "学院研究生秘书",
+          "phones": [
+            "0631-5687629"
+          ],
+          "email": null,
+          "officeLocation": "研究院北407",
+          "keywords": [
+            "研究生"
+          ]
+        },
+        {
+          "id": "wh-cst-7",
+          "unit": "学生工作办公室",
+          "person": "王冠群",
+          "role": "学工办主任",
+          "duties": "学工办主任、硕博辅导员",
+          "phones": [
+            "0631-5682571"
+          ],
+          "email": null,
+          "officeLocation": "研究院北401",
+          "keywords": [
+            "学工办",
+            "辅导员"
+          ]
+        },
+        {
+          "id": "wh-cst-8",
+          "unit": "学生工作办公室",
+          "person": "向妍",
+          "role": "辅导员",
+          "duties": "学院学工办辅导员",
+          "phones": [
+            "0631-5687639"
+          ],
+          "email": null,
+          "officeLocation": "研究院北401",
+          "keywords": [
+            "学工办",
+            "辅导员"
+          ]
+        },
+        {
+          "id": "wh-cst-9",
+          "unit": "学生工作办公室",
+          "person": "段浩男",
+          "role": "辅导员",
+          "duties": "学院学工办辅导员",
+          "phones": [
+            "0631-5690072"
+          ],
+          "email": null,
+          "officeLocation": "研究院北401",
+          "keywords": [
+            "学工办",
+            "辅导员"
+          ]
+        },
+        {
+          "id": "wh-cst-10",
+          "unit": "学生工作办公室",
+          "person": "王梓涵",
+          "role": "辅导员",
+          "duties": "学院学工办辅导员",
+          "phones": [
+            "0631-5682571"
+          ],
+          "email": null,
+          "officeLocation": "研究院北401",
+          "keywords": [
+            "学工办",
+            "辅导员"
+          ]
+        },
+        {
+          "id": "wh-cst-11",
+          "unit": "学生工作办公室",
+          "person": "高旭海",
+          "role": "辅导员",
+          "duties": "2025级计算机辅导员",
+          "phones": [
+            "0631-5676065"
+          ],
+          "email": null,
+          "officeLocation": "研究院北501",
+          "keywords": [
+            "25级",
+            "辅导员"
+          ]
+        },
+        {
+          "id": "wh-cst-12",
+          "unit": "学生工作办公室",
+          "person": "李可欣",
+          "role": "辅导员",
+          "duties": "学院学工办辅导员",
+          "phones": [
+            "0631-5676065"
+          ],
+          "email": null,
+          "officeLocation": "研究院北501",
+          "keywords": [
+            "学工办",
+            "辅导员"
+          ]
+        },
+        {
+          "id": "wh-cst-13",
+          "unit": "学生工作办公室",
+          "person": "李宪营",
+          "role": "辅导员",
+          "duties": "学院学工办辅导员",
+          "phones": [
+            "0631-5687628"
+          ],
+          "email": null,
+          "officeLocation": "研究院北402",
+          "keywords": [
+            "学工办",
+            "辅导员"
+          ]
+        },
+        {
+          "id": "wh-cst-14",
+          "unit": "学生工作办公室",
+          "person": "惠心",
+          "role": "辅导员",
+          "duties": "学院学工办辅导员",
+          "phones": [
+            "0631-5687628"
+          ],
+          "email": null,
+          "officeLocation": "研究院北402",
+          "keywords": [
+            "学工办",
+            "辅导员"
+          ]
+        },
+        {
+          "id": "wh-cst-15",
+          "unit": "学生工作办公室",
+          "person": "赵书豪",
+          "role": "辅导员",
+          "duties": "学院学工办辅导员",
+          "phones": [
+            "0631-5687628"
+          ],
+          "email": null,
+          "officeLocation": "研究院北402",
+          "keywords": [
+            "学工办",
+            "辅导员"
+          ]
+        },
+        {
+          "id": "wh-cst-16",
+          "unit": "学生工作办公室",
+          "person": "张雨莹",
+          "role": "辅导员",
+          "duties": "学院学工办辅导员",
+          "phones": [
+            "0631-5678639"
+          ],
+          "email": null,
+          "officeLocation": "研究院北402",
+          "keywords": [
+            "学工办",
+            "辅导员"
+          ]
+        },
+        {
+          "id": "wh-cst-17",
+          "unit": "教学系与中心",
+          "person": "柏军",
+          "role": "系主任",
+          "duties": "计算机科学与技术系负责人",
+          "phones": [
+            "0631-5687507"
+          ],
+          "email": null,
+          "officeLocation": "研究院北422",
+          "keywords": [
+            "计算机系"
+          ]
+        },
+        {
+          "id": "wh-cst-18",
+          "unit": "教学系与中心",
+          "person": "孟凡超",
+          "role": "系主任",
+          "duties": "软件工程系负责人",
+          "phones": [
+            "0631-5687509"
+          ],
+          "email": null,
+          "officeLocation": "研究院北528",
+          "keywords": [
+            "软件工程"
+          ]
+        },
+        {
+          "id": "wh-cst-19",
+          "unit": "教学系与中心",
+          "person": "董开坤",
+          "role": "系主任",
+          "duties": "网络空间安全系负责人",
+          "phones": [
+            "0631-5687079"
+          ],
+          "email": null,
+          "officeLocation": "研究院北528",
+          "keywords": [
+            "网安"
+          ]
+        },
+        {
+          "id": "wh-cst-20",
+          "unit": "教学系与中心",
+          "person": "张小东",
+          "role": "系主任",
+          "duties": "计算机基础系负责人",
+          "phones": [
+            "0631-5687626"
+          ],
+          "email": null,
+          "officeLocation": "研究院北422",
+          "keywords": [
+            "计算机基础"
+          ]
+        },
+        {
+          "id": "wh-cst-21",
+          "unit": "教学系与中心",
+          "person": "丁建睿",
+          "role": "系主任",
+          "duties": "人工智能系负责人",
+          "phones": [
+            "0631-5687507"
+          ],
+          "email": null,
+          "officeLocation": "研究院北505",
+          "keywords": [
+            "人工智能"
+          ]
+        },
+        {
+          "id": "wh-cst-22",
+          "unit": "教学系与中心",
+          "person": "王孝朋",
+          "role": "中心主任",
+          "duties": "计算机实验教学中心负责人",
+          "phones": [
+            "0631-5687619"
+          ],
+          "email": null,
+          "officeLocation": "研究院南412",
+          "keywords": [
+            "实验中心"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "wh-fac-siee",
+      "name": "信息科学与工程学院",
+      "shortName": "信息学院",
+      "category": "faculties",
+      "summary": "威海校区信息科学与工程学院党政及全年级辅导员直拨电话。",
+      "officeLocation": null,
+      "mainPhone": "0631-5677209",
+      "email": null,
+      "sourceURL": "https://siee.hitwh.edu.cn/xgdw/list.htm",
+      "accessNote": null,
+      "keywords": [
+        "信息科学与工程学院",
+        "信息学院",
+        "自动化",
+        "通信",
+        "电信",
+        "微电子"
+      ],
+      "entries": [
+        {
+          "id": "wh-siee-1",
+          "unit": "学生工作办公室",
+          "person": "慈艳艳",
+          "role": "党委副书记",
+          "duties": "学院党委副书记，分管学生工作",
+          "phones": [
+            "0631-5677210"
+          ],
+          "email": null,
+          "officeLocation": null,
+          "keywords": [
+            "信息学院",
+            "学工"
+          ]
+        },
+        {
+          "id": "wh-siee-2",
+          "unit": "学生工作办公室",
+          "person": "陈奇嘉",
+          "role": "辅导员",
+          "duties": "22级通信、海信、电科辅导员",
+          "phones": [
+            "0631-5677201"
+          ],
+          "email": null,
+          "officeLocation": null,
+          "keywords": [
+            "通信",
+            "海信",
+            "电科"
+          ]
+        },
+        {
+          "id": "wh-siee-3",
+          "unit": "学生工作办公室",
+          "person": "梁明智",
+          "role": "辅导员",
+          "duties": "22级自动化、测控、电磁辅导员",
+          "phones": [
+            "0631-5677201"
+          ],
+          "email": null,
+          "officeLocation": null,
+          "keywords": [
+            "自动化",
+            "测控"
+          ]
+        },
+        {
+          "id": "wh-siee-4",
+          "unit": "学生工作办公室",
+          "person": "马子栋",
+          "role": "辅导员",
+          "duties": "23级自动化、海信及22级电信辅导员",
+          "phones": [
+            "0631-5677644"
+          ],
+          "email": null,
+          "officeLocation": null,
+          "keywords": [
+            "自动化",
+            "电信"
+          ]
+        },
+        {
+          "id": "wh-siee-5",
+          "unit": "学生工作办公室",
+          "person": "王洲",
+          "role": "研究生辅导员",
+          "duties": "研究生辅导员",
+          "phones": [
+            "0631-5677644"
+          ],
+          "email": null,
+          "officeLocation": null,
+          "keywords": [
+            "研究生"
+          ]
+        },
+        {
+          "id": "wh-siee-6",
+          "unit": "学生工作办公室",
+          "person": "吴奕辰",
+          "role": "辅导员",
+          "duties": "24级自动化、测控、海信辅导员",
+          "phones": [
+            "0631-5677644"
+          ],
+          "email": null,
+          "officeLocation": null,
+          "keywords": [
+            "24级",
+            "自动化"
+          ]
+        },
+        {
+          "id": "wh-siee-7",
+          "unit": "学生工作办公室",
+          "person": "崔肖月",
+          "role": "辅导员",
+          "duties": "23级电信、通信、微电子专业辅导员",
+          "phones": [
+            "0631-5677201"
+          ],
+          "email": null,
+          "officeLocation": null,
+          "keywords": [
+            "电信",
+            "通信",
+            "微电子"
+          ]
+        },
+        {
+          "id": "wh-siee-8",
+          "unit": "学生工作办公室",
+          "person": "王堃",
+          "role": "辅导员",
+          "duties": "24级电信、通信、微电子辅导员",
+          "phones": [
+            "0631-5677644"
+          ],
+          "email": null,
+          "officeLocation": null,
+          "keywords": [
+            "24级",
+            "电信",
+            "微电子"
+          ]
+        },
+        {
+          "id": "wh-siee-9",
+          "unit": "学生工作办公室",
+          "person": "唐国梁",
+          "role": "辅导员",
+          "duties": "23级测控辅导员",
+          "phones": [
+            "0631-5677644"
+          ],
+          "email": null,
+          "officeLocation": null,
+          "keywords": [
+            "测控"
+          ]
+        },
+        {
+          "id": "wh-siee-10",
+          "unit": "学院办公室",
+          "person": null,
+          "role": null,
+          "duties": "信息科学与工程学院综合办公电话",
+          "phones": [
+            "0631-5677209",
+            "0631-5677192"
+          ],
+          "email": null,
+          "officeLocation": null,
+          "keywords": [
+            "信息学院",
+            "院办"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "wh-fac-snaoe",
+      "name": "海洋工程学院",
+      "shortName": "海工学院",
+      "category": "faculties",
+      "summary": "威海校区海洋工程学院学工队伍及辅导员联系方式（研学楼北 306 / 323）。",
+      "officeLocation": "研学楼北 306 / 323",
+      "mainPhone": "0631-5687931",
+      "email": null,
+      "sourceURL": "https://snaoe.hitwh.edu.cn/76/list.htm",
+      "accessNote": null,
+      "keywords": [
+        "海洋工程学院",
+        "海工",
+        "船舶",
+        "机械"
+      ],
+      "entries": [
+        {
+          "id": "wh-snaoe-1",
+          "unit": "学生工作办公室",
+          "person": "赵瑞希",
+          "role": "党委副书记",
+          "duties": "学院整体学生工作",
+          "phones": [
+            "0631-5687935"
+          ],
+          "email": null,
+          "officeLocation": "研学楼北306",
+          "keywords": [
+            "海工",
+            "学工"
+          ]
+        },
+        {
+          "id": "wh-snaoe-2",
+          "unit": "学生工作办公室",
+          "person": "王如晨",
+          "role": "团委书记",
+          "duties": "团委书记、科技创新",
+          "phones": [
+            "0631-5687931"
+          ],
+          "email": null,
+          "officeLocation": "研学楼北323",
+          "keywords": [
+            "团委",
+            "科创"
+          ]
+        },
+        {
+          "id": "wh-snaoe-3",
+          "unit": "学生工作办公室",
+          "person": "耿楚惠",
+          "role": "学工办主任",
+          "duties": "学工办主任、学生日常事务管理统筹",
+          "phones": [
+            "0631-5687039"
+          ],
+          "email": null,
+          "officeLocation": "研学楼北323",
+          "keywords": [
+            "学工办"
+          ]
+        },
+        {
+          "id": "wh-snaoe-4",
+          "unit": "学生工作办公室",
+          "person": "王宇彤",
+          "role": "团委副书记",
+          "duties": "团委副书记、文体活动与留学中心",
+          "phones": [
+            "0631-5687039"
+          ],
+          "email": null,
+          "officeLocation": "研学楼北323",
+          "keywords": [
+            "留学",
+            "文体"
+          ]
+        },
+        {
+          "id": "wh-snaoe-5",
+          "unit": "学生工作办公室",
+          "person": "崔莉",
+          "role": "团委副书记",
+          "duties": "团委副书记、新媒体宣传工作",
+          "phones": [
+            "0631-5687931"
+          ],
+          "email": null,
+          "officeLocation": "研学楼北323",
+          "keywords": [
+            "宣传"
+          ]
+        },
+        {
+          "id": "wh-snaoe-6",
+          "unit": "学生工作办公室",
+          "person": "冯芳玉",
+          "role": "辅导员",
+          "duties": "研究生辅导员、协助书院工作",
+          "phones": [
+            "0631-5687931"
+          ],
+          "email": null,
+          "officeLocation": "研学楼北323",
+          "keywords": [
+            "研究生",
+            "书院"
+          ]
+        },
+        {
+          "id": "wh-snaoe-7",
+          "unit": "学生工作办公室",
+          "person": "刘薇",
+          "role": "辅导员",
+          "duties": "协助负责教育管理工作",
+          "phones": [
+            "0631-5687895"
+          ],
+          "email": null,
+          "officeLocation": "研学楼北323",
+          "keywords": [
+            "教育管理"
+          ]
+        },
+        {
+          "id": "wh-snaoe-8",
+          "unit": "学生工作办公室",
+          "person": "戴希明",
+          "role": "辅导员",
+          "duties": "学生辅导员",
+          "phones": [
+            "0631-5687910"
+          ],
+          "email": null,
+          "officeLocation": "研学楼北323",
+          "keywords": [
+            "辅导员"
+          ]
+        },
+        {
+          "id": "wh-snaoe-9",
+          "unit": "学生工作办公室",
+          "person": "王军凯",
+          "role": "辅导员",
+          "duties": "学生辅导员",
+          "phones": [
+            "0631-5687910"
+          ],
+          "email": null,
+          "officeLocation": "研学楼北323",
+          "keywords": [
+            "辅导员"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "wh-fac-marine",
+      "name": "海洋科学与技术学院",
+      "shortName": "海科学院",
+      "category": "faculties",
+      "summary": "威海校区海洋科学与技术学院办公指南、各系及学工队伍联系方式（主楼 H 楼 256 / 264）。",
+      "officeLocation": "主楼 H256 / H264B",
+      "mainPhone": "0631-5687230",
+      "email": null,
+      "sourceURL": "https://marine.hitwh.edu.cn/1470/list.htm",
+      "accessNote": null,
+      "keywords": [
+        "海洋科学与技术学院",
+        "海科",
+        "环境",
+        "生物",
+        "化学"
+      ],
+      "entries": [
+        {
+          "id": "wh-mar-1",
+          "unit": "学院办公室",
+          "person": "孙杉杉",
+          "role": "院办负责人",
+          "duties": "学院办公室日常综合事务",
+          "phones": [
+            "0631-5687230"
+          ],
+          "email": null,
+          "officeLocation": "H264B",
+          "keywords": [
+            "海科",
+            "院办"
+          ]
+        },
+        {
+          "id": "wh-mar-2",
+          "unit": "学生工作办公室",
+          "person": "曹竞",
+          "role": "党委副书记",
+          "duties": "负责全面学院学生工作、博士生管理",
+          "phones": [
+            "0631-5687490"
+          ],
+          "email": "whhithy@126.com",
+          "officeLocation": "H256A",
+          "keywords": [
+            "海科",
+            "学工",
+            "博士"
+          ]
+        },
+        {
+          "id": "wh-mar-3",
+          "unit": "学生工作办公室",
+          "person": "王晓冰",
+          "role": "学工办主任",
+          "duties": "学工办主任，负责学工办工作、2022级本科生和硕士生管理",
+          "phones": [
+            "0631-5687522"
+          ],
+          "email": "wangxiaobinghit@163.com",
+          "officeLocation": "H256B",
+          "keywords": [
+            "22级本科",
+            "硕士"
+          ]
+        },
+        {
+          "id": "wh-mar-4",
+          "unit": "学生工作办公室",
+          "person": "谢洪波",
+          "role": "团委书记",
+          "duties": "学院团委书记，负责共青团及2023级、2024级本科生管理",
+          "phones": [
+            "0631-5687522"
+          ],
+          "email": "Hy_xiehongbo@163.com",
+          "officeLocation": "H256B",
+          "keywords": [
+            "团委",
+            "23级本科",
+            "24级本科"
+          ]
+        },
+        {
+          "id": "wh-mar-5",
+          "unit": "学生工作办公室",
+          "person": "宋明明",
+          "role": "辅导员",
+          "duties": "负责学院硕士研究生管理",
+          "phones": [
+            "0631-5687522"
+          ],
+          "email": "1109275448@qq.com",
+          "officeLocation": "H256B",
+          "keywords": [
+            "硕士辅导员"
+          ]
+        },
+        {
+          "id": "wh-mar-6",
+          "unit": "教学系与中心",
+          "person": "王凯",
+          "role": "系负责人",
+          "duties": "环境工程系负责人",
+          "phones": [],
+          "email": "wangkai79@hit.edu.cn",
+          "officeLocation": "H263",
+          "keywords": [
+            "环境工程"
+          ]
+        },
+        {
+          "id": "wh-mar-7",
+          "unit": "教学系与中心",
+          "person": "赵燕",
+          "role": "系负责人",
+          "duties": "生物工程系负责人",
+          "phones": [],
+          "email": "zhaoyan@hitwh.edu.cn",
+          "officeLocation": "H265",
+          "keywords": [
+            "生物工程"
+          ]
+        },
+        {
+          "id": "wh-mar-8",
+          "unit": "教学系与中心",
+          "person": "吴彦超",
+          "role": "系负责人",
+          "duties": "应用化学系负责人",
+          "phones": [],
+          "email": "yanchaowu@hit.edu.cn",
+          "officeLocation": "H255",
+          "keywords": [
+            "应用化学"
+          ]
+        },
+        {
+          "id": "wh-mar-9",
+          "unit": "教学系与中心",
+          "person": "于元春",
+          "role": "实验中心",
+          "duties": "实验中心办公室负责人",
+          "phones": [
+            "0631-5679546"
+          ],
+          "email": null,
+          "officeLocation": "H101",
+          "keywords": [
+            "实验中心"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "wh-fac-sem",
+      "name": "经济管理学院",
+      "shortName": "经管学院",
+      "category": "faculties",
+      "summary": "威海校区经济管理学院学工队伍与辅导员直拨电话。",
+      "officeLocation": null,
+      "mainPhone": "0631-5680960",
+      "email": null,
+      "sourceURL": "https://sem.hitwh.edu.cn/xgdw/list.htm",
+      "accessNote": null,
+      "keywords": [
+        "经济管理学院",
+        "经管学院"
+      ],
+      "entries": [
+        {
+          "id": "wh-sem-1",
+          "unit": "学生工作办公室",
+          "person": "邓平平",
+          "role": "党委副书记",
+          "duties": "学院党委副书记、硕博辅导员",
+          "phones": [
+            "0631-5686469"
+          ],
+          "email": null,
+          "officeLocation": null,
+          "keywords": [
+            "经管",
+            "硕博辅导员"
+          ]
+        },
+        {
+          "id": "wh-sem-2",
+          "unit": "学生工作办公室",
+          "person": "韩茹",
+          "role": "团委书记",
+          "duties": "团委书记、23级辅导员",
+          "phones": [
+            "0631-5687139"
+          ],
+          "email": null,
+          "officeLocation": null,
+          "keywords": [
+            "经管",
+            "23级"
+          ]
+        },
+        {
+          "id": "wh-sem-3",
+          "unit": "学生工作办公室",
+          "person": "梁阳杨",
+          "role": "学工办主任",
+          "duties": "学工办主任、22级与25级辅导员",
+          "phones": [
+            "0631-5680960"
+          ],
+          "email": null,
+          "officeLocation": null,
+          "keywords": [
+            "经管",
+            "22级",
+            "25级"
+          ]
+        },
+        {
+          "id": "wh-sem-4",
+          "unit": "学生工作办公室",
+          "person": "王瑞林",
+          "role": "团委副书记",
+          "duties": "团委副书记、24级辅导员",
+          "phones": [
+            "0631-5687139"
+          ],
+          "email": null,
+          "officeLocation": null,
+          "keywords": [
+            "经管",
+            "24级"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "wh-fac-others",
+      "name": "汽车 / 材料 / 新能源 / 理学 / 语院",
+      "shortName": "其他学院",
+      "category": "faculties",
+      "summary": "汽车工程学院、材料科学与工程学院、新能源学院、理学院与语言文学学院院办/学工办常用电话。",
+      "officeLocation": null,
+      "mainPhone": "0631-5687021",
+      "email": null,
+      "sourceURL": "https://www.hitwh.edu.cn/yxsz/list.htm",
+      "accessNote": null,
+      "keywords": [
+        "汽车",
+        "材料",
+        "新能源",
+        "理学院",
+        "语言文学学院"
+      ],
+      "entries": [
+        {
+          "id": "wh-oth-1",
+          "unit": "汽车工程学院",
+          "person": null,
+          "role": null,
+          "duties": "汽车学院院办（南205）与学工办（南208）",
+          "phones": [
+            "0631-5687021",
+            "0631-5687025"
+          ],
+          "email": null,
+          "officeLocation": "研究院1号楼南205/208",
+          "keywords": [
+            "汽车工程学院",
+            "车辆"
+          ]
+        },
+        {
+          "id": "wh-oth-2",
+          "unit": "新能源学院",
+          "person": null,
+          "role": null,
+          "duties": "新能源学院综合办公与学工咨询",
+          "phones": [
+            "0631-5687068",
+            "0631-5687082"
+          ],
+          "email": null,
+          "officeLocation": "H356",
+          "keywords": [
+            "新能源学院"
+          ]
+        },
+        {
+          "id": "wh-oth-3",
+          "unit": "材料科学与工程学院",
+          "person": null,
+          "role": null,
+          "duties": "材料学院综合办公咨询",
+          "phones": [
+            "0631-5687209"
+          ],
+          "email": null,
+          "officeLocation": null,
+          "keywords": [
+            "材料学院"
+          ]
+        },
+        {
+          "id": "wh-oth-4",
+          "unit": "理学院",
+          "person": null,
+          "role": null,
+          "duties": "理学院综合办公咨询",
+          "phones": [
+            "0631-5687035"
+          ],
+          "email": null,
+          "officeLocation": null,
+          "keywords": [
+            "理学院",
+            "数学",
+            "物理"
+          ]
+        },
+        {
+          "id": "wh-oth-5",
+          "unit": "语言文学学院",
+          "person": null,
+          "role": null,
+          "duties": "学院行政办（5687038）、学工办（5687540）及大英教研部",
+          "phones": [
+            "0631-5687038",
+            "0631-5687540",
+            "0631-5687039"
+          ],
+          "email": null,
+          "officeLocation": null,
+          "keywords": [
+            "语言文学学院",
+            "外语",
+            "英语",
+            "韩语"
+          ]
+        }
+      ]
+    }
+  ]
+}

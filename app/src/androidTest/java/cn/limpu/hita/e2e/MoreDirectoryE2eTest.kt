@@ -96,6 +96,7 @@ class MoreDirectoryE2eTest {
         row(R.string.navi_course_lookup_sub)
         row(R.string.navi_course_submit_pr_sub)
         row(R.string.navi_useful_links_sub)
+        row(R.string.campus_contacts_title)
         backFromDirectory()
 
         row(R.string.more_dir_settings).click()

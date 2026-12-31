@@ -12,8 +12,11 @@ import android.text.method.LinkMovementMethod
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import android.widget.Button
+import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.RadioButton
 import android.widget.RadioGroup
 import android.widget.TextView
@@ -97,11 +100,15 @@ import androidx.compose.ui.semantics.semantics
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.fragment.app.viewModels
+import androidx.lifecycle.lifecycleScope
 import androidx.compose.ui.text.input.TextFieldValue
 import cn.limpu.hita.agent.attachment.normalizeChatAttachmentName
 import cn.limpu.hita.BuildConfig
 import cn.limpu.hita.R
 import cn.limpu.hita.agent.core.AgentProvider
+import cn.limpu.hita.agent.llm.LlmClient
+import cn.limpu.hita.agent.llm.LlmUserFacingException
+import cn.limpu.hita.agent.llm.OpenAiEndpoint
 import cn.limpu.hita.agent.timetable.TimetableAgentInput
 import cn.limpu.hita.agent.timetable.TimetableAgentOutput
 import cn.limpu.hita.agent.tools.SearchExternalResourceTool
@@ -130,7 +137,9 @@ import io.noties.markwon.ext.tables.TablePlugin
 import io.noties.markwon.ext.tasklist.TaskListPlugin
 import io.noties.markwon.linkify.LinkifyPlugin
 import javax.inject.Inject
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @AndroidEntryPoint
@@ -200,74 +209,276 @@ class AgentChatFragment : androidx.fragment.app.Fragment() {
 
         val container = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(padding, padding / 2, padding, 0)
+            setPadding(padding, padding / 2, padding, padding / 2)
         }
+        val scrollView = ScrollView(ctx).apply { addView(container) }
 
         container.addView(TextView(ctx).apply {
-            text = if (hasBuiltInKey) {
-                "AI 将由应用端直连模型服务；自定义 Key 只保存在本机。"
-            } else {
-                "此版本未配置内置 Key。请填写自定义 DeepSeek Key；它只保存在本机。"
-            }
-            textSize = 13f
+            text = ctx.getString(
+                if (hasBuiltInKey) R.string.ai_settings_intro_builtin else R.string.ai_settings_intro_no_builtin,
+            )
+            textSize = 14f
+        })
+        container.addView(TextView(ctx).apply {
+            text = ctx.getString(
+                if (repo.isEncryptedStorageAvailable()) {
+                    R.string.ai_settings_encrypted_on
+                } else {
+                    R.string.ai_settings_key_encrypted_off
+                },
+            )
+            textSize = 14f
+            setPadding(0, padding / 4, 0, padding / 4)
         })
 
         val builtInId = View.generateViewId()
-        val customId = View.generateViewId()
+        val customDsId = View.generateViewId()
+        val customOpenAiId = View.generateViewId()
+        val initialChecked = when {
+            settings.chatProvider == AiChatProvider.CUSTOM_OPENAI -> customOpenAiId
+            settings.chatProvider == AiChatProvider.CUSTOM_DEEPSEEK || !hasBuiltInKey -> customDsId
+            else -> builtInId
+        }
         val providerGroup = RadioGroup(ctx).apply {
             orientation = RadioGroup.VERTICAL
             addView(RadioButton(ctx).apply {
                 id = builtInId
-                text = if (hasBuiltInKey) "内置 DeepSeek" else "内置 DeepSeek（当前不可用）"
+                text = ctx.getString(
+                    if (hasBuiltInKey) R.string.ai_provider_builtin_deepseek
+                    else R.string.ai_provider_builtin_deepseek_unavailable,
+                )
                 isEnabled = hasBuiltInKey
             })
             addView(RadioButton(ctx).apply {
-                id = customId
-                text = "自定义 DeepSeek Key"
+                id = customDsId
+                text = ctx.getString(R.string.ai_provider_custom_deepseek)
             })
-            check(
-                when {
-                    !hasBuiltInKey -> customId
-                    settings.chatProvider == AiChatProvider.CUSTOM_DEEPSEEK -> customId
-                    else -> builtInId
-                }
-            )
+            addView(RadioButton(ctx).apply {
+                id = customOpenAiId
+                text = ctx.getString(R.string.ai_provider_custom_openai)
+            })
+            check(initialChecked)
         }
         container.addView(providerGroup)
 
         val deepSeekInput = settingsEditText(
             initialValue = settings.customDeepSeekApiKey,
-            hint = "自定义 DeepSeek API Key（sk-...）",
+            hint = "DeepSeek API Key（sk-...）",
             isSecret = true,
-        )
+        ).apply {
+            contentDescription = ctx.getString(R.string.ai_provider_custom_deepseek)
+        }
         container.addView(deepSeekInput)
 
+        // ── 自定义 OpenAI 兼容接口配置区 ──
+        val openAiSection = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, padding / 3, 0, 0)
+        }
+        openAiSection.addView(TextView(ctx).apply {
+            text = ctx.getString(R.string.ai_openai_base_url_format_tip)
+            textSize = 14f
+            setPadding(0, 0, 0, padding / 4)
+        })
+
+        fun addFieldLabel(labelRes: Int): TextView = TextView(ctx).apply {
+            val label = ctx.getString(labelRes)
+            text = label
+            textSize = 14f
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+            setPadding(0, padding / 4, 0, 0)
+        }.also { openAiSection.addView(it) }
+
+        addFieldLabel(R.string.ai_openai_label_base_url)
+        val openAiBaseUrlInput = settingsEditText(
+            initialValue = settings.customOpenAiBaseUrl,
+            hint = ctx.getString(R.string.ai_openai_base_url_hint),
+            isSecret = false,
+        ).apply {
+            contentDescription = ctx.getString(R.string.ai_openai_label_base_url)
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+        }
+        openAiSection.addView(openAiBaseUrlInput)
+
+        addFieldLabel(R.string.ai_openai_label_api_key)
+        val openAiApiKeyInput = settingsEditText(
+            initialValue = settings.customOpenAiApiKey,
+            hint = ctx.getString(R.string.ai_openai_api_key_hint),
+            isSecret = true,
+        ).apply {
+            contentDescription = ctx.getString(R.string.ai_openai_label_api_key)
+        }
+        openAiSection.addView(openAiApiKeyInput)
+
+        val showKeyCheck = CheckBox(ctx).apply {
+            text = ctx.getString(R.string.ai_openai_show_key)
+            textSize = 14f
+            setOnCheckedChangeListener { _, checked ->
+                val cursor = openAiApiKeyInput.selectionStart
+                openAiApiKeyInput.inputType = if (checked) {
+                    InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+                } else {
+                    InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+                }
+                val len = openAiApiKeyInput.text?.length ?: 0
+                openAiApiKeyInput.setSelection(if (cursor >= 0) cursor.coerceAtMost(len) else len)
+            }
+        }
+        openAiSection.addView(showKeyCheck)
+
+        addFieldLabel(R.string.ai_openai_label_model)
+        val openAiModelInput = settingsEditText(
+            initialValue = settings.customOpenAiModel,
+            hint = ctx.getString(R.string.ai_openai_model_hint),
+            isSecret = false,
+        ).apply {
+            contentDescription = ctx.getString(R.string.ai_openai_label_model)
+        }
+        openAiSection.addView(openAiModelInput)
+
+        val testButton = Button(ctx).apply {
+            text = ctx.getString(R.string.ai_openai_test_connection)
+        }
+        openAiSection.addView(testButton)
+        val testStatusView = TextView(ctx).apply {
+            textSize = 14f
+            setPadding(0, padding / 6, 0, padding / 6)
+        }
+        openAiSection.addView(testStatusView)
+        container.addView(openAiSection)
+
+        val zhipuLabel = TextView(ctx).apply {
+            text = ctx.getString(R.string.ai_settings_zhipu_label)
+            textSize = 14f
+            setPadding(0, padding / 2, 0, 0)
+        }
+        container.addView(zhipuLabel)
         val zhipuInput = settingsEditText(
             initialValue = settings.customZhipuApiKey,
-            hint = "自定义智谱 API Key（附件识别，可留空）",
+            hint = ctx.getString(R.string.ai_settings_zhipu_label),
             isSecret = true,
         )
         container.addView(zhipuInput)
 
-        AlertDialog.Builder(ctx)
-            .setTitle("AI 设置")
-            .setView(container)
-            .setNegativeButton("取消", null)
-            .setPositiveButton("保存") { _, _ ->
-                val provider = when (providerGroup.checkedRadioButtonId) {
-                    customId -> AiChatProvider.CUSTOM_DEEPSEEK
-                    else -> AiChatProvider.BUILTIN_DEEPSEEK
+        fun selectedProvider(): AiChatProvider = when (providerGroup.checkedRadioButtonId) {
+            customDsId -> AiChatProvider.CUSTOM_DEEPSEEK
+            customOpenAiId -> AiChatProvider.CUSTOM_OPENAI
+            else -> AiChatProvider.BUILTIN_DEEPSEEK
+        }
+
+        fun updateSectionVisibility() {
+            val p = selectedProvider()
+            deepSeekInput.visibility = if (p == AiChatProvider.CUSTOM_DEEPSEEK) View.VISIBLE else View.GONE
+            openAiSection.visibility = if (p == AiChatProvider.CUSTOM_OPENAI) View.VISIBLE else View.GONE
+        }
+        providerGroup.setOnCheckedChangeListener { _, _ -> updateSectionVisibility() }
+        updateSectionVisibility()
+
+        fun validateOpenAiInputs(): Triple<String, String, String>? {
+            val rawBase = openAiBaseUrlInput.text?.toString().orEmpty()
+            val rawKey = openAiApiKeyInput.text?.toString().orEmpty()
+            val rawModel = openAiModelInput.text?.toString().orEmpty()
+            val baseError = OpenAiEndpoint.validateBaseUrl(rawBase)
+            if (baseError != null) {
+                openAiBaseUrlInput.error = baseError
+                openAiBaseUrlInput.requestFocus()
+                return null
+            }
+            val keyError = OpenAiEndpoint.validateApiKey(rawKey)
+            if (keyError != null) {
+                openAiApiKeyInput.error = keyError
+                openAiApiKeyInput.requestFocus()
+                return null
+            }
+            val modelError = OpenAiEndpoint.validateModelName(rawModel)
+            if (modelError != null) {
+                openAiModelInput.error = modelError
+                openAiModelInput.requestFocus()
+                return null
+            }
+            val normalizedBase = OpenAiEndpoint.parse(rawBase).baseUrl
+            return Triple(normalizedBase, OpenAiEndpoint.normalizeApiKey(rawKey), rawModel.trim())
+        }
+
+        lateinit var settingsDialog: AlertDialog
+        testButton.setOnClickListener {
+            val validated = validateOpenAiInputs() ?: return@setOnClickListener
+            val baseUrl = validated.first
+            val key = validated.second
+            testButton.isEnabled = false
+            testStatusView.text = ctx.getString(R.string.ai_openai_test_running)
+            lifecycleScope.launch {
+                try {
+                    val models = withContext(Dispatchers.IO) {
+                        LlmClient.fetchOpenAiModels(baseUrl, key)
+                    }
+                    if (!settingsDialog.isShowing) return@launch
+                    if (models.isEmpty()) {
+                        testStatusView.text = ctx.getString(R.string.ai_openai_models_empty)
+                    } else {
+                        testStatusView.text = ctx.getString(R.string.ai_openai_test_ok, models.size)
+                        if (openAiModelInput.text.isNullOrBlank()) {
+                            openAiModelInput.setText(models.first())
+                        }
+                        AlertDialog.Builder(ctx)
+                            .setTitle(R.string.ai_openai_pick_model)
+                            .setItems(models.toTypedArray()) { _, which ->
+                                openAiModelInput.setText(models[which])
+                            }
+                            .setNegativeButton(R.string.cancel, null)
+                            .show()
+                    }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (e: LlmUserFacingException) {
+                    testStatusView.text = e.message ?: ctx.getString(R.string.ai_openai_test_network_failed)
+                } catch (e: Exception) {
+                    testStatusView.text = ctx.getString(R.string.ai_openai_test_network_failed)
+                } finally {
+                    testButton.isEnabled = true
+                }
+            }
+        }
+
+        settingsDialog = AlertDialog.Builder(ctx)
+            .setTitle(R.string.ai_settings_dialog_title)
+            .setView(scrollView)
+            .setNegativeButton(R.string.cancel, null)
+            .setPositiveButton(R.string.ai_settings_save_button, null)
+            .create()
+
+        settingsDialog.setOnShowListener {
+            settingsDialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val provider = selectedProvider()
+                var openAiBase = settings.customOpenAiBaseUrl
+                var openAiKey = settings.customOpenAiApiKey
+                var openAiModel = settings.customOpenAiModel
+                if (provider == AiChatProvider.CUSTOM_OPENAI) {
+                    val validated = validateOpenAiInputs() ?: return@setOnClickListener
+                    openAiBase = validated.first
+                    openAiKey = validated.second
+                    openAiModel = validated.third
                 }
                 repo.saveSettings(
                     AiSettings(
                         chatProvider = provider,
                         customDeepSeekApiKey = deepSeekInput.text?.toString().orEmpty(),
                         customZhipuApiKey = zhipuInput.text?.toString().orEmpty(),
-                    )
+                        customOpenAiBaseUrl = openAiBase,
+                        customOpenAiApiKey = openAiKey,
+                        customOpenAiModel = openAiModel,
+                    ),
                 )
-                Toast.makeText(ctx, "AI 设置已保存", Toast.LENGTH_SHORT).show()
+                Toast.makeText(
+                    ctx,
+                    if (repo.isEncryptedStorageAvailable()) R.string.ai_settings_saved
+                    else R.string.ai_settings_key_encrypted_off,
+                    Toast.LENGTH_SHORT,
+                ).show()
+                settingsDialog.dismiss()
             }
-            .show()
+        }
+        settingsDialog.show()
     }
 
     private fun settingsEditText(

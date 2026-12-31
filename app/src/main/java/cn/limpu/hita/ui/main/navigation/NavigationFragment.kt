@@ -35,6 +35,7 @@ import androidx.compose.ui.unit.sp
 import androidx.fragment.app.Fragment
 import androidx.fragment.app.viewModels
 import cn.limpu.hita.R
+import cn.limpu.hita.data.repository.EASRepository
 import cn.limpu.hita.ui.design.HitaComposeTheme
 import cn.limpu.hita.ui.design.HitaTheme
 import cn.limpu.hita.ui.design.hitaGlassCardBorder
@@ -44,6 +45,7 @@ import cn.limpu.hita.ui.design.hitaStyleCardShape
 import cn.limpu.hita.ui.design.hitaUsesMainBackdrop
 import cn.limpu.hita.utils.ActivityUtils
 import dagger.hilt.android.AndroidEntryPoint
+import javax.inject.Inject
 
 /**
  * 「更多」页：只保留课表管理与四个二级目录入口。
@@ -51,6 +53,8 @@ import dagger.hilt.android.AndroidEntryPoint
  */
 @AndroidEntryPoint
 class NavigationFragment : Fragment() {
+
+    @Inject lateinit var easRepository: EASRepository
 
     private val viewModel: NavigationViewModel by viewModels()
 
@@ -63,8 +67,11 @@ class NavigationFragment : Fragment() {
             setContent {
                 HitaComposeTheme {
                     val context = LocalContext.current
+                    val easToken by easRepository.observeEasToken()
+                        .observeAsState(easRepository.getEasToken())
                     NavigationScreen(
                         viewModel = viewModel,
+                        loggedIn = easToken.isLogin(),
                         onOpenTimetableManager = { ActivityUtils.startTimetableManager(context) },
                         onOpenDirectory = { directory ->
                             val target = when (directory) {
@@ -90,6 +97,7 @@ class NavigationFragment : Fragment() {
 @Composable
 internal fun NavigationScreen(
     viewModel: NavigationViewModel,
+    loggedIn: Boolean,
     onOpenTimetableManager: () -> Unit,
     onOpenDirectory: (MoreDirectory) -> Unit,
 ) {
@@ -123,7 +131,7 @@ internal fun NavigationScreen(
                 .height(80.dp),
         )
         NavigationGroup {
-            MoreDirectory.entries.forEach { directory ->
+            MoreVisibilityPolicy.topDirectories(loggedIn).forEach { directory ->
                 NavigationRow(
                     icon = directory.iconRes,
                     title = stringResource(directory.titleRes),

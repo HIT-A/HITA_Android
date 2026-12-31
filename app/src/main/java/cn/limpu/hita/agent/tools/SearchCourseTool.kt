@@ -48,17 +48,8 @@ class SearchCourseTool : ReActTool {
         }
     }
 
-    private fun extractKeyword(actionInput: String): String {
-        val keys = listOf("query", "keyword", "param")
-        keys.forEach { key ->
-            val regex = Regex(""""$key"\s*:\s*"([^"]+)"""")
-            val value = regex.find(actionInput)?.groupValues?.getOrNull(1)?.trim()
-            if (!value.isNullOrBlank()) {
-                return value
-            }
-        }
-        return actionInput.trim().removeSurrounding("{", "}")
-    }
+    private fun extractKeyword(actionInput: String): String =
+        ReActToolArgs.stringParam(actionInput, listOf("query", "keyword", "param"))
 
     private fun extractResults(raw: Any?): List<Map<*, *>> {
         return when (raw) {

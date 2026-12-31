@@ -15,15 +15,6 @@ class SearchTeacherTool : ReActTool {
         }
     }
 
-    private fun extractParam(actionInput: String): String {
-        val keys = listOf("name", "teacher_name", "param")
-        keys.forEach { key ->
-            val regex = Regex(""""$key"\s*:\s*"([^"]+)"""")
-            val value = regex.find(actionInput)?.groupValues?.getOrNull(1)?.trim()
-            if (!value.isNullOrBlank()) {
-                return value
-            }
-        }
-        return actionInput.trim().removeSurrounding("{", "}")
-    }
+    private fun extractParam(actionInput: String): String =
+        ReActToolArgs.stringParam(actionInput, listOf("name", "teacher_name", "param"))
 }

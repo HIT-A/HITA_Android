@@ -50,7 +50,7 @@ class LlmChatRequestRunner @Inject constructor(
         } else {
             LlmChatService.chatWithAttachment(
                 history, media.base64, media.mimeType, null, application, easRepository, provider,
-                onTrace, onResult = { result = it },
+                onTrace, onResult = { result = it }, confirmationGate = confirmationGate,
             )
         }
         currentCoroutineContext().ensureActive()

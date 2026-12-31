@@ -245,6 +245,7 @@
         <activity android:name=".ui.campus.UniversityTownLibraryActivity" />
         <activity android:name=".ui.campus.LabCenterActivity" />
         <activity android:name=".ui.campus.LabCenterLoginActivity" />
+        <activity android:name=".ui.campus.contacts.CampusContactsActivity" android:exported="false" />
         <activity android:name=".ui.profile.ProfileActivity" />
         <activity android:name=".ui.eas.exam.ExamActivity" />
         <activity android:name=".ui.about.ActivityAbout" />
