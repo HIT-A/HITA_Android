@@ -179,7 +179,7 @@
   3. **其余三模块设备测试（最终 `versionCode=2027010103` 构建上实测）**（`:component:connectedDebugAndroidTest :hitauser:connectedDebugAndroidTest :style:connectedDebugAndroidTest`）：`component` **7/7**、`hitauser` **11/11**、`style` **8/8**，全部 `failures=0, errors=0, skipped=0`，Gradle 退出码 **0**。
 - **仓库与 CI 静态检查（原始退出码与分类如实记录）**：
   - `python scripts/test_android_resources.py`：退出码 **0**（5 项 OK）。
-  - `python scripts/check_android_resources.py`：退出码 **0**（`Verified 1909 tracked files`）。
+  - `python scripts/check_android_resources.py`：退出码 **0**（提交后索引实测 `Verified 1943 tracked files`）。
   - `python scripts/check_repository.py --base-ref origin/beta`：退出码 **0**（源码构件、本地 Markdown 链接、`docs/README.md` 文档索引与分层依赖检查全部通过）；`scripts/layer_allowlist.txt` 相对 `origin/beta` **零差异**（无新增/替换例外）；根 `README.md`、`network_security_config.xml`、`analytics-catalog-v2.json` 无本次未提交改动。
   - `python scripts/test_check_repository.py`（本轮重跑）：原始退出码 **1**，`Ran 28 tests`，28 项中 **27 项通过、1 项 ERROR**——唯一失败 `test_external_symlink_source_is_rejected_without_reading_its_content` 报 `OSError: [WinError 1314] 客户端没有所需的特权`（`Path.symlink_to` 创建符号链接），是本机 Windows 未开启开发者模式/管理员 symlink 特权导致的**环境失败**，其余 27 项全部通过；不记为全部通过，留待 Linux CI 环境复核该项（符合经验库 #22 的环境限制记录规则）。
 - **真实账号只读联调（PC 真实浏览器与教务会话，非模拟器/非真机 App 自动化，无任何业务写入）**：
