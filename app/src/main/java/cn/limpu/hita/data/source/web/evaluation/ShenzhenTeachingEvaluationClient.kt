@@ -150,24 +150,26 @@ internal class ShenzhenTeachingEvaluationClient(
                 ServiceKind.APIS_DO, API_TASKS, session.user.currentSemester, pageContext, params("Finished"), session,
             )
         }
-        val merged = ShenzhenTeachingEvaluationParser.parseTasks(unfinished.await()) +
-            ShenzhenTeachingEvaluationParser.parseTasks(finished.await())
+        val merged = ShenzhenTeachingEvaluationParser.parseTasks(unfinished.await(), defaultStatusNew = 1) +
+            ShenzhenTeachingEvaluationParser.parseTasks(finished.await(), defaultStatusNew = 2)
         val dedup = LinkedHashMap<Int, EvaluationTask>()
         for (task in merged) {
             val existing = dedup[task.id]
-            if (existing == null || (task.taskStatus == 1 && existing.taskStatus != 1)) {
+            // 同一任务同时出现在两个分组时优先采用进行中分组（statusNew=1），与官方详情页一致。
+            if (existing == null || (task.statusNew == 1 && existing.statusNew != 1)) {
                 dedup[task.id] = task
             }
         }
         dedup.values.sortedWith(
             compareBy<EvaluationTask>(
+                { it.statusNew },
                 { taskRank(it.taskStatus) },
             ).thenByDescending { it.endTime }.thenByDescending { it.id },
         )
     }
 
     suspend fun fetchTaskCourses(session: SessionState, task: EvaluationTask): EvaluationTaskCoursesBundle = coroutineScope {
-        val statusNew = if (task.taskStatus == 1) 1 else 2
+        val statusNew = task.statusNew
         val pageContext = JsonObject().apply {
             addProperty("PageIndex", 1)
             addProperty("PageSize", 9999)
@@ -203,7 +205,7 @@ internal class ShenzhenTeachingEvaluationClient(
                     ),
                     task.id, 0,
                 )
-            }.getOrDefault(emptyList())
+            }
         }
         val answeredAsync = async(Dispatchers.IO) {
             runCatching {
@@ -214,31 +216,21 @@ internal class ShenzhenTeachingEvaluationClient(
                     ),
                     task.id, 2,
                 )
-            }.getOrDefault(emptyList())
+            }
         }
 
         val config = configAsync.await()
-        val pending = pendingAsync.await()
-        val answered = answeredAsync.await()
-        var courses = ShenzhenTeachingEvaluationParser.mergeCourseItems(pending, answered)
-
-        if (courses.isEmpty() && task.questionnaireId != null) {
-            val qid = task.questionnaireId
-            val headerParams = JsonObject().apply {
-                addProperty("PersonCode", session.user.userCode)
-                addProperty("QuestionnaireId", qid.toString())
-                addProperty("QId", qid.toString())
-                addProperty("QuestionnaireType", task.evaCode)
-                addProperty("TaskId", task.id)
-            }
-            val fallback = runCatching {
-                postEncrypted(
-                    ServiceKind.QUESTIONNAIRE, "FinalTaskAndQuestionnaire/GetFinalQuestionnaireHeaderAsync",
-                    task.semester, null, headerParams, session,
-                )
-            }.getOrNull()
-            courses = ShenzhenTeachingEvaluationParser.parseFallbackCourseItemsFromHeader(fallback, task, qid)
+        val pendingResult = pendingAsync.await()
+        val answeredResult = answeredAsync.await()
+        if (pendingResult.isFailure && answeredResult.isFailure) {
+            throw (pendingResult.exceptionOrNull() ?: answeredResult.exceptionOrNull()
+                ?: IllegalStateException("评教课程列表加载失败"))
         }
+        val pending = pendingResult.getOrDefault(emptyList())
+        val answered = answeredResult.getOrDefault(emptyList())
+        // 不再用问卷 Header 的 CourseList 伪造课程列表（实测只返回第一门课，会造成「只剩软构一门」假象）；
+        // 服务端真实返回空列表时如实展示空态。
+        val courses = ShenzhenTeachingEvaluationParser.mergeCourseItems(pending, answered)
 
         EvaluationTaskCoursesBundle(
             taskId = task.id,

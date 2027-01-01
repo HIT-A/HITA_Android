@@ -74,7 +74,11 @@ class InternalWebActivity : AppCompatActivity() {
             }
         }
         settings.javaScriptEnabled = true
+        // 现代 SPA（Vue/React）依赖 localStorage/sessionStorage；不开 domStorage 会导致页面初始化抛 SecurityError 或白屏假死。
+        settings.domStorageEnabled = true
+        settings.databaseEnabled = true
         settings.loadWithOverviewMode = true
+        settings.useWideViewPort = true
         settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
         if (history == null || restoreState(history) == null) loadUrl(url)
     }

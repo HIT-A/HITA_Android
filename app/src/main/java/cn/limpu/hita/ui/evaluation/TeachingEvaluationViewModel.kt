@@ -124,6 +124,7 @@ class TeachingEvaluationViewModel @Inject constructor(
             try {
                 val tasks = client().fetchTasks(session)
                 val nextSelected = _state.value?.selectedTaskId?.takeIf { sel -> tasks.any { it.id == sel } }
+                    ?: tasks.firstOrNull { it.statusNew == 1 && it.answeredCount < it.totalAnswerCount }?.id
                     ?: tasks.firstOrNull()?.id
                 update { it.copy(loadingTasks = false, tasks = tasks, selectedTaskId = nextSelected) }
                 if (nextSelected != null) loadCoursesForTask(nextSelected, force = true)
@@ -372,16 +373,17 @@ class TeachingEvaluationViewModel @Inject constructor(
             }
             return TeachingEvaluationRules.aggregateCourseStatus(statuses, course.answerStatus, isExpired)
         }
+        if (course.answerStatus == 2) return EvaluationCourseStatus.SUBMITTED
+        if (course.answerStatus == 3) return EvaluationCourseStatus.IGNORED
         if (isExpired || course.taskStatus == 3) return EvaluationCourseStatus.EXPIRED
-        return when (course.answerStatus) {
-            2 -> EvaluationCourseStatus.SUBMITTED
-            3 -> EvaluationCourseStatus.IGNORED
-            1 -> EvaluationCourseStatus.DRAFT
-            else -> EvaluationCourseStatus.PENDING
-        }
+        return if (course.answerStatus == 1) EvaluationCourseStatus.DRAFT else EvaluationCourseStatus.PENDING
     }
 
-    fun isTaskExpired(task: EvaluationTask): Boolean = task.taskStatus !in setOf(0, 1)
+    /**
+     * 麦可思 TaskStatus：1=进行中（未评完），2=已完成（评价窗口内已评完），3=已结束（过截止期）。
+     * 官方实测期末任务 TaskStatus=2 时详情接口 StatusNew 仍须传 1，任务并未过期。
+     */
+    fun isTaskExpired(task: EvaluationTask): Boolean = task.statusNew == 2 || task.taskStatus == 3
 
     private fun handleError(e: Exception, tasksLoading: Boolean) {
         if (e is TeachingEvaluationApiException && e.kind == TeachingEvaluationApiException.Kind.SESSION_EXPIRED) {

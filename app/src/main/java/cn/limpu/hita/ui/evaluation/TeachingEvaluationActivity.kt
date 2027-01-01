@@ -6,7 +6,9 @@
 package cn.limpu.hita.ui.evaluation
 
 import android.annotation.SuppressLint
+import android.content.Intent
 import android.graphics.Bitmap
+import android.net.Uri
 import android.net.http.SslError
 import android.os.Bundle
 import android.webkit.CookieManager
@@ -37,7 +39,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.selectable
@@ -98,7 +99,6 @@ import cn.limpu.hita.data.repository.EASRepository
 import cn.limpu.hita.data.source.web.evaluation.ShenzhenTeachingEvaluationClient
 import cn.limpu.hita.data.source.web.evaluation.ShenzhenTeachingEvaluationParser
 import cn.limpu.hita.data.source.web.evaluation.TeachingEvaluationRules
-import cn.limpu.hita.ui.campus.CampusLinkOpener
 import cn.limpu.hita.ui.design.HitaComposeTheme
 import cn.limpu.hita.ui.design.HitaTheme
 import cn.limpu.hita.ui.design.hitaGlassCardBorder
@@ -195,7 +195,8 @@ private fun TeachingEvaluationRoot(viewModel: TeachingEvaluationViewModel) {
             )
         }
         else -> {
-            BackHandler { viewModel.closeOpenedCourse(refreshCourses = false) }
+            // 首页不再注册空 BackHandler：此前这里拦截所有系统返回（含侧滑手势与返回键）却不执行任何动作，导致退出失效。
+            // 不拦截系统返回，默认交由 Activity.finish() 正常退出。
             EvaluationHomeScreen(
                 state = state,
                 viewModel = viewModel,
@@ -283,13 +284,7 @@ private fun EvaluationLoginScreen(
                 },
                 actions = {
                     IconButton(
-                        onClick = {
-                            CampusLinkOpener.open(
-                                context as android.app.Activity,
-                                context.getString(R.string.teaching_evaluation_title),
-                                ShenzhenTeachingEvaluationClient.DEFAULT_BASE_URL + "/index.html?v=4.9.0",
-                            )
-                        },
+                        onClick = { openEvaluationWebsiteExternally(context) },
                     ) {
                         Icon(
                             painter = painterResource(R.drawable.ic_baseline_link_24),
@@ -402,6 +397,19 @@ private fun EvaluationHomeScreen(
     val context = LocalContext.current
     var filterCompleted by rememberSaveable { mutableStateOf(false) }
     var searchText by rememberSaveable { mutableStateOf("") }
+    val selectedTaskHeader = state.tasks.firstOrNull { it.id == state.selectedTaskId }
+    val selectedTaskCoursesForTab = selectedTaskHeader?.let { state.taskCourses[it.id]?.courses }
+    // 课程加载后自动落到有内容的一侧（如期末已全部评完则直接展示已完成课程，避免停在「待评价」误以为课程丢失）；
+    // key 不含 filterCompleted，用户手动切换 tab 不会被覆盖。
+    LaunchedEffect(selectedTaskHeader?.id, selectedTaskCoursesForTab) {
+        val list = selectedTaskCoursesForTab ?: return@LaunchedEffect
+        val isExpired = selectedTaskHeader?.let { viewModel.isTaskExpired(it) } ?: false
+        val pendingCount = list.count { c ->
+            val st = viewModel.courseStatus(c, emptyList(), state.draftsByDetailId, state.ignoredDetailIds, isExpired)
+            st == EvaluationCourseStatus.PENDING || st == EvaluationCourseStatus.DRAFT
+        }
+        filterCompleted = pendingCount == 0 && list.isNotEmpty()
+    }
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -429,11 +437,7 @@ private fun EvaluationHomeScreen(
                         }
                     }
                     IconButton(
-                        onClick = {
-                            (context as? android.app.Activity)?.let {
-                                CampusLinkOpener.open(it, it.getString(R.string.teaching_evaluation_title), ShenzhenTeachingEvaluationClient.DEFAULT_BASE_URL + "/index.html?v=4.9.0")
-                            }
-                        },
+                        onClick = { openEvaluationWebsiteExternally(context) },
                     ) {
                         Icon(
                             painter = painterResource(R.drawable.ic_baseline_link_24),
@@ -456,7 +460,7 @@ private fun EvaluationHomeScreen(
                 }
             }
 
-            val selectedTask = state.tasks.firstOrNull { it.id == state.selectedTaskId }
+            val selectedTask = selectedTaskHeader
             if (state.loadingTasks && state.tasks.isEmpty()) {
                 item {
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = tokens.spacing.lg)) {
@@ -474,12 +478,21 @@ private fun EvaluationHomeScreen(
             } else {
                 if (state.tasks.size > 1) {
                     item {
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(tokens.spacing.sm)) {
-                            items(state.tasks, key = { it.id }) { task ->
+                        // 不横向滚动：自动换行平铺全部评价类型胶囊，完整显示且避免横向滚动手势劫持系统侧滑返回。
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(tokens.spacing.sm),
+                            verticalArrangement = Arrangement.spacedBy(tokens.spacing.xs),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            for (task in state.tasks) {
                                 FilterChip(
                                     selected = task.id == selectedTask.id,
                                     onClick = { viewModel.selectTask(task.id) },
-                                    label = { Text(task.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                    label = {
+                                        val typeLabel = task.evaTypeName.ifBlank { "评价任务" }
+                                        Text("$typeLabel ${task.answeredCount}/${task.totalAnswerCount}", maxLines = 1)
+                                    },
+                                    modifier = Modifier.testTag("evaluation_task_chip_${task.id}"),
                                 )
                             }
                         }
@@ -491,18 +504,25 @@ private fun EvaluationHomeScreen(
                 }
 
                 item {
+                    val isTaskExpiredForCount = viewModel.isTaskExpired(selectedTask)
+                    val coursesForCount = state.taskCourses[selectedTask.id]?.courses.orEmpty()
+                    val pendingCount = coursesForCount.count { c ->
+                        val st = viewModel.courseStatus(c, emptyList(), state.draftsByDetailId, state.ignoredDetailIds, isTaskExpiredForCount)
+                        st == EvaluationCourseStatus.PENDING || st == EvaluationCourseStatus.DRAFT
+                    }
+                    val finishedCount = (coursesForCount.size - pendingCount).coerceAtLeast(0)
                     Column {
                         Row(horizontalArrangement = Arrangement.spacedBy(tokens.spacing.sm)) {
                             FilterChip(
                                 selected = !filterCompleted,
                                 onClick = { filterCompleted = false },
-                                label = { Text(stringResource(R.string.teaching_evaluation_filter_pending)) },
+                                label = { Text("${stringResource(R.string.teaching_evaluation_filter_pending)} ($pendingCount)", maxLines = 1) },
                                 modifier = Modifier.weight(1f).testTag("evaluation_filter_pending"),
                             )
                             FilterChip(
                                 selected = filterCompleted,
                                 onClick = { filterCompleted = true },
-                                label = { Text(stringResource(R.string.teaching_evaluation_filter_completed)) },
+                                label = { Text("${stringResource(R.string.teaching_evaluation_filter_completed)} ($finishedCount)", maxLines = 1) },
                                 modifier = Modifier.weight(1f).testTag("evaluation_filter_completed"),
                             )
                         }
@@ -532,9 +552,9 @@ private fun EvaluationHomeScreen(
                     val filtered = rawCourses.orEmpty().filter { course ->
                         val st = viewModel.courseStatus(course, emptyList(), drafts, ignored, isTaskExpired)
                         val statusMatch = if (!filterCompleted) {
-                            st == EvaluationCourseStatus.PENDING || st == EvaluationCourseStatus.DRAFT || st == EvaluationCourseStatus.EXPIRED
+                            st == EvaluationCourseStatus.PENDING || st == EvaluationCourseStatus.DRAFT
                         } else {
-                            st == EvaluationCourseStatus.SUBMITTED || st == EvaluationCourseStatus.IGNORED
+                            st == EvaluationCourseStatus.SUBMITTED || st == EvaluationCourseStatus.IGNORED || st == EvaluationCourseStatus.EXPIRED
                         }
                         if (!statusMatch) return@filter false
                         val q = searchText.trim()
@@ -579,11 +599,14 @@ private fun EvaluationHomeScreen(
 private fun TaskSummaryCard(task: EvaluationTask, summary: Triple<Int, Int, Int>) {
     val tokens = HitaTheme.tokens
     val (completed, total, draftCount) = summary
-    val progress = if (total > 0) completed.toFloat() / total else 0f
+    // 服务端权威任务进度（如 7/7 个评价项）与课程明细门数（如 6 门课）分开表达，避免互相覆盖出现「7/7 满格却写 0/1」。
+    val serverTotal = task.totalAnswerCount.takeIf { it > 0 } ?: total
+    val serverDone = task.answeredCount.takeIf { serverTotal > 0 } ?: completed
+    val serverProgress = if (serverTotal > 0) serverDone.toFloat() / serverTotal else 0f
     EvaluationCard {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(task.name, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis)
-            StatusPill(TeachingEvaluationViewModel.taskStatusBadge(task), active = task.taskStatus == 1)
+            StatusPill(TeachingEvaluationViewModel.taskStatusBadge(task), active = task.taskStatus in setOf(1, 2) && task.statusNew == 1)
         }
         Text(
             listOf(task.semester, task.evaTypeName, if (task.isAnonymous) stringResource(R.string.teaching_evaluation_anonymous) else "").filter { it.isNotBlank() }.joinToString(" · "),
@@ -594,16 +617,19 @@ private fun TaskSummaryCard(task: EvaluationTask, summary: Triple<Int, Int, Int>
         Spacer(modifier = Modifier.height(tokens.spacing.md))
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
-                stringResource(R.string.teaching_evaluation_progress_label, completed, total),
+                stringResource(R.string.teaching_evaluation_progress_label, serverDone, serverTotal),
                 fontSize = 13.sp,
                 fontWeight = FontWeight.Medium,
             )
+            if (total > 0) {
+                Text(" · 共 $total 门课程", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
             if (draftCount > 0) {
                 Text(" · 草稿 $draftCount", fontSize = 12.sp, color = MaterialTheme.colorScheme.tertiary)
             }
         }
         LinearProgressIndicator(
-            progress = { progress.coerceIn(0f, 1f) },
+            progress = { serverProgress.coerceIn(0f, 1f) },
             modifier = Modifier.fillMaxWidth().padding(top = tokens.spacing.xs).height(6.dp),
         )
         if (task.endTime.isNotBlank()) {
@@ -1181,12 +1207,16 @@ private fun TagQuickPicker(
             fontWeight = FontWeight.SemiBold,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(top = 6.dp)) {
-            items(groups.size) { idx ->
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+            modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+        ) {
+            groups.forEachIndexed { idx, group ->
                 FilterChip(
                     selected = idx == safeIndex,
                     onClick = { groupIndex = idx },
-                    label = { Text(groups[idx].name, fontSize = 11.sp) },
+                    label = { Text(group.name, fontSize = 11.sp, maxLines = 1) },
                 )
             }
         }
@@ -1210,5 +1240,18 @@ private fun TagQuickPicker(
             }
         }
         tagError?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 11.sp, modifier = Modifier.padding(top = 4.dp)) }
+    }
+}
+
+/**
+ * 网页版交系统外部浏览器通过 CAS SSO 直达地址打开：
+ * 内嵌无会话 WebView 直接打开裸 index.html 会停在登录壳且麦可思 SPA 强依赖 localStorage 容易卡死，
+ * 外部浏览器具备完整 Cookie/localStorage 且可直接复用 CAS 会话完成网页版登录。
+ */
+private fun openEvaluationWebsiteExternally(context: android.content.Context) {
+    runCatching {
+        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(ShenzhenTeachingEvaluationClient.CAS_LOGIN_URL)))
+    }.onFailure {
+        Toast.makeText(context, R.string.campus_open_browser_failed, Toast.LENGTH_SHORT).show()
     }
 }

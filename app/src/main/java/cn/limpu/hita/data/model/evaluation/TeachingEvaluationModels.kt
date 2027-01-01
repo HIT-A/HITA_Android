@@ -28,6 +28,8 @@ data class EvaluationTask(
     val isCanModify: Boolean,
     val questionnaireId: Int?,
     val ownerName: String,
+    /** 官方详情接口 StatusNew：1=进行中分组任务，2=已结束分组任务（不能用 taskStatus 推断，已完成未截止的任务属于 1）。 */
+    val statusNew: Int = 1,
 )
 
 data class EvaluationTaskConfig(

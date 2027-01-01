@@ -330,13 +330,11 @@ internal object TeachingEvaluationRules {
         ignoredDetailIds: Set<Int>,
         draft: EvaluationAnswerDraft?,
     ): EvaluationCourseStatus {
-        if (isExpired) return EvaluationCourseStatus.EXPIRED
+        // 已完成/已忽略是既成事实，即使任务已结束也不能回退成「已结束」掩盖已评结果。
         if (detailId in ignoredDetailIds || remoteAnswerStatus == 3) return EvaluationCourseStatus.IGNORED
-        if (draft != null) {
-            if (draft.isSubmitted) return EvaluationCourseStatus.SUBMITTED
-            if (draft.hasAnyInput) return EvaluationCourseStatus.DRAFT
-        }
-        if (remoteAnswerStatus == 2) return EvaluationCourseStatus.SUBMITTED
+        if (draft?.isSubmitted == true || remoteAnswerStatus == 2) return EvaluationCourseStatus.SUBMITTED
+        if (isExpired) return EvaluationCourseStatus.EXPIRED
+        if (draft != null && draft.hasAnyInput) return EvaluationCourseStatus.DRAFT
         return EvaluationCourseStatus.PENDING
     }
 
@@ -345,23 +343,29 @@ internal object TeachingEvaluationRules {
         fallbackRemoteStatus: Int,
         isExpired: Boolean,
     ): EvaluationCourseStatus {
-        if (isExpired) return EvaluationCourseStatus.EXPIRED
         if (teacherStatuses.isNotEmpty()) {
             if (teacherStatuses.all { it == EvaluationCourseStatus.SUBMITTED || it == EvaluationCourseStatus.IGNORED }) {
                 return if (EvaluationCourseStatus.SUBMITTED in teacherStatuses) {
                     EvaluationCourseStatus.SUBMITTED
                 } else EvaluationCourseStatus.IGNORED
             }
+            if (teacherStatuses.all { it == EvaluationCourseStatus.IGNORED || it == EvaluationCourseStatus.EXPIRED } &&
+                EvaluationCourseStatus.IGNORED in teacherStatuses
+            ) {
+                return EvaluationCourseStatus.IGNORED
+            }
+            if (isExpired) return EvaluationCourseStatus.EXPIRED
             if (EvaluationCourseStatus.DRAFT in teacherStatuses || EvaluationCourseStatus.SUBMITTED in teacherStatuses) {
                 return EvaluationCourseStatus.DRAFT
             }
             return EvaluationCourseStatus.PENDING
         }
-        return when (fallbackRemoteStatus) {
-            2 -> EvaluationCourseStatus.SUBMITTED
-            3 -> EvaluationCourseStatus.IGNORED
-            else -> EvaluationCourseStatus.PENDING
+        when (fallbackRemoteStatus) {
+            2 -> return EvaluationCourseStatus.SUBMITTED
+            3 -> return EvaluationCourseStatus.IGNORED
         }
+        if (isExpired) return EvaluationCourseStatus.EXPIRED
+        return EvaluationCourseStatus.PENDING
     }
 
     fun categoryLabel(questionnaireName: String): String = when {

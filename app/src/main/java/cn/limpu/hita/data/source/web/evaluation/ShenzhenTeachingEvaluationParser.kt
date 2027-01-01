@@ -69,7 +69,7 @@ internal object ShenzhenTeachingEvaluationParser {
         return additionalObj.optBool("ShowIgnoreOnFinal")
     }
 
-    fun parseTasks(value: JsonElement?): List<EvaluationTask> {
+    fun parseTasks(value: JsonElement?, defaultStatusNew: Int = 1): List<EvaluationTask> {
         val obj = value?.objOrNull() ?: return emptyList()
         return obj.arr("Items").mapNotNull { el ->
             val row = el.objOrNull() ?: return@mapNotNull null
@@ -90,6 +90,7 @@ internal object ShenzhenTeachingEvaluationParser {
                 isCanModify = row.bool("IsCanModify") ?: false,
                 questionnaireId = row.int("QuestionnaireId"),
                 ownerName = row.str("OwnerName"),
+                statusNew = defaultStatusNew,
             )
         }
     }

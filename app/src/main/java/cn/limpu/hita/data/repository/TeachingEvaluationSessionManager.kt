@@ -10,7 +10,7 @@ import javax.inject.Singleton
  */
 @Singleton
 class TeachingEvaluationSessionManager @Inject constructor() {
-    internal val client: ShenzhenTeachingEvaluationClient = ShenzhenTeachingEvaluationClient()
+    internal var client: ShenzhenTeachingEvaluationClient = ShenzhenTeachingEvaluationClient()
 
     @Volatile
     private var entry: Pair<String, ShenzhenTeachingEvaluationClient.SessionState>? = null
