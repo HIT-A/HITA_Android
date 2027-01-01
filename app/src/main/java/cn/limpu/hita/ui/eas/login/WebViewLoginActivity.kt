@@ -136,7 +136,7 @@ class WebViewLoginActivity : AppCompatActivity() {
             const val SHENZHEN_DIRECT_BASE = "https://jw.hitsz.edu.cn"
             const val SHENZHEN_LOGIN = "$SHENZHEN_PROXY_BASE/"
             const val SHENZHEN_JWTS = "$SHENZHEN_PROXY_BASE/authentication/main"
-            const val SHENZHEN_DIRECT_JWTS = "$SHENZHEN_DIRECT_BASE/authentication/main"
+            const val SHENZHEN_DIRECT_CAS = "$SHENZHEN_DIRECT_BASE/cas"
             val SHENZHEN_PROBE_URLS = WebLoginSuccessPolicy.shenzhenCookieProbeUrls(
                 proxyBaseUrl = SHENZHEN_PROXY_BASE,
                 directBaseUrl = SHENZHEN_DIRECT_BASE
@@ -355,7 +355,7 @@ class WebViewLoginActivity : AppCompatActivity() {
                 webView.loadUrl(config.loginUrl)
             }
         } else if (config.campus == EASToken.Campus.SHENZHEN) {
-            // 深圳：先确认内置 aTrust 通道，再决定直连还是既有代理域入口。
+            // 深圳：内置 aTrust 隧道就绪或直连入口公网可达时优先直连，否则回退原网页代理入口。
             lifecycleScope.launch { loadShenzhenEntry() }
         } else {
             LogUtils.d( "load login url=${config.loginUrl} campus=${config.campus}")
@@ -369,16 +369,20 @@ class WebViewLoginActivity : AppCompatActivity() {
      *
      * - 返回 true：走直连 `https://jw.hitsz.edu.cn`，登录入口、cookie 探测与成功判定一起切换，
      *   并跳过 aTrust 门户的 forceWeb 与自动推进；
-     * - 返回 false（未启用/不可用/超时/未连接）：保持既有 aTrust 代理域链路，行为不变。
+     * - 内置 aTrust 隧道未就绪时：直接探测直连 `jw.hitsz.edu.cn/cas`；校外代理域已被 aTrust 接管
+     *   且回源持续 502，只要直连网络可达就不再回退代理，仅直连不可达时才用原代理入口兜底。
      *
      * 交互登录与静默续期都经过这里，因此两条路径共用同一条分支。
      */
     private suspend fun loadShenzhenEntry() {
         val generation = shenzhenAutoAdvanceGeneration
-        val direct = ShenzhenATrustGate.ensureReady(applicationContext)
+        val tunnelReady = ShenzhenATrustGate.ensureReady(applicationContext)
+        val direct = tunnelReady || runCatching {
+            HttpCampusReachabilityProbe().isReachable(CampusUrls.SHENZHEN_DIRECT_CAS)
+        }.getOrDefault(false)
         if (finished || generation != shenzhenAutoAdvanceGeneration) return
+        shenzhenDirectMode = direct
         if (direct) {
-            shenzhenDirectMode = true
             config = configFor(config.campus, weihaiEntry)
         }
         LogUtils.d(
@@ -450,10 +454,11 @@ class WebViewLoginActivity : AppCompatActivity() {
                 // Enter the authenticated application directly. If Trust/CAS is still
                 // remembered this completes without showing the proxy landing page; if
                 // authentication is required the proxy redirects to the normal flow.
-                // 入口由通道决定，回跳后的票据按实际落点隔离。
-                loginUrl = if (shenzhenDirectMode) CampusUrls.SHENZHEN_DIRECT_JWTS
+                // 直连入口从 /cas 发起：未登录 302 到 CAS，有 CASTGC 时静默发票据；
+                // 避免未登录 /authentication/main 落到 401 的 /authentication/require。票据按实际落点隔离。
+                loginUrl = if (shenzhenDirectMode) CampusUrls.SHENZHEN_DIRECT_CAS
                     else CampusUrls.SHENZHEN_JWTS,
-                jwtsUrl = if (shenzhenDirectMode) CampusUrls.SHENZHEN_DIRECT_JWTS
+                jwtsUrl = if (shenzhenDirectMode) CampusUrls.SHENZHEN_DIRECT_CAS
                     else CampusUrls.SHENZHEN_JWTS,
                 cookieProbeUrls = CampusUrls.SHENZHEN_PROBE_URLS
             )
@@ -756,6 +761,14 @@ class WebViewLoginActivity : AppCompatActivity() {
                     if (applyShenzhenForceWebMode(view, url)) {
                         return
                     }
+                    val upgradedShenzhenUrl = if (config.campus == EASToken.Campus.SHENZHEN) {
+                        WebLoginSuccessPolicy.shenzhenDirectHttpsUpgrade(url)
+                    } else null
+                    if (upgradedShenzhenUrl != null) {
+                        // jw 直连 canonical 外链是 http；归一到 https 再交给落点判定与过期会话检测。
+                        shenzhenBrowser?.loadEntry(upgradedShenzhenUrl) ?: view.loadUrl(upgradedShenzhenUrl)
+                        return
+                    }
                     if (redirectExpiredShenzhenSession(view, url)) {
                         return
                     }
@@ -895,7 +908,7 @@ class WebViewLoginActivity : AppCompatActivity() {
                     if (view != null && !finished && shenzhenDirectMode && request != null &&
                         WebLoginSuccessPolicy.canRetryShenzhenEntryViaPortal(
                             request.isForMainFrame, request.method, request.url.toString(),
-                            CampusUrls.SHENZHEN_DIRECT_JWTS, error?.errorCode,
+                            CampusUrls.SHENZHEN_DIRECT_CAS, error?.errorCode,
                         )
                     ) {
                         // SDK 的认证状态可能先于实际资源可达；仅重开原有网页入口。
@@ -2475,8 +2488,11 @@ class WebViewLoginActivity : AppCompatActivity() {
             "https://jwts.hitwh.edu.cn",
         )
         // 深圳统一身份认证 CAS：三校区都要能捕获用户手动输入的账号密码，
-        // 否则深圳 Web 会话一旦过期就只能每次重输。
-        EASToken.Campus.SHENZHEN -> setOf("https://ids-hit-edu-cn-s.hitsz.edu.cn")
+        // 否则深圳 Web 会话一旦过期就只能每次重输。直连走 ids.hit.edu.cn，代理走 ids-hit-edu-cn-s。
+        EASToken.Campus.SHENZHEN -> setOf(
+            "https://ids-hit-edu-cn-s.hitsz.edu.cn",
+            "https://ids.hit.edu.cn",
+        )
     }
 
     private fun installCredentialBridge() {
@@ -2518,8 +2534,9 @@ class WebViewLoginActivity : AppCompatActivity() {
         fun isCurrentPage() = !finished && (!shenzhen || view.url == url) &&
             credentialPageState.isCurrent(page, config.campus, view.url.orEmpty())
         if (!isCurrentPage()) return
-        // 深圳的登录页和验证码可能共用一个 URL，免登录选项交给用户。
-        if (!shenzhen && isCasLoginPage(url)) {
+        // CASTGC 只有勾选「免登录」才是持久 cookie，否则进程重启即失效、无法静默续期。
+        // rememberMeScript 只匹配免登录文案并明确排除「信任设备」，不会替用户确认 MFA 信任。
+        if (isCasLoginPage(url)) {
             CAS_REMEMBER_ME_DELAYS_MS.forEachIndexed { index, delay ->
                 view.postDelayed({
                     if (!isCurrentPage()) return@postDelayed

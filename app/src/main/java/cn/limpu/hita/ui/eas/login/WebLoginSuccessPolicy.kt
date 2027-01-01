@@ -80,6 +80,25 @@ internal object WebLoginSuccessPolicy {
         }
     }
 
+    /**
+     * 直连教务把 canonical 外链配置为明文 `http://jw.hitsz.edu.cn`：CAS service 参数是
+     * `http://jw.hitsz.edu.cn/casLogin`，票据换完会话后 302 到 `http://jw.hitsz.edu.cn/authentication/main`。
+     * 落点判定只认 https；`SESSION` 不带 Secure 属性、http/https 通用，因此把非票据回调的 http 主框架
+     * 地址升级到 https（`/casLogin?ticket=` 保持原 URL 完成票据校验，由后续 302 落到 https）。
+     */
+    fun shenzhenDirectHttpsUpgrade(url: String?): String? {
+        val uri = runCatching { URI(url.orEmpty()) }.getOrNull() ?: return null
+        if (!uri.scheme.equals("http", ignoreCase = true) ||
+            !uri.host.equals("jw.hitsz.edu.cn", ignoreCase = true) ||
+            uri.userInfo != null || uri.port !in setOf(-1, 80)
+        ) return null
+        val path = uri.path.orEmpty()
+        if (path.trimEnd('/').equals("/casLogin", ignoreCase = true)) return null
+        val query = uri.rawQuery?.let { "?$it" }.orEmpty()
+        val fragment = uri.rawFragment?.let { "#$it" }.orEmpty()
+        return "https://jw.hitsz.edu.cn" + (if (path.isEmpty()) "/" else path) + query + fragment
+    }
+
     fun isShenzhenAuthenticatedPage(url: String, cookies: Map<String, String>): Boolean =
         isShenzhenLanding(url) && EASToken.hasShenzhenWebSessionCookies(cookies)
 

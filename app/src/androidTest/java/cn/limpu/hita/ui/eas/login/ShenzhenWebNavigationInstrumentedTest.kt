@@ -109,6 +109,32 @@ class ShenzhenWebNavigationInstrumentedTest {
         }
     }
 
+    @Test fun directHttpLandingUpgradesToHttpsWithoutTouchingTicketCallback() {
+        fun request(url: String, method: String = "GET") = object : WebResourceRequest {
+            override fun getUrl() = Uri.parse(url)
+            override fun getMethod() = method
+            override fun isForMainFrame() = true
+            override fun isRedirect() = false
+            override fun hasGesture() = false
+            override fun getRequestHeaders() = emptyMap<String, String>()
+        }
+        lateinit var view: WebView
+        var closed = false
+        instrumentation.runOnMainSync {
+            view = WebView(ApplicationProvider.getApplicationContext())
+            view.settings.blockNetworkLoads = true
+            val controller = WebViewLoginActivity.prepareShenzhenBrowser(view) { closed }
+            assertTrue(controller.shouldOverride(request("http://jw.hitsz.edu.cn/authentication/main")))
+            assertFalse(controller.shouldOverride(request("http://jw.hitsz.edu.cn/casLogin?ticket=fixture")))
+            assertFalse(controller.shouldOverride(request("http://jw.hitsz.edu.cn/authentication/main", method = "POST")))
+            assertFalse(controller.shouldOverride(request("http://jw-hitsz-edu-cn.hitsz.edu.cn/authentication/main")))
+        }
+        instrumentation.runOnMainSync {
+            closed = true
+            view.destroy()
+        }
+    }
+
     @Test fun verificationAndNewerNavigationCannotReplayTheLoginForm() {
         val login = "https://ids-hit-edu-cn-s.hitsz.edu.cn/authserver/login"
         fun request(url: String, method: String = "GET", mainFrame: Boolean = true) = object : WebResourceRequest {

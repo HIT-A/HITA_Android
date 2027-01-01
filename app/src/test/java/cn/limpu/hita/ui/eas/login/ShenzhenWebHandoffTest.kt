@@ -2,6 +2,7 @@ package cn.limpu.hita.ui.eas.login
 
 import cn.limpu.hita.ui.eas.login.ShenzhenWebHandoff.Action
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ShenzhenWebHandoffTest {
@@ -37,5 +38,13 @@ class ShenzhenWebHandoffTest {
         assertEquals(Action.WAIT, flow.observe(jw, "true"))
         assertEquals(Action.WAIT, flow.observe(jw + "#/home", "true"))
         assertEquals(Action.WAIT, ShenzhenWebHandoff().observe(jw + "#/home", "true"))
+    }
+
+    @Test fun autofillScriptAllowsBothShenzhenCasOriginsOnly() {
+        val script = ShenzhenWebHandoff.autofillScript("student", "secret")
+        assertTrue(script.contains("location.origin !== 'https://ids-hit-edu-cn-s.hitsz.edu.cn'"))
+        assertTrue(script.contains("location.origin !== 'https://ids.hit.edu.cn'"))
+        assertTrue(script.contains("endsWith('/authserver/login')"))
+        assertTrue(script.contains("interactionVisible(true)"))
     }
 }

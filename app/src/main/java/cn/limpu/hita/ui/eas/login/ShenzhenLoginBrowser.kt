@@ -30,9 +30,11 @@ internal class ShenzhenLoginBrowser(
         if (!request.isForMainFrame) return false
         val current = ++navigation
         if (finished() || request.method != "GET") return false
-        val agent = agentForEntry(request.url) ?: return false
-        if (agent == view.settings.userAgentString) return false
-        val target = request.url.toString()
+        val upgraded = WebLoginSuccessPolicy.shenzhenDirectHttpsUpgrade(request.url?.toString())
+        val targetUri = if (upgraded != null) Uri.parse(upgraded) else request.url ?: return false
+        val agent = agentForEntry(targetUri)
+        if (upgraded == null && (agent == null || agent == view.settings.userAgentString)) return false
+        val target = targetUri.toString()
         // 退出本次导航回调后再切换，避免加载中修改 UA 导致 WebView 重放请求。
         main.post {
             if (!finished() && navigation == current) loadEntry(target)

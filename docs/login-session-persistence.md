@@ -2,7 +2,9 @@
 
 ## 问题
 
-本部、威海通过教务网页登录获取课表，深圳通过统一身份认证（aTrust + CAS）网页登录。
+本部、威海通过教务网页登录获取课表；深圳**网页教务**（网页选课/可选课程查询、成绩网页回退与成绩分析、
+培养方案、学籍、网页学期与课表兜底、空教室网页回退等）通过 `https://jw.hitsz.edu.cn`（直连，CAS 统一身份认证）
+网页登录，与**深圳本研 APP 接口登录**（`mjw.hitsz.edu.cn`）相互独立，仅直连不可达时才回退 aTrust 网页代理。
 网页登录产生的**业务会话 cookie** 是服务端会话级（`JSESSIONID` / `SESSION` / `HIT` / `route` /
 `wengine_vpn_ticket`），应用每次冷启动后携带旧 cookie 请求，服务端判定失效，于是每次重开
 应用都会弹一次「教务登录已过期」（`eas_session_expired_message`：课表自动刷新失败）。
@@ -174,21 +176,67 @@ adb exec-out run-as <pkg> cat app_webview/Default/Cookies > ck.db
 静默窗口不会置 `leftForExternalVpn`：它不会真正外跳 aTrust 客户端，若置位会让回到
 前台时再触发一次续跳，抢在自动填充之前打断流程。
 
-## 代理根地址失效时的直连回退（2026-11-21 复核）
+## 深圳网页教务直连入口与旧代理回退
 
-旧登录可能把 `EASToken.webBaseUrl` 存成校外代理 `https://jw-hitsz-edu-cn.hitsz.edu.cn`。
-该地址现在由 aTrust 网关接管：没有有效 aTrust 会话时，`/component/queryXnxq` 等接口会被
-302 到 `trust.hitsz.edu.cn`，Jsoup 默认跟随跳转，最终拿到的是网关 HTML，学期列表解析不出来，
-页面会报「学期列表解析失败」。
+校外代理 `https://jw-hitsz-edu-cn.hitsz.edu.cn` 已由深信服 aTrust 网关接管。校外环境下访问
+`/authentication/main` 或 `/cas` 会 302 到 `https://trust.hitsz.edu.cn/controller/v1/public/verify?t=...`；
+即便通过 aTrust 网页认证，网关回源到后端应用服务器也会失败，返回 aTrust 错误页
+**「错误代码: 502，应用服务器连接失败」**（访问地址 `https://jw-hitsz-edu-cn.hitsz.edu.cn/authentication/main`）。
+这是网关到内部应用服务器的链路故障，客户端在代理域内重试或网页自动提交无法恢复。
 
-处理方式：
+直连入口 `https://jw.hitsz.edu.cn` 经公网（非校园网、无 aTrust 隧道）实测可达：
 
-- `ShenzhenWebAuthenticationClassifier` 把 `trust.hitsz.edu.cn`、`/controller/v1/public/verify`
-  与 aTrust 页面判为会话失效，界面从「解析失败」改为提示重新登录。
-- `EASWebSource.jwFormPost` / `jwJsonPost` 在代理根地址返回非 2xx 或登录 / 网关页面时，用同一份
-  cookie 改走直连 `https://jw.hitsz.edu.cn` 重试一次；直连成功就把 `webBaseUrl` 写成直连地址并
-  落盘。注意不能写 `null`：`mergeWithStoredEasToken` 会用存储里的旧代理值回填。
-- 直连只在校内网可达。纯蜂窝网络下直连超时，页面按会话失效提示登录，不会伪装成数据解析错误。
+- **WebView 入口选择**（`WebViewLoginActivity.loadShenzhenEntry`）：内置 aTrust 隧道已就绪，或
+  `HttpCampusReachabilityProbe` 探测 `https://jw.hitsz.edu.cn/cas` 可达（`< 500` 即视为网络可达，2.5s 超时）时，
+  走直连模式（`shenzhenDirectMode = true`），`loginUrl` / `jwtsUrl` 均为 `https://jw.hitsz.edu.cn/cas`。
+  仅当直连也不可达（如极端断网/DNS 失败）且隧道未就绪时才回退原代理 `SHENZHEN_JWTS`。
+  直连从 `/cas` 而不是 `/authentication/main` 进入，是因为未登录访问 `/authentication/main` 会 302 到
+  `/authentication/require` 并返回 401 JSON（不自动跳 CAS），而 `/cas` 未登录直接 302 到 CAS，有 `CASTGC` 时静默发票据。
+- **直连 CAS 与票据回跳**：直连 `/cas` 302 到 `https://ids.hit.edu.cn/authserver/login?service=http%3A%2F%2Fjw.hitsz.edu.cn%2FcasLogin`。
+  手机 UA 下表单 id 为 `loginFromId`（密码字段 `name=userPassword`、隐藏域 `password` 存密文、`pwdEncryptSalt` 加密盐），
+  「7天免登录」复选框为 `#rememberMe`（`rememberMeScript` 按 `rememberMe`/`免登录` 匹配并勾选一次）。
+  `EasWebCredentialPolicy` 与 `ShenzhenWebHandoff.autofillScript` 同时允许 `https://ids.hit.edu.cn` 与
+  `https://ids-hit-edu-cn-s.hitsz.edu.cn`（仅填充不自动提交密码，提交由用户完成；已持有有效 `CASTGC`+指纹 cookie 时 CAS 直接发 ticket，不显示表单）。
+- **二次认证（MFA）与设备信任**：非可信环境首次密码登录后，CAS 302 到 `/authserver/reAuthCheck/reAuthLoginView.do`。
+  App 不绕过 MFA：在 WebView 中展示官方页面（默认方式为哈工大APP验证码，也可切换短信验证码等），
+  用户验证后在「信任此设备」弹窗选择信任（对应 `skipTmpReAuth=true`）会使服务端在 `MULTIFACTOR_BROWSER_FINGERPRINT`
+  对应设备上后续免 MFA。退登清理只删 `jw` 域业务 cookie（`WEB_SESSION_COOKIE_TARGETS`），保留指纹 cookie 与 `ids` 域 `CASTGC`。
+- **HTTPS 落点归一**（`WebLoginSuccessPolicy.shenzhenDirectHttpsUpgrade`、`ShenzhenLoginBrowser.shouldOverride`）：
+  CAS 回跳链实测为 `302 http://jw.hitsz.edu.cn/casLogin?ticket=...` → 下发 `SESSION`（无 `Secure` 属性）→
+  `302 http://jw.hitsz.edu.cn/authentication/main`。`/casLogin` 回调本身不重放（保持原 URL 完成票据校验），
+  其余 `http://jw.hitsz.edu.cn` 主框架 GET 导航升级为 `https://`，使 `isShenzhenLanding`（要求 https）命中，
+  随后按 `watchShenzhenHandoff` 收集 `SESSION`、回传 `web_base_url = https://jw.hitsz.edu.cn`。
+- **直连模式下的静默续期**：直连模式下没有 aTrust 门户自动推进；若 `SESSION` 失效但持有持久 `CASTGC`（14 天），
+  访问 `/cas` 由 CAS 直接 302 发票据静默换新 `SESSION`；若连 `CASTGC` 也失效落到 `/authserver/login`，
+  非静默模式填充凭据交用户提交，静默模式（`silentMode`）在认证页按既有规则取消并提示手动登录。
+- **旧 token 的 `webBaseUrl` 迁移**：
+  - `ShenzhenWebAuthenticationClassifier` 把 `trust.hitsz.edu.cn`、`/controller/v1/public/verify` 与 aTrust 页面判为会话失效。
+  - `EASWebSource.jwFormPost` / `jwJsonPost` 在代理根地址返回非 2xx 或登录 / 网关页面时，用同一份 `webCookies`
+    改走直连 `https://jw.hitsz.edu.cn` 重试一次；直连成功就把 `webBaseUrl` 写成直连地址并落盘
+    （不能写 `null`：`mergeWithStoredEasToken` 会用存储里的旧代理值回填）。
+  - **`/user/me` 特例死锁修复**：`jwFormPost` 对 `/user/me` 原本直接返回、不执行通用回退，导致 `webBaseUrl` 仍是代理域的
+    旧用户在登录自检（`fetchShenzhenWebPersonalInfo`）时第一步就拿到 502、永远无法触发 `webBaseUrl` 迁移。
+    现由 `fetchShenzhenWebPersonalInfo` 在代理 `/user/me` 响应不可用（`shouldRetryShenzhenUserMeDirect`）时，
+    用 `executeJwFormAt` 向 `https://jw.hitsz.edu.cn/user/me` 直连复核；**只有拿到可用 JSON 且学号非空、与已有 `stuId` 不冲突后**
+    才把 `token.webBaseUrl` 改为 `https://jw.hitsz.edu.cn`（避免把未验证的匿名/串号响应写入旧会话），再触发 `onTokenRefreshed`。
+  - 若旧 `SESSION` 在直连上也被服务端判为失效（`/user/me` 返回登录页），仍按既有规则提示重新登录，不伪造成功。
+
+### 验证情况
+
+- 已验证：
+  - 电脑公网 Python 探针直连 `https://jw.hitsz.edu.cn` 实测：密码认证通过后完成一次短信 MFA 并选「信任此设备」；
+    勾 `rememberMe=true` 下发 `CASTGC` `Max-Age=1209600`；只保留持久 cookie（`CASTGC` + `MULTIFACTOR_BROWSER_FINGERPRINT`）
+    模拟冷启动访问 `/cas` 无密码/验证码直接 302 换到 ticket 并落到 `https://jw.hitsz.edu.cn/authentication/main` 200；
+    用同一 `SESSION` 请求 `/user/me`、`queryxnxqdata`、`queryXnxq`、`queryjxlList`、`queryxsxx` 等只读接口均返回 200 且非登录跳转。
+    同一时段代理 `https://jw-hitsz-edu-cn.hitsz.edu.cn` 302 到 `trust.hitsz.edu.cn` 网关。
+  - JVM 构建与定向单测（JDK 21）：`:app:assembleDebug :app:compileDebugAndroidTestKotlin :app:testDebugUnitTest`
+    加过滤 `--tests cn.limpu.hita.ui.eas.login.*`、`EASWebSourceUserMeFallbackTest`、`ShenzhenWebAuthenticationClassifierTest`、
+    `CourseSelectionExecutorTest`，退出码 0（BUILD SUCCESSFUL）；本次 JUnit XML 统计 11 个测试类共 93 项，
+    0 失败、0 错误、0 跳过；`compileDebugAndroidTestKotlin` 确认改动的仪器测试已编译通过。
+- 未覆盖 / 待后续验证（本轮按开发者指令在同步本地 `beta` 后暂停，未继续执行）：
+  - 真机 adb 登录与深圳网页教务各页面端到端点击验证（暂停时尚未连接手机）。
+  - 模拟器 `connectedDebugAndroidTest`（含新增的 `ShenzhenWebNavigationInstrumentedTest` /
+    `EasRememberMeInstrumentedTest` 用例，仅编译未在设备执行）与全量 `testDebugUnitTest`、`check_repository.py`。
 
 ## Grader 独立会话与校外入口
 

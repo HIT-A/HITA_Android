@@ -2,8 +2,10 @@ package cn.limpu.hita.ui.eas.login
 
 import android.webkit.WebViewClient
 import cn.limpu.hita.data.source.web.eas.WeihaiEasEntryPolicy
+import java.net.URI
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -293,6 +295,68 @@ class WebLoginSuccessPolicyTest {
             WebLoginSuccessPolicy.isShenzhenAuthenticatedPage(
                 "https://jw-hitsz-edu-cn.hitsz.edu.cn/cas",
                 emptyMap()
+            )
+        )
+    }
+
+    @Test fun `Shenzhen direct http landing upgrades to https while ticket callback is untouched`() {
+        // 实测直连 CAS service 回跳为 http://jw.hitsz.edu.cn/casLogin?ticket=... →
+        // 302 http://jw.hitsz.edu.cn/authentication/main（下发 SESSION）。
+        assertEquals(
+            "https://jw.hitsz.edu.cn/authentication/main",
+            WebLoginSuccessPolicy.shenzhenDirectHttpsUpgrade("http://jw.hitsz.edu.cn/authentication/main")
+        )
+        assertEquals(
+            "https://jw.hitsz.edu.cn/authentication/require",
+            WebLoginSuccessPolicy.shenzhenDirectHttpsUpgrade("http://jw.hitsz.edu.cn/authentication/require")
+        )
+        assertEquals(
+            "https://jw.hitsz.edu.cn/",
+            WebLoginSuccessPolicy.shenzhenDirectHttpsUpgrade("http://jw.hitsz.edu.cn")
+        )
+        assertEquals(
+            "https://jw.hitsz.edu.cn/student_index?a=1#tab",
+            WebLoginSuccessPolicy.shenzhenDirectHttpsUpgrade("http://jw.hitsz.edu.cn/student_index?a=1#tab")
+        )
+
+        val landing = WebLoginSuccessPolicy.shenzhenDirectHttpsUpgrade("http://jw.hitsz.edu.cn/authentication/main")!!
+        assertTrue(
+            WebLoginSuccessPolicy.isShenzhenAuthenticatedPage(landing, mapOf("SESSION" to "s"))
+        )
+        assertEquals("https://jw.hitsz.edu.cn", WebLoginSuccessPolicy.shenzhenWebBaseUrl(
+            host = URI(landing).host,
+            proxyBaseUrl = "https://jw-hitsz-edu-cn.hitsz.edu.cn",
+            directBaseUrl = "https://jw.hitsz.edu.cn",
+        ))
+
+        for (url in listOf(
+            "http://jw.hitsz.edu.cn/casLogin?ticket=ST-123",
+            "http://jw.hitsz.edu.cn/caslogin/",
+            "https://jw.hitsz.edu.cn/authentication/main",
+            "http://jw-hitsz-edu-cn.hitsz.edu.cn/authentication/main",
+            "http://jw.hitsz.edu.cn.evil.invalid/authentication/main",
+            "http://jw.hitsz.edu.cn:8080/authentication/main",
+            "http://user@jw.hitsz.edu.cn/authentication/main",
+            "javascript:alert(1)",
+            "",
+        )) {
+            assertNull("should not upgrade $url", WebLoginSuccessPolicy.shenzhenDirectHttpsUpgrade(url))
+        }
+    }
+
+    @Test fun `Shenzhen direct retry targets cas entry on network errors only`() {
+        val direct = "https://jw.hitsz.edu.cn/cas"
+        for (code in listOf(
+            WebViewClient.ERROR_HOST_LOOKUP,
+            WebViewClient.ERROR_CONNECT,
+            WebViewClient.ERROR_TIMEOUT,
+        )) {
+            assertTrue(WebLoginSuccessPolicy.canRetryShenzhenEntryViaPortal(true, "GET", direct, direct, code))
+        }
+        assertFalse(
+            WebLoginSuccessPolicy.canRetryShenzhenEntryViaPortal(
+                true, "GET", "https://jw.hitsz.edu.cn/casLogin?ticket=ST-1", direct,
+                WebViewClient.ERROR_CONNECT,
             )
         )
     }
