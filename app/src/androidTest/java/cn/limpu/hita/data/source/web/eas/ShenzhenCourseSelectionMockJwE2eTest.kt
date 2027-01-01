@@ -66,6 +66,7 @@ class ShenzhenCourseSelectionMockJwE2eTest {
 
     private var originalToken: EASToken? = null
     private var originalJobsPayload: String? = null
+    private var originalDraftsPayload: String? = null
 
     @Before
     fun requireMockJwFlagAndServer() {
@@ -76,6 +77,8 @@ class ShenzhenCourseSelectionMockJwE2eTest {
         originalToken = prefs.getEasToken()
         originalJobsPayload = context.getSharedPreferences(JOB_PREFS, Context.MODE_PRIVATE)
             .getString(JOB_PAYLOAD_KEY, null)
+        originalDraftsPayload = context.getSharedPreferences("course_selection_drafts", Context.MODE_PRIVATE)
+            .getString("payload_v1", null)
         val state = JsonParser().parse(getJson("http://127.0.0.1:18765/state")).asJsonObject
         assertTrue(state.has("campusPeriods"))
         assertTrue(state.getAsJsonObject("scenarios").has("select_open"))
@@ -88,6 +91,9 @@ class ShenzhenCourseSelectionMockJwE2eTest {
         val edit = context.getSharedPreferences(JOB_PREFS, Context.MODE_PRIVATE).edit()
         if (originalJobsPayload == null) edit.remove(JOB_PAYLOAD_KEY) else edit.putString(JOB_PAYLOAD_KEY, originalJobsPayload)
         edit.commit()
+        val draftEdit = context.getSharedPreferences("course_selection_drafts", Context.MODE_PRIVATE).edit()
+        if (originalDraftsPayload == null) draftEdit.remove("payload_v1") else draftEdit.putString("payload_v1", originalDraftsPayload)
+        draftEdit.commit()
         runCatching {
             instrumentation.runOnMainSync {
                 device.pressHome()
@@ -279,37 +285,169 @@ class ShenzhenCourseSelectionMockJwE2eTest {
                 assertTrue("完整标题应显示", device.wait(Until.hasObject(By.text("课程浏览和选课")), 20_000))
                 assertTrue("开放横幅应出现", device.wait(Until.hasObject(By.res("course_selection_open_banner")), 20_000))
 
-                // 1. 必修小字说明已移除。
+                // 1. 必修小字已移除，课程类别选择框在选学期旁且全界面唯一。
                 assertFalse("必修课程性质小字说明应已删除", device.hasObject(By.textContains("是课程性质")))
+                assertTrue("学期旁应显示唯一的课程类别框", device.wait(Until.hasObject(By.text("课程类别：全部")), 15_000))
+                assertEquals("课程类别：全部入口应全界面唯一 1 个", 1, device.findObjects(By.text("课程类别：全部")).size)
+                assertTrue("选课池选择框应在教务选课池一行明确显示「选课池」字样", device.hasObject(By.textContains("选课池：")))
 
-                // 2. 两个忽略开关与课程类别入口均存在且位于顶部非滚动筛选区。
-                assertTrue(device.wait(Until.hasObject(By.text("忽略冲突")), 10_000))
-                assertTrue(device.hasObject(By.text("忽略零余量")))
+                // 2. 忽略冲突、忽略零余量、智能推荐、选课预览 4 个控件在同一行且左右依次排列。
+                assertTrue(device.wait(Until.hasObject(By.text("忽略零余量")), 10_000))
+                val labels = listOf("忽略冲突", "忽略零余量", "智能推荐", "选课预览")
+                val boxes = labels.map { lbl -> requireNotNull(device.findObject(By.text(lbl))) { "缺少 $lbl" }.visibleBounds }
+                val tops = boxes.map { it.top }
+                assertTrue("四个控件应位于同一水平行，tops=$tops", (tops.maxOrNull()!! - tops.minOrNull()!!) <= 15)
+                val centersY = boxes.map { it.centerY() }
+                assertTrue("四个控件中心 Y 坐标应一致，centersY=$centersY", (centersY.maxOrNull()!! - centersY.minOrNull()!!) <= 15)
+                for (i in 0 until boxes.size - 1) {
+                    assertTrue("四个控件应从左到右依次排列：${labels[i]} < ${labels[i + 1]}", boxes[i].left < boxes[i + 1].left)
+                }
 
+                // 3. 忽略开关透传到服务端 queryKxrw 表单
                 clickTagByAction("filter_ignore_conflict")
                 assertTrue(
                     "开启忽略冲突后服务端 queryKxrw 应收到 p_sfhlctkc=1",
                     waitForLastQueryFilter(sessionCookie, "p_sfhlctkc", "1", 15_000),
                 )
-
                 clickTagByAction("filter_ignore_zero_capacity")
                 assertTrue(
                     "开启忽略零余量后服务端 queryKxrw 应收到 p_sfhllrlkc=1",
                     waitForLastQueryFilter(sessionCookie, "p_sfhllrlkc", "1", 15_000),
                 )
 
-                // 3. 打开课程类别多级选择：二级与三级分类完整展示，选中三级「美育类」后服务端收到 p_kclb=040101。
+                // 4. 通过学期旁唯一入口打开完整类别树：滑动对话框列表核对非前缀 dm=14 二级与 16 下的三级心理类均可见
                 clickTagByAction("filter_course_category")
                 assertTrue("类别对话框应显示一级「文理通识」", device.wait(Until.hasObject(By.text("文理通识")), 10_000))
-                assertTrue("默认展开下二级「艺术鉴赏与创作」直接可见", device.hasObject(By.text("艺术鉴赏与创作")))
-                assertTrue("默认展开下三级「美育类」直接可见，无需手动逐级展开", device.hasObject(By.text("美育类")))
+                assertTrue("三级「美育类」首屏直接可见", device.hasObject(By.text("美育类")))
 
+                val screenW = context.resources.displayMetrics.widthPixels / 2
+                val screenH = context.resources.displayMetrics.heightPixels
+                val findByScrollingDialog: (String) -> Boolean = { target ->
+                    var found = device.hasObject(By.text(target))
+                    var tries = 0
+                    while (!found && tries < 12) {
+                        // 在对话框列表区域（屏幕中下部）慢速上推列表，不弹软键盘
+                        device.swipe(screenW, (screenH * 0.56).toInt(), screenW, (screenH * 0.38).toInt(), 18)
+                        Thread.sleep(250)
+                        found = device.hasObject(By.text(target))
+                        tries++
+                    }
+                    found
+                }
+                assertTrue("完整类别树中二级「创新与实践类」(dm=14, fdm=04)必须存在且可见", findByScrollingDialog("创新与实践类"))
+                assertTrue("完整类别树中「社会科学类」下三级「心理类」必须存在且可见", findByScrollingDialog("心理类"))
+
+                // 关闭后重新打开对话框回到默认展开列表顶部，在首屏点三级「美育类」
+                device.pressBack()
+                assertTrue("按返回键关闭类别对话框", device.wait(Until.gone(By.text("选择课程类别")), 5_000))
+                clickTagByAction("filter_course_category")
+                assertTrue("重开对话框后首屏直接可见「美育类」", device.wait(Until.hasObject(By.text("美育类")), 8_000))
                 requireNotNull(device.findObject(By.text("美育类"))).click()
-                assertTrue("点击三级类别后对话框应关闭并回显类别名", device.wait(Until.hasObject(By.text("美育类")), 8_000))
+                assertTrue("点击三级类别后对话框关闭并在学期旁框回显", device.wait(Until.hasObject(By.text("课程类别：美育类")), 8_000))
                 assertTrue(
                     "服务端 queryKxrw 应收到 p_kclb=040101，实际=${getSelectionStats("select_open", sessionCookie)}",
                     waitForLastQueryFilter(sessionCookie, "p_kclb", "040101", 15_000),
                 )
+
+                // 5. MockJW 按 p_kclb 真实过滤候选：美育类只含 CS301（kclb=040101），CS302（kclb=02）等被过滤掉。
+                assertTrue("候选列表应刷新为只显示 1 门美育类课程", device.wait(Until.hasObject(By.text("共 1 条 · 第 1 页")), 20_000))
+                assertFalse("CS302 不属于美育类，应已被过滤掉", device.hasObject(By.text("操作系统原理（模拟）")))
+            }
+        }
+    }
+
+    @Test
+    fun coursePlanPreviewNeverImportsTimetableAndPurgesLegacyPreviewRows() {
+        val db = cn.limpu.hita.data.AppDatabase.getDatabase(context)
+        val legacyTable = cn.limpu.hita.data.model.timetable.Timetable().apply {
+            name = "选课预览 · 2026-2027-1"
+            code = "COURSE_PLAN:mock-e2e-owner:legacy-test-${UUID.randomUUID().toString().take(6)}"
+        }
+        try {
+            db.timetableDao().saveTimetableSync(legacyTable)
+            assertTrue(db.timetableDao().getTimetablesSync().any { it.id == legacyTable.id })
+
+            val sessionCookie = "mock-jw-pln-" + UUID.randomUUID().toString().replace("-", "").take(12)
+            withMockSession("select_open", sessionCookie) {
+                ActivityScenario.launch<ShenzhenCourseCatalogActivity>(
+                    Intent(context, ShenzhenCourseCatalogActivity::class.java),
+                ).use {
+                    assertTrue(device.wait(Until.hasObject(By.res("course_selection_open_banner")), 25_000))
+                    // 进入选课页自动清理旧版导入的 COURSE_PLAN: 课表
+                    val cleanDeadline = System.currentTimeMillis() + 12_000
+                    var hasLegacy = true
+                    while (System.currentTimeMillis() < cleanDeadline && hasLegacy) {
+                        hasLegacy = db.timetableDao().getTimetablesSync().any { it.code?.startsWith("COURSE_PLAN:") == true }
+                        if (hasLegacy) Thread.sleep(300)
+                    }
+                    assertFalse("旧版 COURSE_PLAN: 预览课表应被自动清理，不再残留无法删除的课表", hasLegacy)
+
+                    // 将一门课程加入预览（只写本地草稿，不写 timetable 表）
+                    clickTagByAction("preview_toggle_req-cs301-a")
+                    Thread.sleep(1_000)
+
+                    // 打开「选课预览」
+                    clickTagByAction("catalog_course_plan_preview")
+                    assertTrue("应进入选课预览页", device.wait(Until.hasObject(By.text("预览课表")), 12_000))
+                    assertFalse("预览页不应再有「在时间表中显示」导入按钮", device.hasObject(By.textContains("在时间表中显示")))
+                    assertFalse("预览页不应再有「更新时间表并打开」按钮", device.hasObject(By.textContains("更新时间表并打开")))
+                    assertFalse("预览页不应再有「从时间表隐藏」按钮", device.hasObject(By.textContains("从时间表隐藏")))
+                    assertFalse("存在手动预览课程时可提供清空预览草稿操作", !device.hasObject(By.text("清空预览草稿")))
+
+                    Thread.sleep(1_500)
+                    val finalTables = db.timetableDao().getTimetablesSync()
+                    assertFalse(
+                        "预览课程后数据库不得存在任何 COURSE_PLAN: 预览课表",
+                        finalTables.any { it.code?.startsWith("COURSE_PLAN:") == true || it.name?.startsWith("选课预览 ·") == true },
+                    )
+                }
+            }
+        } finally {
+            db.timetableDao().deleteTimetablesSync(listOf(legacyTable))
+        }
+    }
+
+    @Test
+    fun shenzhenGraduateLoginUsesGraduatePoolsCoursesCategoryDictAndCanSubmitViaMockJw() {
+        val sessionCookie = "mock-jw-grad-" + UUID.randomUUID().toString().replace("-", "").take(12)
+        withMockSession("select_open", sessionCookie, stutype = EASToken.TYPE.GRAD) {
+            ActivityScenario.launch<ShenzhenCourseCatalogActivity>(
+                Intent(context, ShenzhenCourseCatalogActivity::class.java),
+            ).use {
+                assertTrue("深圳研究生同站标题应为「课程浏览和选课」", device.wait(Until.hasObject(By.text("课程浏览和选课")), 20_000))
+                assertTrue("开放横幅应出现", device.wait(Until.hasObject(By.res("course_selection_open_banner")), 25_000))
+
+                // 自动池纠正：初始本科池 xx-b-b 不在研究生服务端 xkgzszList 中，自动切到研究生池并加载研究生专属课程。
+                assertTrue(
+                    "研究生登录应展示研究生专属课程「高等算法专题（研究生模拟）」",
+                    device.wait(Until.hasObject(By.text("高等算法专题（研究生模拟）")), 35_000),
+                )
+                assertTrue("顶部应明确显示当前研究生选课池", device.hasObject(By.textContains("选课池：研究生公共选修")))
+                assertFalse("研究生公共选修池下不应混入本科课程 CS301", device.hasObject(By.text("移动应用开发（模拟）")))
+
+                // 研究生课程类别框展示官方研究生 52 项一级字典（如「公共课」），而非本科 37 项里的「美育类」。
+                clickTagByAction("filter_course_category")
+                assertTrue("研究生类别框应显示研究生一级类别「公共课」", device.wait(Until.hasObject(By.text("公共课")), 10_000))
+                assertFalse("研究生类别列表不应混入本科「美育类」", device.hasObject(By.text("美育类")))
+                assertFalse("研究生类别列表不应混入本科「文理通识」", device.hasObject(By.text("文理通识")))
+                device.pressBack()
+                device.waitForIdle()
+                assertTrue(device.wait(Until.hasObject(By.text("高等算法专题（研究生模拟）")), 10_000))
+
+                // 研究生开放时也能正常提交选课并完成已选核对闭环
+                clickTagByAction("quick_submit_req-grad-701-a")
+                assertTrue(
+                    "MockJW 应收到研究生课程 req-grad-701-a 的 1 次提交请求",
+                    waitForAttemptCount("select_open", sessionCookie, "req-grad-701-a", 1, 25_000),
+                )
+                val confirmDeadline = System.currentTimeMillis() + 20_000
+                var confirmed = false
+                while (System.currentTimeMillis() < confirmDeadline && !confirmed) {
+                    val stats = getSelectionStats("select_open", sessionCookie)
+                    val selected = stats.getAsJsonArray("selectedIds").map { it.asString }
+                    if ("req-grad-701-a" in selected) confirmed = true else Thread.sleep(400)
+                }
+                assertTrue("研究生选课后服务端已选列表应包含 req-grad-701-a（提交与已选核对打通）", confirmed)
             }
         }
     }
@@ -331,11 +469,16 @@ class ShenzhenCourseSelectionMockJwE2eTest {
         return false
     }
 
-    private fun withMockSession(scenario: String, sessionCookie: String, block: suspend () -> Unit) = runBlocking {
+    private fun withMockSession(
+        scenario: String,
+        sessionCookie: String,
+        stutype: EASToken.TYPE = EASToken.TYPE.UNDERGRAD,
+        block: suspend () -> Unit,
+    ) = runBlocking {
         ShenzhenDebugWebHostOverride.setForDebugTesting("http://127.0.0.1:18765/case/$scenario")
         val token = EASToken().apply {
             campus = EASToken.Campus.SHENZHEN
-            stutype = EASToken.TYPE.UNDERGRAD
+            this.stutype = stutype
             stuId = "mock-stu-" + sessionCookie.takeLast(8)
             username = stuId
             grade = "2024"

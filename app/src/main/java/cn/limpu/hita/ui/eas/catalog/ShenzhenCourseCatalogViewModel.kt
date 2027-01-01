@@ -227,6 +227,10 @@ class ShenzhenCourseCatalogViewModel @Inject constructor(
     val isGraduateCatalog: Boolean
         get() = easRepo.getEasToken().courseCatalogMode() == CourseCatalogMode.WEIHAI_GRADUATE
 
+    /** 当前登录身份的培养类别（"1" 本科，"2" 研究生），驱动选课池列表与课程类别字典。 */
+    val loginStudentType: String
+        get() = easRepo.getEasToken().getStudentType()
+
     /** 研究生动态选课类别（`xkgzszList`）；仅研究生模式使用。 */
     val graduateCategories = MutableLiveData<List<GraduateSelectionCategory>>(emptyList())
     val graduateFilters = MutableLiveData<GraduateFilterOptions?>(null)
@@ -249,7 +253,6 @@ class ShenzhenCourseCatalogViewModel @Inject constructor(
             }
         } },
         onSessionChanged = {
-            pendingCoursePlanProjection = false
             clearSubmissionDraft()
             savedStateHandle.remove<String>(STATE_TERM_ID)
             savedStateHandle.remove<String>(STATE_TERM_YEAR)
@@ -353,24 +356,12 @@ class ShenzhenCourseCatalogViewModel @Inject constructor(
     val courseSelectionDraftLiveData = MutableLiveData<CourseSelectionDraft?>()
     val coursePlanActionLiveData = MediatorLiveData<DataState<CourseSelectionDraft>>()
     private var coursePlanActionSource: LiveData<DataState<CourseSelectionDraft>>? = null
-    val coursePlanProjectionActionLiveData =
-        MediatorLiveData<DataState<TimetableRepository.CoursePlanProjectionResult>>()
-    private var coursePlanProjectionActionSource:
-        LiveData<DataState<TimetableRepository.CoursePlanProjectionResult>>? = null
-    private var pendingCoursePlanProjection = false
     val followActionLiveData = MediatorLiveData<DataState<Boolean>>()
     private var followActionSource: LiveData<DataState<Boolean>>? = null
 
     init {
-        coursePlanProjectionActionLiveData.addSource(selectedCoursesLiveData) {
-            continuePendingCoursePlanProjection()
-        }
-        coursePlanProjectionActionLiveData.addSource(startDateLiveData) {
-            continuePendingCoursePlanProjection()
-        }
-        coursePlanProjectionActionLiveData.addSource(scheduleStructureLiveData) {
-            continuePendingCoursePlanProjection()
-        }
+        // 进入选课页自动清理旧版本导入到 timetable 表的 COURSE_PLAN: 预览课表，绝不保留无法操作的残留课表。
+        timetableRepository.purgeLegacyCoursePlanTables()
     }
 
     val coursesLiveData: LiveData<DataState<ShenzhenCourseCatalogPage>> = queryLiveData.switchMap { query ->
@@ -421,6 +412,18 @@ class ShenzhenCourseCatalogViewModel @Inject constructor(
             val dynamicPools = state.data?.availablePools
             if (state.state == DataState.STATE.SUCCESS && !dynamicPools.isNullOrEmpty()) {
                 pools = dynamicPools
+                val selectedCode = selectedPoolLiveData.value?.code
+                if (dynamicPools.none { it.code == selectedCode }) {
+                    // 深圳研究生与本科生同站选课：若初始兜底池不在服务端当前身份池列表中，自动切到服务端第一个真实池。
+                    val nextPool = dynamicPools.first()
+                    android.os.Handler(android.os.Looper.getMainLooper()).post {
+                        if (selectedPoolLiveData.value?.code != nextPool.code) {
+                            selectedPoolLiveData.value = nextPool
+                            savedStateHandle[STATE_POOL] = nextPool.code
+                            submitQuery(page = 1)
+                        }
+                    }
+                }
             }
             state
         }
@@ -894,129 +897,21 @@ class ShenzhenCourseCatalogViewModel @Inject constructor(
 
     fun toggleCoursePlanCourse(course: ShenzhenCourseCatalogItem): Boolean {
         val term = selectedTermDisplay.current() ?: return false
-        val selected = selectedCoursesLiveData.value?.data.orEmpty()
         val draft = courseSelectionDraftLiveData.value ?: timetableRepository.courseSelectionDraft(term)
         val id = course.taskId.ifBlank { course.id }
         runCoursePlanAction(
             timetableRepository.setCoursePlanCourse(
                 course,
                 term,
-                startDateLiveData.value?.data?.timeInMillis,
-                scheduleStructureLiveData.value?.data,
-                selected,
-                id !in draft.courseIds
+                included = id !in draft.courseIds,
             )
         )
         return true
-    }
-
-    fun setCoursePlanProjectionEnabled(enabled: Boolean): Boolean {
-        val term = selectedTermDisplay.current() ?: return false
-        coursePlanProjectionActionSource?.let(coursePlanProjectionActionLiveData::removeSource)
-        coursePlanProjectionActionSource = null
-        if (enabled) {
-            planningDependencyFailure()?.let { message ->
-                pendingCoursePlanProjection = false
-                coursePlanProjectionActionLiveData.value = DataState(
-                    DataState.STATE.FETCH_FAILED,
-                    message
-                )
-                return true
-            }
-            if (!planningDependenciesReady()) {
-                pendingCoursePlanProjection = true
-                coursePlanProjectionActionLiveData.value = DataState(
-                    DataState.STATE.LOADING,
-                    "正在读取已选课程、第一教学周日期与作息"
-                )
-                return true
-            }
-        }
-        pendingCoursePlanProjection = false
-        startCoursePlanProjectionAction(term, enabled)
-        return true
-    }
-
-    private fun continuePendingCoursePlanProjection() {
-        if (!pendingCoursePlanProjection) return
-        planningDependencyFailure()?.let { message ->
-            pendingCoursePlanProjection = false
-            coursePlanProjectionActionSource = null
-            coursePlanProjectionActionLiveData.value = DataState(
-                DataState.STATE.FETCH_FAILED,
-                message
-            )
-            return
-        }
-        if (!planningDependenciesReady()) return
-        val term = selectedTermDisplay.current() ?: return
-        pendingCoursePlanProjection = false
-        startCoursePlanProjectionAction(term, enabled = true)
-    }
-
-    private fun planningDependenciesReady(): Boolean =
-        selectedCoursesLiveData.value?.state == DataState.STATE.SUCCESS &&
-            startDateLiveData.value?.state == DataState.STATE.SUCCESS &&
-            scheduleStructureLiveData.value?.state == DataState.STATE.SUCCESS
-
-    private fun planningDependencyFailure(): String? {
-        val dependencies = listOf(
-            selectedCoursesLiveData.value to "本学期已选课程读取失败",
-            startDateLiveData.value to "本学期第一教学周日期读取失败",
-            scheduleStructureLiveData.value to "本学期作息读取失败"
-        )
-        dependencies.forEach { (state, fallback) ->
-            if (
-                state != null &&
-                state.state !in setOf(
-                    DataState.STATE.NOTHING,
-                    DataState.STATE.LOADING,
-                    DataState.STATE.SUCCESS
-                )
-            ) {
-                return state.message ?: fallback
-            }
-        }
-        return null
-    }
-
-    private fun startCoursePlanProjectionAction(term: TermItem, enabled: Boolean) {
-        val source = timetableRepository.setCoursePlanProjectionEnabled(
-            term,
-            startDateLiveData.value?.data?.timeInMillis,
-            scheduleStructureLiveData.value?.data,
-            selectedCoursesLiveData.value?.data.orEmpty(),
-            enabled
-        )
-        coursePlanProjectionActionSource = source
-        coursePlanProjectionActionLiveData.addSource(source) { state ->
-            coursePlanProjectionActionLiveData.value = state
-            if (state.state != DataState.STATE.NOTHING) {
-                coursePlanProjectionActionLiveData.removeSource(source)
-                coursePlanProjectionActionSource = null
-                if (state.state == DataState.STATE.SUCCESS && state.data != null) {
-                    courseSelectionDraftLiveData.value = state.data?.draft
-                } else if (state.state == DataState.STATE.FETCH_FAILED) {
-                    courseSelectionDraftLiveData.value = timetableRepository.courseSelectionDraft(term)
-                }
-            }
-        }
-    }
-
-    fun consumeCoursePlanProjectionAction() {
-        coursePlanProjectionActionLiveData.value = DataState(DataState.STATE.NOTHING)
     }
 
     fun clearCoursePlan(): Boolean {
         val term = selectedTermDisplay.current() ?: return false
-        runCoursePlanAction(
-            timetableRepository.clearCourseSelectionDraft(
-                term,
-                startDateLiveData.value?.data?.timeInMillis,
-                scheduleStructureLiveData.value?.data,
-                selectedCoursesLiveData.value?.data.orEmpty()
-            )
-        )
+        runCoursePlanAction(timetableRepository.clearCourseSelectionDraft(term))
         return true
     }
 
@@ -1046,14 +941,28 @@ class ShenzhenCourseCatalogViewModel @Inject constructor(
         page: Int
     ) {
         val term = selectedTermDisplay.current() ?: return
+        val source = sourceLiveData.value ?: ShenzhenCourseCatalogSource.AVAILABLE
+        // 培养类别按登录身份决定（本科登录 "1"、深圳研究生登录同站选课 "2"），不允许手动串层。
+        val effectiveStudentType = if (source == ShenzhenCourseCatalogSource.AVAILABLE) {
+            easRepo.getEasToken().getStudentType()
+        } else {
+            studentTypeLiveData.value ?: easRepo.getEasToken().getStudentType()
+        }
+        val rawFilters = selectionFiltersLiveData.value ?: cn.limpu.hita.data.model.eas.ShenzhenCourseQueryFilters()
+        val safeFilters = if (cn.limpu.hita.data.model.eas.ShenzhenCourseCategoryCatalog.isValidCodeForStudentType(rawFilters.courseCategoryCode, effectiveStudentType)) {
+            rawFilters
+        } else {
+            rawFilters.copy(courseCategoryCode = "")
+        }
+        if (safeFilters != rawFilters) selectionFiltersLiveData.value = safeFilters
         queryLiveData.value = ShenzhenCourseCatalogQuery(
-            source = sourceLiveData.value ?: ShenzhenCourseCatalogSource.AVAILABLE,
+            source = source,
             term = term,
             pool = selectedPoolLiveData.value ?: pools.first(),
-            studentType = studentTypeLiveData.value ?: "1",
+            studentType = effectiveStudentType,
             keyword = keyword,
             page = page,
-            filters = selectionFiltersLiveData.value ?: cn.limpu.hita.data.model.eas.ShenzhenCourseQueryFilters(),
+            filters = safeFilters,
         )
     }
 

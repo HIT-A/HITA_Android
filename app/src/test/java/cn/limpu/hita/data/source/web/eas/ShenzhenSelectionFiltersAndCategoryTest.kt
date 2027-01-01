@@ -21,44 +21,58 @@ import org.junit.Test
 class ShenzhenSelectionFiltersAndCategoryTest {
 
     @Test
-    fun `category catalog has all 37 official nodes with multi-level hierarchy`() {
+    fun `category catalog has confirmed 37 nodes with exact fdm hierarchy 19 roots 10 level2 8 level3`() {
         assertEquals(37, ShenzhenCourseCategoryCatalog.all.size)
         assertEquals(37, ShenzhenCourseCategoryCatalog.all.map { it.code }.toSet().size)
-        assertEquals(27, ShenzhenCourseCategoryCatalog.roots.size)
-        assertEquals(6, ShenzhenCourseCategoryCatalog.all.count { it.level == 2 })
-        assertEquals(4, ShenzhenCourseCategoryCatalog.all.count { it.level == 3 })
+        assertEquals("一级应为 19 个（14/15/16/17 属于二级而非一级）", 19, ShenzhenCourseCategoryCatalog.roots.size)
+        assertEquals("二级应为 10 个（全部属于文理通识）", 10, ShenzhenCourseCategoryCatalog.all.count { it.level == 2 })
+        assertEquals("三级应为 8 个（挂在 4 个二级分类下）", 8, ShenzhenCourseCategoryCatalog.all.count { it.level == 3 })
 
-        // 文理通识一级 -> 二级 -> 三级完整链路
-        assertEquals("文理通识", ShenzhenCourseCategoryCatalog.nodeByCode("04")?.name)
-        val wltz = ShenzhenCourseCategoryCatalog.all.first { it.name == "文理通识" }
-        assertEquals("04", wltz.code)
+        val wltz = ShenzhenCourseCategoryCatalog.nodeByCode("04")
+        assertEquals("文理通识", wltz?.name)
         assertEquals(
-            listOf("艺术鉴赏与创作", "科学探索与创新", "社会与当代中国", "世界文明与对话", "哲学与道德思考", "中国文史经典"),
-            ShenzhenCourseCategoryCatalog.childrenOf(wltz.code).map { it.name },
+            listOf("0401", "0402", "0403", "0404", "0405", "0406", "14", "15", "16", "17"),
+            ShenzhenCourseCategoryCatalog.childrenOf(wltz!!.code).map { it.code },
         )
+        // 其余 18 个一级分类下均无子分类（全库子记录只挂在文理通识这棵子树下）
+        assertTrue(ShenzhenCourseCategoryCatalog.roots.filter { it.code != "04" }.all {
+            ShenzhenCourseCategoryCatalog.childrenOf(it.code).isEmpty()
+        })
         assertEquals(
             listOf("美育类", "艺术鉴赏与创作其他"),
             ShenzhenCourseCategoryCatalog.childrenOf("0401").map { it.name },
         )
-        assertEquals(
-            listOf("社会与当代中国其他", "四史类课"),
-            ShenzhenCourseCategoryCatalog.childrenOf("0403").map { it.name },
-        )
-        assertEquals("文理通识 › 艺术鉴赏与创作 › 美育类", ShenzhenCourseCategoryCatalog.breadcrumb("040101"))
-        assertEquals("文理通识 › 社会与当代中国 › 四史类课", ShenzhenCourseCategoryCatalog.breadcrumb("040303"))
+        assertEquals(listOf("心理类", "社科其他", "思政类选择性必修课程"), ShenzhenCourseCategoryCatalog.childrenOf("16").map { it.name })
+        assertEquals(listOf("人文艺术其他"), ShenzhenCourseCategoryCatalog.childrenOf("17").map { it.name })
+        assertEquals("文理通识 › 社会科学类 › 心理类", ShenzhenCourseCategoryCatalog.breadcrumb("23"))
+        assertEquals("文理通识 › 人文与艺术类 › 人文艺术其他", ShenzhenCourseCategoryCatalog.breadcrumb("22"))
+        assertEquals(3, ShenzhenCourseCategoryCatalog.nodeByCode("23")!!.level)
+        assertEquals(2, ShenzhenCourseCategoryCatalog.nodeByCode("14")!!.level)
+    }
+
+    @Test
+    fun `graduate dictionary has 52 top-level categories and isolates codes from undergraduate`() {
+        assertEquals(52, ShenzhenCourseCategoryCatalog.gradAll.size)
+        assertTrue(ShenzhenCourseCategoryCatalog.gradAll.all { it.level == 1 && it.parentCode == "-1" })
+        assertEquals(ShenzhenCourseCategoryCatalog.gradAll.map { it.code }.toSet().size, 52)
+        assertEquals(52, ShenzhenCourseCategoryCatalog.allForStudentType("2").size)
+        assertEquals(37, ShenzhenCourseCategoryCatalog.allForStudentType("1").size)
+        assertTrue("研究生能选研究生一级类别", ShenzhenCourseCategoryCatalog.isValidCodeForStudentType("122", "2"))
+        assertFalse("研究生身份不应传本科专属二三级代码", ShenzhenCourseCategoryCatalog.isValidCodeForStudentType("040101", "2"))
+        assertFalse("本科身份不应传研究生 1xx 代码", ShenzhenCourseCategoryCatalog.isValidCodeForStudentType("122", "1"))
+        assertEquals("硕士生数学基础课或基础理论课", ShenzhenCourseCategoryCatalog.displayNameForStudentType("122", "2"))
     }
 
     @Test
     fun `default visible nodes include all second and third level items and fold or search works`() {
         val visible = ShenzhenCourseCategoryCatalog.visibleNodes(ShenzhenCourseCategoryCatalog.defaultExpandedCodes)
+        assertEquals("默认展开全部含子类的父节点后 37 项应全部直接可见", 37, visible.size)
         for (node in ShenzhenCourseCategoryCatalog.all.filter { it.level >= 2 }) {
             assertTrue("默认展开下应可见二三级节点 ${node.name}", visible.any { it.code == node.code })
         }
-        // 折叠文理通识后其所有后代不可见
         val collapsed = ShenzhenCourseCategoryCatalog.visibleNodes(ShenzhenCourseCategoryCatalog.defaultExpandedCodes - "04")
         assertFalse(collapsed.any { it.level >= 2 })
-        assertEquals(27, collapsed.size)
-        // 搜索可直接定位深层分类
+        assertEquals(19, collapsed.size)
         val searched = ShenzhenCourseCategoryCatalog.visibleNodes(emptySet(), query = "美育")
         assertEquals(listOf("040101"), searched.map { it.code })
     }

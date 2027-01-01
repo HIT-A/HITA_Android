@@ -9,6 +9,7 @@ import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -193,8 +194,6 @@ class ShenzhenCourseCatalogActivity :
                     CoursePlanPreviewScreen(
                         viewModel = viewModel,
                         onBack = { isShowingCoursePlanPreview = false },
-                        onShowInTimetable = { viewModel.setCoursePlanProjectionEnabled(true) },
-                        onHideFromTimetable = { viewModel.setCoursePlanProjectionEnabled(false) },
                         onClearDraft = { viewModel.clearCoursePlan() }
                     )
                 } else {
@@ -246,6 +245,7 @@ class ShenzhenCourseCatalogActivity :
                         onQuickSubmitCourse = { course -> viewModel.submitSingleCourseDirect(course) },
                         onReconfirmDirect = { viewModel.reconfirmDirectResults() },
                         selectionFilters = selectionFilters,
+                        loginStudentType = viewModel.loginStudentType,
                         onToggleIgnoreConflicting = viewModel::setIgnoreConflicting,
                         onToggleIgnoreZeroCapacity = viewModel::setIgnoreZeroCapacity,
                         onSelectCourseCategory = viewModel::setCourseCategory,
@@ -429,32 +429,6 @@ class ShenzhenCourseCatalogActivity :
                 else -> Unit
             }
         }
-        viewModel.coursePlanProjectionActionLiveData.observe(this) { state ->
-            when (state.state) {
-                DataState.STATE.SUCCESS -> {
-                    val timetableId = state.data?.timetableId
-                    WidgetUtils.sendRefreshToAll(this)
-                    viewModel.consumeCoursePlanProjectionAction()
-                    if (timetableId != null) {
-                        isShowingCoursePlanPreview = false
-                        ActivityUtils.startTimetableDetailActivity(this, timetableId)
-                    } else {
-                        Toast.makeText(this, "选课预览已从时间表隐藏", Toast.LENGTH_SHORT).show()
-                    }
-                }
-                DataState.STATE.FETCH_FAILED -> {
-                    val message = state.message ?: "选课预览课表生成失败"
-                    viewModel.consumeCoursePlanProjectionAction()
-                    Toast.makeText(this, message, Toast.LENGTH_LONG).show()
-                }
-                DataState.STATE.LOADING -> Toast.makeText(
-                    this,
-                    state.message ?: "正在准备选课预览，完成后会自动打开",
-                    Toast.LENGTH_SHORT
-                ).show()
-                else -> Unit
-            }
-        }
         viewModel.selectionCommandEventLiveData.observe(this) { result ->
             result ?: return@observe
             val message = when (result) {
@@ -545,7 +519,7 @@ class ShenzhenCourseCatalogActivity :
         val current = viewModel.selectedPoolLiveData.value
         val checked = viewModel.pools.indexOfFirst { it.code == current?.code }.coerceAtLeast(0)
         MaterialAlertDialogBuilder(this)
-            .setTitle("选择课程类型")
+            .setTitle("选择选课池")
             .setSingleChoiceItems(labels, checked) { dialog, which ->
                 viewModel.selectPool(viewModel.pools[which])
                 dialog.dismiss()
@@ -676,6 +650,7 @@ private fun ShenzhenCourseCatalogScreen(
     onQuickSubmitCourse: (ShenzhenCourseCatalogItem) -> Unit = {},
     onReconfirmDirect: () -> Unit = {},
     selectionFilters: ShenzhenCourseQueryFilters = ShenzhenCourseQueryFilters(),
+    loginStudentType: String = "1",
     onToggleIgnoreConflicting: (Boolean) -> Unit = {},
     onToggleIgnoreZeroCapacity: (Boolean) -> Unit = {},
     onSelectCourseCategory: (String) -> Unit = {},
@@ -829,6 +804,7 @@ private fun ShenzhenCourseCatalogScreen(
     if (showCategoryPicker) {
         CourseCategoryPickerDialog(
             selectedCode = selectionFilters.courseCategoryCode,
+            studentType = loginStudentType,
             onSelect = { code ->
                 showCategoryPicker = false
                 onSelectCourseCategory(code)
@@ -944,30 +920,74 @@ private fun ShenzhenCourseCatalogScreen(
             return@Column
         }
 
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = tokens.spacing.lg),
-            horizontalArrangement = Arrangement.spacedBy(tokens.spacing.sm)
-        ) {
-            FilterChip(
-                selected = source == ShenzhenCourseCatalogSource.AVAILABLE,
-                onClick = { onSelectSource(ShenzhenCourseCatalogSource.AVAILABLE) },
-                label = {
-                    Text(
-                        if (graduateMode) stringResource(R.string.graduate_catalog_source_candidates)
-                        else "教务选课池",
-                        maxLines = 1,
-                    )
-                },
-                modifier = Modifier.weight(1f)
-            )
-            FilterChip(
-                selected = source == ShenzhenCourseCatalogSource.SCHOOL,
-                onClick = { onSelectSource(ShenzhenCourseCatalogSource.SCHOOL) },
-                label = { Text("全校课表", maxLines = 1) },
-                modifier = Modifier.weight(1f)
-            )
+        if (!graduateMode && source == ShenzhenCourseCatalogSource.AVAILABLE) {
+            // 「教务选课池」一行：左侧来源切换，右侧明确标注「选课池」的池选择框（不与「课程类别」混淆）。
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = tokens.spacing.lg),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                FilterChip(
+                    selected = true,
+                    onClick = { onSelectSource(ShenzhenCourseCatalogSource.AVAILABLE) },
+                    label = { Text("教务选课池", fontSize = 12.sp, maxLines = 1) },
+                )
+                FilterChip(
+                    selected = false,
+                    onClick = { onSelectSource(ShenzhenCourseCatalogSource.SCHOOL) },
+                    label = { Text("全校课表", fontSize = 12.sp, maxLines = 1) },
+                )
+                Spacer(modifier = Modifier.weight(1f))
+                val poolLabel = "选课池：${pool?.name ?: "选择"}"
+                Surface(
+                    onClick = onSelectPool,
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.52f),
+                    modifier = Modifier
+                        .heightIn(min = 36.dp)
+                        .testTag("selection_pool_selector"),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(poolLabel, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Icon(
+                            painter = painterResource(R.drawable.ic_baseline_arrow_drop_down_24),
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
+                }
+            }
+        } else {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = tokens.spacing.lg),
+                horizontalArrangement = Arrangement.spacedBy(tokens.spacing.sm)
+            ) {
+                FilterChip(
+                    selected = source == ShenzhenCourseCatalogSource.AVAILABLE,
+                    onClick = { onSelectSource(ShenzhenCourseCatalogSource.AVAILABLE) },
+                    label = {
+                        Text(
+                            if (graduateMode) stringResource(R.string.graduate_catalog_source_candidates)
+                            else "教务选课池",
+                            maxLines = 1,
+                        )
+                    },
+                    modifier = Modifier.weight(1f)
+                )
+                FilterChip(
+                    selected = source == ShenzhenCourseCatalogSource.SCHOOL,
+                    onClick = { onSelectSource(ShenzhenCourseCatalogSource.SCHOOL) },
+                    label = { Text("全校课表", maxLines = 1) },
+                    modifier = Modifier.weight(1f)
+                )
+            }
         }
         if (graduateMode) {
             Text(
@@ -1015,6 +1035,8 @@ private fun ShenzhenCourseCatalogScreen(
                 source == ShenzhenCourseCatalogSource.AVAILABLE -> onSelectPool
                 else -> onSelectStudentType
             },
+            loginStudentType = loginStudentType,
+            showCategoryInSecondarySlot = !graduateMode && source == ShenzhenCourseCatalogSource.AVAILABLE,
             showSelectionFilters = !graduateMode && source == ShenzhenCourseCatalogSource.AVAILABLE,
             filters = selectionFilters,
             onToggleIgnoreConflicting = onToggleIgnoreConflicting,
@@ -1740,6 +1762,8 @@ private fun CatalogFilters(
     onSearch: () -> Unit,
     onSelectTerm: () -> Unit,
     onSelectSecondary: () -> Unit,
+    loginStudentType: String = "1",
+    showCategoryInSecondarySlot: Boolean = false,
     showSelectionFilters: Boolean = false,
     filters: ShenzhenCourseQueryFilters = ShenzhenCourseQueryFilters(),
     onToggleIgnoreConflicting: (Boolean) -> Unit = {},
@@ -1754,10 +1778,25 @@ private fun CatalogFilters(
     Column(modifier = modifier.fillMaxWidth()) {
         Row(
             horizontalArrangement = Arrangement.spacedBy(tokens.spacing.sm),
+            verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier.fillMaxWidth(),
         ) {
             FilterValue(termName, onSelectTerm, Modifier.weight(1f))
-            FilterValue(secondaryName, onSelectSecondary, Modifier.weight(1f))
+            if (showCategoryInSecondarySlot) {
+                // 唯一的「课程类别」选择入口放在选学期旁边；下方不再重复出现课程类别选择控件。
+                val categoryText = ShenzhenCourseCategoryCatalog.displayNameForStudentType(
+                    filters.courseCategoryCode, loginStudentType,
+                )
+                FilterValue(
+                    text = if (filters.courseCategoryCode.isBlank()) "课程类别：全部" else "课程类别：$categoryText",
+                    onClick = onOpenCategoryPicker,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("filter_course_category"),
+                )
+            } else {
+                FilterValue(secondaryName, onSelectSecondary, Modifier.weight(1f))
+            }
         }
         OutlinedTextField(
             value = keyword,
@@ -1799,73 +1838,132 @@ private fun CatalogFilters(
                 .testTag("catalog_keyword_input"),
         )
 
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(tokens.spacing.xs),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-            modifier = Modifier.fillMaxWidth().padding(top = tokens.spacing.xs),
-        ) {
-            if (showSelectionFilters) {
-                FilterChip(
+        if (showSelectionFilters) {
+            // 同一行、不换行、四等宽统一高度/圆角/字号的按钮组：忽略冲突、忽略零余量、智能推荐、选课预览。
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth().padding(top = tokens.spacing.xs),
+            ) {
+                SelectionControlPill(
+                    text = "忽略冲突",
                     selected = filters.ignoreConflicting,
+                    isToggle = true,
                     onClick = { onToggleIgnoreConflicting(!filters.ignoreConflicting) },
-                    label = { Text("忽略冲突", fontSize = 12.sp, maxLines = 1) },
-                    modifier = Modifier.testTag("filter_ignore_conflict"),
+                    modifier = Modifier.weight(1f).testTag("filter_ignore_conflict"),
                 )
-                FilterChip(
+                SelectionControlPill(
+                    text = "忽略零余量",
                     selected = filters.ignoreZeroCapacity,
+                    isToggle = true,
                     onClick = { onToggleIgnoreZeroCapacity(!filters.ignoreZeroCapacity) },
-                    label = { Text("忽略零余量", fontSize = 12.sp, maxLines = 1) },
-                    modifier = Modifier.testTag("filter_ignore_zero_capacity"),
+                    modifier = Modifier.weight(1f).testTag("filter_ignore_zero_capacity"),
                 )
-                val categoryLabel = if (filters.courseCategoryCode.isBlank()) {
-                    "课程类别"
-                } else {
-                    ShenzhenCourseCategoryCatalog.displayName(filters.courseCategoryCode)
+                if (onRecommend != null) {
+                    SelectionControlPill(
+                        text = "智能推荐",
+                        selected = false,
+                        isToggle = false,
+                        onClick = onRecommend,
+                        modifier = Modifier.weight(1f).testTag("catalog_smart_recommend"),
+                    )
                 }
-                FilterChip(
-                    selected = filters.courseCategoryCode.isNotBlank(),
-                    onClick = onOpenCategoryPicker,
-                    label = { Text(categoryLabel, fontSize = 12.sp, maxLines = 1) },
-                    modifier = Modifier.testTag("filter_course_category"),
-                )
-            }
-            if (onRecommend != null) {
-                TextButton(
-                    onClick = onRecommend,
-                    contentPadding = PaddingValues(horizontal = tokens.spacing.sm),
-                    modifier = Modifier.testTag("catalog_smart_recommend"),
-                ) {
-                    Text("智能推荐", fontSize = 12.sp, color = MaterialTheme.colorScheme.primary, maxLines = 1)
+                if (onShowCoursePlan != null) {
+                    SelectionControlPill(
+                        text = "选课预览",
+                        selected = false,
+                        isToggle = false,
+                        onClick = onShowCoursePlan,
+                        modifier = Modifier.weight(1f).testTag("catalog_course_plan_preview"),
+                    )
                 }
             }
-            if (onShowCoursePlan != null) {
-                TextButton(
-                    onClick = onShowCoursePlan,
-                    contentPadding = PaddingValues(horizontal = tokens.spacing.sm),
-                    modifier = Modifier.testTag("catalog_course_plan_preview"),
-                ) {
-                    Text("选课预览 $previewCount", fontSize = 12.sp, color = MaterialTheme.colorScheme.primary, maxLines = 1)
+        } else if (onShowCoursePlan != null || onRecommend != null) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(tokens.spacing.sm),
+                modifier = Modifier.fillMaxWidth().padding(top = tokens.spacing.xs),
+            ) {
+                if (onRecommend != null) {
+                    TextButton(
+                        onClick = onRecommend,
+                        contentPadding = PaddingValues(horizontal = tokens.spacing.sm),
+                        modifier = Modifier.testTag("catalog_smart_recommend"),
+                    ) {
+                        Text("智能推荐", fontSize = 12.sp, color = MaterialTheme.colorScheme.primary, maxLines = 1)
+                    }
+                }
+                if (onShowCoursePlan != null) {
+                    TextButton(
+                        onClick = onShowCoursePlan,
+                        contentPadding = PaddingValues(horizontal = tokens.spacing.sm),
+                        modifier = Modifier.testTag("catalog_course_plan_preview"),
+                    ) {
+                        Text("选课预览 $previewCount", fontSize = 12.sp, color = MaterialTheme.colorScheme.primary, maxLines = 1)
+                    }
                 }
             }
         }
     }
 }
 
+@Composable
+private fun SelectionControlPill(
+    text: String,
+    selected: Boolean,
+    isToggle: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val bg = when {
+        isToggle && selected -> MaterialTheme.colorScheme.primaryContainer
+        isToggle -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.52f)
+        else -> MaterialTheme.colorScheme.surface
+    }
+    val fg = when {
+        isToggle && selected -> MaterialTheme.colorScheme.onPrimaryContainer
+        isToggle -> MaterialTheme.colorScheme.onSurfaceVariant
+        else -> MaterialTheme.colorScheme.primary
+    }
+    val border = if (isToggle) null else BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f))
+    Surface(
+        onClick = onClick,
+        modifier = modifier.heightIn(min = 38.dp),
+        shape = RoundedCornerShape(10.dp),
+        color = bg,
+        contentColor = fg,
+        border = border,
+    ) {
+        Box(modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp), contentAlignment = Alignment.Center) {
+            Text(
+                text,
+                fontSize = 12.sp,
+                maxLines = 1,
+                fontWeight = if (isToggle && selected) FontWeight.SemiBold else FontWeight.Medium,
+            )
+        }
+    }
+}
+
 /**
- * 多级课程类别选择对话框：完整展示 27 个一级、文理通识下的二级（艺术鉴赏与创作、科学探索与创新、社会与当代中国等）
- * 及其三级子分类（美育类、艺术鉴赏与创作其他、社会与当代中国其他、四史类课），支持折叠展开与名称搜索，
- * 任意层级点击即可选中（传该级 dm 代码给 p_kclb）。
+ * 课程类别选择对话框（与学期旁唯一类别框配套）：
+ * 本科显示完整 37 项（19 一级 + 文理通识下 10 二级 + 4 个二级下 8 三级，严格按 fdm 层级），默认全部展开可见二三级；
+ * 研究生显示官方 52 项一级类别，支持折叠/名称搜索；任意层级点击选中后传该节点 dm 给 p_kclb。
  */
 @Composable
 private fun CourseCategoryPickerDialog(
     selectedCode: String,
+    studentType: String,
     onSelect: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
     var search by remember { mutableStateOf("") }
-    var expanded by remember { mutableStateOf(ShenzhenCourseCategoryCatalog.defaultExpandedCodes) }
-    val visibleNodes = remember(expanded, search) {
-        ShenzhenCourseCategoryCatalog.visibleNodes(expandedCodes = expanded, query = search)
+    var expanded by remember { mutableStateOf(ShenzhenCourseCategoryCatalog.defaultExpandedFor(studentType)) }
+    val visibleNodes = remember(studentType, expanded, search) {
+        ShenzhenCourseCategoryCatalog.visibleNodesForStudentType(
+            studentType = studentType,
+            expandedCodes = expanded,
+            query = search,
+        )
     }
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -1909,7 +2007,7 @@ private fun CourseCategoryPickerDialog(
                             node = node,
                             selected = node.code == selectedCode,
                             expanded = node.code in expanded,
-                            queryActive = search.isNotBlank(),
+                            queryActive = search.isNotBlank() || ShenzhenCourseCategoryCatalog.isGraduateStudentType(studentType),
                             onToggleExpand = {
                                 expanded = if (node.code in expanded) expanded - node.code else expanded + node.code
                             },

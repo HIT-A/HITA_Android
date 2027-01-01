@@ -60,6 +60,16 @@ internal class CourseSelectionDraftStore(context: Context) {
             updated
         }
 
+    fun disableAllProjections(): Unit = synchronized(lock) {
+        val payload = payload()
+        if (payload.drafts.none { it.projectionEnabled }) return
+        val now = System.currentTimeMillis()
+        val updated = payload.copy(
+            drafts = payload.drafts.map { d -> if (d.projectionEnabled) d.copy(projectionEnabled = false, updatedAtMillis = now) else d }
+        )
+        persist(updated)
+    }
+
     fun clear(ownerKey: String, termId: String): CourseSelectionDraft = synchronized(lock) {
         val payload = payload()
         val previous = draft(ownerKey, termId)

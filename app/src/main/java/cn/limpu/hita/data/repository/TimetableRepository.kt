@@ -105,6 +105,7 @@ class TimetableRepository @Inject internal constructor(
     )
 
     companion object {
+        private const val LEGACY_COURSE_PLAN_CODE_PREFIX = "COURSE_PLAN:"
         private const val EXAM_REMINDER_DAYS = 30
         /** 新建空表的默认学期长度，与常见 20 周教学周一致。 */
         private const val DEFAULT_TERM_WEEKS = 20
@@ -741,139 +742,44 @@ class TimetableRepository @Inject internal constructor(
         return courseSelectionDraftStore.draft(ownerKey, term.id)
     }
 
-    data class CoursePlanProjectionResult(
-        val draft: CourseSelectionDraft,
-        val timetableId: String?
-    )
-
+    /**
+     * 选课预览仅保存在本地草稿清单（SharedPreferences），绝不向 timetable 表写入任何预览课表。
+     * 同时关闭历史遗留的 projectionEnabled 标记，避免触发写库投影。
+     */
     fun setCoursePlanCourse(
         course: ShenzhenCourseCatalogItem,
         term: TermItem,
-        termStartMillis: Long?,
-        schedule: List<TimePeriodInDay>?,
-        selectedCourses: List<ShenzhenCourseCatalogItem>,
-        included: Boolean
+        included: Boolean,
     ): LiveData<DataState<CourseSelectionDraft>> = updateCourseSelectionDraft(term) { ownerKey ->
-        var draft = courseSelectionDraftStore.setCourse(ownerKey, term.id, course, included)
-        if (draft.projectionEnabled && termStartMillis != null && !schedule.isNullOrEmpty()) {
-            if (
-                CoursePlanProjectionPolicy.projectableCourses(
-                    selectedCourses + draft.courses,
-                    schedule.size
-                ).isEmpty()
-            ) {
-                draft = courseSelectionDraftStore.setProjectionEnabled(ownerKey, term.id, false)
-            }
-            syncCoursePlanProjection(ownerKey, term, termStartMillis, schedule, selectedCourses, draft)
-        }
-        draft
+        courseSelectionDraftStore.setProjectionEnabled(ownerKey, term.id, false)
+        courseSelectionDraftStore.setCourse(ownerKey, term.id, course, included)
     }
 
-    fun setCoursePlanProjectionEnabled(
-        term: TermItem,
-        termStartMillis: Long?,
-        schedule: List<TimePeriodInDay>?,
-        selectedCourses: List<ShenzhenCourseCatalogItem>,
-        enabled: Boolean
-    ): LiveData<DataState<CoursePlanProjectionResult>> {
-        val result = MutableLiveData<DataState<CoursePlanProjectionResult>>(
-            DataState(DataState.STATE.NOTHING)
-        )
+    fun clearCourseSelectionDraft(term: TermItem): LiveData<DataState<CourseSelectionDraft>> =
+        updateCourseSelectionDraft(term) { ownerKey ->
+            courseSelectionDraftStore.setProjectionEnabled(ownerKey, term.id, false)
+            courseSelectionDraftStore.clear(ownerKey, term.id)
+        }
+
+    /**
+     * 清理旧版本「在时间表中显示」写进 timetable 表的选课预览课表（code 以 COURSE_PLAN: 开头），
+     * 连同其关联 events/subjects 一并删除并关闭草稿投影开关。只匹配本应用生成的 COURSE_PLAN: 前缀，不碰用户真实课表。
+     */
+    fun purgeLegacyCoursePlanTables() {
         executor.execute {
             runCatching {
-                val ownerKey = FollowedTeachingSectionStore.ownerKey(easPreferenceSource.getEasToken())
-                val current = courseSelectionDraftStore.draft(ownerKey, term.id)
-                if (enabled) {
-                    val effectiveCourses = selectedCourses + current.courses
-                    val validationError = when {
-                        effectiveCourses.isEmpty() -> "本学期没有已选课程，请先加入要预览的课程"
-                        termStartMillis == null ->
-                            "尚未获取到本学期第一教学周日期，暂时无法生成课表预览"
-                        schedule.isNullOrEmpty() ->
-                            "尚未获取到本学期作息时间，暂时无法生成课表预览"
-                        CoursePlanProjectionPolicy.projectableCourses(
-                            effectiveCourses,
-                            schedule.size
-                        ).isEmpty() ->
-                            "已加入课程没有可解析的上课时间，暂时只能查看草稿清单，无法生成课表"
-                        else -> null
-                    }
-                    if (validationError != null) {
-                        if (current.projectionEnabled) {
-                            val disabled = current.copy(projectionEnabled = false)
-                            syncCoursePlanProjection(
-                                ownerKey,
-                                term,
-                                termStartMillis ?: 0L,
-                                schedule.orEmpty(),
-                                selectedCourses,
-                                disabled
-                            )
-                            courseSelectionDraftStore.setProjectionEnabled(ownerKey, term.id, false)
-                        }
-                        error(validationError)
-                    }
+                val legacyTables = timetableDao.getTimetablesSync().filter { row ->
+                    row.code?.startsWith(LEGACY_COURSE_PLAN_CODE_PREFIX) == true
                 }
-
-                val proposed = current.copy(projectionEnabled = enabled)
-                val timetableId = syncCoursePlanProjection(
-                    ownerKey,
-                    term,
-                    termStartMillis ?: 0L,
-                    schedule.orEmpty(),
-                    selectedCourses,
-                    proposed
-                )
-                val persisted = runCatching {
-                    courseSelectionDraftStore.setProjectionEnabled(ownerKey, term.id, enabled)
-                }.getOrElse { error ->
-                    runCatching {
-                        syncCoursePlanProjection(
-                            ownerKey,
-                            term,
-                            termStartMillis ?: 0L,
-                            schedule.orEmpty(),
-                            selectedCourses,
-                            current
-                        )
-                    }
-                    throw error
+                val ids = legacyTables.map { it.id }
+                if (ids.isNotEmpty()) {
+                    timetableDao.deleteTimetablesSync(legacyTables)
+                    eventItemDao.deleteEventsFromTimetablesSync(ids)
+                    subjectDao.deleteSubjectsFromTimetablesSync(ids)
                 }
-                CoursePlanProjectionResult(persisted, timetableId)
-            }.onSuccess {
-                result.postValue(DataState(it, DataState.STATE.SUCCESS))
-            }.onFailure { error ->
-                result.postValue(DataState(DataState.STATE.FETCH_FAILED, error.message))
+                courseSelectionDraftStore.disableAllProjections()
             }
         }
-        return result
-    }
-
-    fun clearCourseSelectionDraft(
-        term: TermItem,
-        termStartMillis: Long?,
-        schedule: List<TimePeriodInDay>?,
-        selectedCourses: List<ShenzhenCourseCatalogItem>
-    ): LiveData<DataState<CourseSelectionDraft>> = updateCourseSelectionDraft(term) { ownerKey ->
-        var draft = courseSelectionDraftStore.clear(ownerKey, term.id)
-        if (
-            draft.projectionEnabled &&
-            CoursePlanProjectionPolicy.projectableCourses(
-                selectedCourses,
-                schedule.orEmpty().size
-            ).isEmpty()
-        ) {
-            draft = courseSelectionDraftStore.setProjectionEnabled(ownerKey, term.id, false)
-        }
-        syncCoursePlanProjection(
-            ownerKey,
-            term,
-            termStartMillis ?: 0L,
-            schedule.orEmpty(),
-            selectedCourses,
-            draft
-        )
-        draft
     }
 
     private fun updateCourseSelectionDraft(
@@ -892,92 +798,6 @@ class TimetableRepository @Inject internal constructor(
             }
         }
         return result
-    }
-
-    @WorkerThread
-    private fun syncCoursePlanProjection(
-        ownerKey: String,
-        term: TermItem,
-        termStartMillis: Long,
-        schedule: List<TimePeriodInDay>,
-        selectedCourses: List<ShenzhenCourseCatalogItem>,
-        draft: CourseSelectionDraft
-    ): String? {
-        val timetableCode = "COURSE_PLAN:$ownerKey:${term.id}"
-        val existing = timetableDao.getTimetableByEASCodeSync(timetableCode)
-        val courses = CoursePlanProjectionPolicy.projectableCourses(
-            selectedCourses + draft.courses,
-            schedule.size
-        )
-        if (!draft.projectionEnabled || courses.isEmpty()) {
-            existing?.let {
-                timetableDao.deleteTimetablesSync(listOf(it))
-                eventItemDao.deleteEventsFromTimetablesSync(listOf(it.id))
-                subjectDao.deleteSubjectsFromTimetablesSync(listOf(it.id))
-            }
-            return null
-        }
-
-        val projection = existing ?: Timetable()
-        projection.code = timetableCode
-        projection.name = "选课预览 · ${term.yearCode}-${term.termCode}"
-        projection.startTime = java.sql.Timestamp(TimeTools.getMonday(termStartMillis).timeInMillis)
-        projection.scheduleStructure = schedule
-        val subjects = mutableListOf<cn.limpu.hita.data.model.timetable.TermSubject>()
-        val events = mutableListOf<EventItem>()
-        courses.forEach { course ->
-            val courseId = course.taskId.ifBlank { course.id }
-            val subjectId = stableUuid("$timetableCode:subject:$courseId")
-            subjects += cn.limpu.hita.data.model.timetable.TermSubject().apply {
-                id = subjectId
-                name = course.courseName
-                timetableId = projection.id
-                code = course.courseCode.ifBlank { null }
-                key = courseId
-                credit = course.credits.toFloatOrNull() ?: 0f
-                school = course.offeringCollege.ifBlank { null }
-                nature = course.courseNature.ifBlank { null }
-                selectCategory = course.selectionPoolName.ifBlank { null }
-                color = ColorTools.colorForName(course.courseName)
-            }
-            course.meetings.forEachIndexed { meetingIndex, meeting ->
-                if (!meeting.isStructurallyComplete() ||
-                    meeting.beginPeriod - 1 !in schedule.indices ||
-                    meeting.endPeriod - 1 !in schedule.indices
-                ) return@forEachIndexed
-                meeting.weeks.forEach { week ->
-                    val timestamps = projection.getTimestamps(
-                        week,
-                        meeting.weekday,
-                        meeting.beginPeriod,
-                        meeting.endPeriod
-                    )
-                    events += EventItem().apply {
-                        id = stableUuid("$timetableCode:event:$courseId:$meetingIndex:$week")
-                        type = EventItem.TYPE.CLASS
-                        source = "${EventItem.SOURCE_COURSE_PLAN}:$ownerKey"
-                        name = course.courseName
-                        place = meeting.location
-                        teacher = meeting.teacher.ifBlank { course.teacher }
-                        this.subjectId = subjectId
-                        timetableId = projection.id
-                        from.time = timestamps[0]
-                        to.time = timestamps[1]
-                        fromNumber = meeting.beginPeriod
-                        lastNumber = meeting.endPeriod - meeting.beginPeriod + 1
-                    }
-                }
-            }
-        }
-        projection.endTime = java.sql.Timestamp(
-            events.maxOfOrNull { it.to.time } ?: (projection.startTime.time + 18L * WEEK_MILLS)
-        )
-        eventItemDao.deleteEventsFromTimetablesSync(listOf(projection.id))
-        subjectDao.deleteSubjectsFromTimetablesSync(listOf(projection.id))
-        timetableDao.saveTimetableSync(projection)
-        subjectDao.saveSubjectsSync(subjects)
-        eventItemDao.saveEvents(events)
-        return projection.id
     }
 
     @WorkerThread
