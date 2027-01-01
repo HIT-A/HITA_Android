@@ -81,9 +81,9 @@ class CampusContactsAndMoreGateE2eTest {
                 textPresent(R.string.campus_contacts_title)
                 textPresent(R.string.navi_useful_links_sub)
                 textPresent(R.string.campus_contacts_title, click = true)
-                // 进入校园通讯录速查页：当前登录校区徽标与搜索框出现
-                assertTrue(device.wait(Until.hasObject(By.text("哈尔滨工业大学（深圳）")), 10_000))
+                // 进入校园通讯录速查页：校区徽标已按要求删除，搜索框与深圳独有部门数据出现
                 assertTrue(device.wait(Until.hasObject(By.text(context.getString(R.string.campus_contacts_search_hint))), 10_000))
+                assertFalse("顶部校区框应已删除，不再显示校区名徽标", device.hasObject(By.text("哈尔滨工业大学（深圳）")))
             }
         }
     }
@@ -175,28 +175,37 @@ class CampusContactsAndMoreGateE2eTest {
             ActivityScenario.launch<CampusContactsActivity>(
                 Intent(context, CampusContactsActivity::class.java),
             ).use { scenario ->
-                assertTrue(device.wait(Until.hasObject(By.text("哈尔滨工业大学（深圳）")), 10_000))
-                // 切到本部账号：Compose 收到 LiveData 新 token 后立刻切到本部通讯录，旧深圳徽标消失
-                seedToken(loggedInToken(EASToken.Campus.BENBU, sessionGen = 902L))
-                assertTrue(device.wait(Until.hasObject(By.text("哈尔滨工业大学（校本部）")), 10_000))
-                assertFalse(device.hasObject(By.text("哈尔滨工业大学（深圳）")))
+                assertTrue(device.wait(Until.hasObject(By.text(context.getString(R.string.campus_contacts_search_hint))), 10_000))
+                assertFalse("校区徽标框已删除，不再显示校区名徽标", device.hasObject(By.text("哈尔滨工业大学（深圳）")))
 
-                // 在本部账号下搜索深圳专属人李钊颖 → 不可见
+                // 先在深圳搜深圳专属人李钊颖可查到（正向证明搜索通道与当前深圳目录生效）
+                val editSz = device.wait(Until.findObject(By.clazz("android.widget.EditText")), 10_000)
+                assertNotNull(editSz)
+                editSz!!.text = "李钊颖"
+                assertTrue(device.wait(Until.hasObject(By.text("李钊颖")), 8_000))
+                assertTrue(device.findObjects(By.text("李钊颖")).any { it.className != "android.widget.EditText" })
+                editSz.text = ""
+                device.waitForIdle()
+
+                // 切到本部账号：无深圳徽标（徽标已删），且深圳专属人李钊颖在本部搜不到
+                seedToken(loggedInToken(EASToken.Campus.BENBU, sessionGen = 902L))
+                assertTrue(device.wait(Until.hasObject(By.text(context.getString(R.string.campus_contacts_search_hint))), 8_000))
+                assertFalse(device.hasObject(By.text("哈尔滨工业大学（校本部）")))
+
                 val edit = device.wait(Until.findObject(By.clazz("android.widget.EditText")), 10_000)
                 assertNotNull(edit)
                 edit!!.text = "李钊颖"
                 device.waitForIdle()
-                // 搜索输入框自身持有查询词「李钊颖」，只断言结果区非输入框节点不出现该姓名
                 assertFalse(
                     device.findObjects(By.text("李钊颖")).any { it.className != "android.widget.EditText" },
                 )
                 edit.text = ""
                 device.waitForIdle()
 
-                // 再切到威海账号 → 威海徽标与水电暖报修可查
+                // 再切到威海账号 → 威海水电暖报修可查且本部搜索不残留
                 seedToken(loggedInToken(EASToken.Campus.WEIHAI, sessionGen = 903L))
-                assertTrue(device.wait(Until.hasObject(By.text("哈尔滨工业大学（威海）")), 10_000))
-                assertFalse(device.hasObject(By.text("哈尔滨工业大学（校本部）")))
+                assertFalse(device.hasObject(By.text("哈尔滨工业大学（威海）")))
+                assertFalse(device.hasObject(By.text("李钊颖")))
 
                 val editWh = device.wait(Until.findObject(By.clazz("android.widget.EditText")), 10_000)
                 editWh!!.text = "水电暖"
@@ -213,7 +222,8 @@ class CampusContactsAndMoreGateE2eTest {
             ActivityScenario.launch<CampusContactsActivity>(
                 Intent(context, CampusContactsActivity::class.java),
             ).use { scenario ->
-                assertTrue(device.wait(Until.hasObject(By.text("哈尔滨工业大学（深圳）")), 10_000))
+                assertTrue(device.wait(Until.hasObject(By.text(context.getString(R.string.campus_contacts_search_hint))), 10_000))
+                assertFalse(device.hasObject(By.text("哈尔滨工业大学（深圳）")))
 
                 val dialed = mutableListOf<String>()
                 scenario.onActivity { activity ->
@@ -298,7 +308,8 @@ class CampusContactsAndMoreGateE2eTest {
                 backBtn!!.click()
                 assertTrue(device.wait(Until.gone(By.text(officialLabel)), 8_000))
                 assertTrue(device.wait(Until.hasObject(By.text(categoryHeader)), 8_000))
-                assertTrue(device.wait(Until.hasObject(By.text("哈尔滨工业大学（深圳）")), 8_000))
+                scrollListToTop()
+                assertTrue(device.wait(Until.hasObject(By.text(context.getString(R.string.campus_contacts_search_hint))), 8_000))
             }
         }
     }
@@ -422,6 +433,15 @@ class CampusContactsAndMoreGateE2eTest {
             device.wait(Until.hasObject(By.desc(context.getString(R.string.today_back))), 5_000),
         )
         device.waitForIdle()
+    }
+
+    private fun scrollListToTop() {
+        val w = context.resources.displayMetrics.widthPixels / 2
+        val h = context.resources.displayMetrics.heightPixels
+        repeat(4) {
+            device.swipe(w, (h * 0.32).toInt(), w, (h * 0.82).toInt(), 12)
+            device.waitForIdle()
+        }
     }
 
     /** 在屏幕中部安全区纵向滑动，直到目标文本节点可见且未超出屏幕裁剪区域。 */

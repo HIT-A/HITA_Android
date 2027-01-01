@@ -342,20 +342,6 @@ private fun CampusHeaderControls(
     }
 
     Column(modifier = Modifier.fillMaxWidth()) {
-        Surface(
-            modifier = Modifier.padding(start = tokens.spacing.lg, bottom = tokens.spacing.xs),
-            shape = MaterialTheme.shapes.small,
-            color = MaterialTheme.colorScheme.primaryContainer,
-        ) {
-            Text(
-                text = directory.campusTitle,
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onPrimaryContainer,
-                modifier = Modifier.padding(horizontal = tokens.spacing.md, vertical = tokens.spacing.xs),
-            )
-        }
-
         OutlinedTextField(
             value = query,
             onValueChange = onQueryChange,
