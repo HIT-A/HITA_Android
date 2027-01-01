@@ -13,6 +13,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -77,7 +79,10 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
@@ -95,6 +100,9 @@ import cn.limpu.hita.data.model.eas.GraduateSelectionCategory
 import cn.limpu.hita.data.model.eas.ShenzhenCourseCatalogItem
 import cn.limpu.hita.data.model.eas.ShenzhenCourseCatalogPage
 import cn.limpu.hita.data.model.eas.ShenzhenCourseCatalogSource
+import cn.limpu.hita.data.model.eas.ShenzhenCourseCategoryCatalog
+import cn.limpu.hita.data.model.eas.ShenzhenCourseCategoryNode
+import cn.limpu.hita.data.model.eas.ShenzhenCourseQueryFilters
 import cn.limpu.hita.data.model.eas.ShenzhenCourseAttachment
 import cn.limpu.hita.data.model.eas.ShenzhenCourseAttachmentKind
 import cn.limpu.hita.data.model.eas.ShenzhenHistoricalFailureReport
@@ -209,6 +217,7 @@ class ShenzhenCourseCatalogActivity :
                     val selectionJobs by viewModel.selectionJobsLiveData.observeAsState(emptyList())
                     val inlineResults by viewModel.inlineSubmissionResultsLiveData.observeAsState(emptyMap())
                     val isDirectSubmitting by viewModel.isDirectSubmittingLiveData.observeAsState(false)
+                    val selectionFilters by viewModel.selectionFiltersLiveData.observeAsState(ShenzhenCourseQueryFilters())
                     val graduateCategories by viewModel.graduateCategories.observeAsState(emptyList())
                     val graduateFilters by viewModel.graduateFilters.observeAsState()
                     val graduateMode = viewModel.isGraduateCatalog
@@ -236,6 +245,10 @@ class ShenzhenCourseCatalogActivity :
                         isDirectSubmitting = isDirectSubmitting,
                         onQuickSubmitCourse = { course -> viewModel.submitSingleCourseDirect(course) },
                         onReconfirmDirect = { viewModel.reconfirmDirectResults() },
+                        selectionFilters = selectionFilters,
+                        onToggleIgnoreConflicting = viewModel::setIgnoreConflicting,
+                        onToggleIgnoreZeroCapacity = viewModel::setIgnoreZeroCapacity,
+                        onSelectCourseCategory = viewModel::setCourseCategory,
                         graduateMode = graduateMode,
                         graduateCategories = graduateCategories,
                         graduateFilters = graduateFilters,
@@ -662,6 +675,10 @@ private fun ShenzhenCourseCatalogScreen(
     isDirectSubmitting: Boolean = false,
     onQuickSubmitCourse: (ShenzhenCourseCatalogItem) -> Unit = {},
     onReconfirmDirect: () -> Unit = {},
+    selectionFilters: ShenzhenCourseQueryFilters = ShenzhenCourseQueryFilters(),
+    onToggleIgnoreConflicting: (Boolean) -> Unit = {},
+    onToggleIgnoreZeroCapacity: (Boolean) -> Unit = {},
+    onSelectCourseCategory: (String) -> Unit = {},
     graduateMode: Boolean = false,
     graduateCategories: List<GraduateSelectionCategory> = emptyList(),
     graduateFilters: GraduateFilterOptions? = null,
@@ -735,6 +752,7 @@ private fun ShenzhenCourseCatalogScreen(
         mutableStateOf(graduateCategories.firstOrNull()?.id.orEmpty())
     }
     var showImmediateConfirmation by remember { mutableStateOf(false) }
+    var showCategoryPicker by remember { mutableStateOf(false) }
     val context = LocalContext.current
     var scheduleStep by rememberSaveable { mutableStateOf<ScheduleStep?>(null) }
     var scheduledDateMillis by rememberSaveable { mutableStateOf<Long?>(null) }
@@ -808,6 +826,16 @@ private fun ShenzhenCourseCatalogScreen(
             } else onRetryHistoricalFailure
         )
     }
+    if (showCategoryPicker) {
+        CourseCategoryPickerDialog(
+            selectedCode = selectionFilters.courseCategoryCode,
+            onSelect = { code ->
+                showCategoryPicker = false
+                onSelectCourseCategory(code)
+            },
+            onDismiss = { showCategoryPicker = false },
+        )
+    }
     if (showImmediateConfirmation) {
         ImmediateSelectionConfirmationDialog(
             courses = selectedSubmissionCourses,
@@ -878,6 +906,7 @@ private fun ShenzhenCourseCatalogScreen(
                 }
             },
             actions = {
+                // 紧凑化后的标准重登按钮保留完整文案契约，标题「课程浏览和选课」可同时完整显示。
                 AcademicReloginButton(onConnectWeb)
                 IconButton(onClick = onRefresh) {
                     if (isLoading) {
@@ -927,7 +956,8 @@ private fun ShenzhenCourseCatalogScreen(
                 label = {
                     Text(
                         if (graduateMode) stringResource(R.string.graduate_catalog_source_candidates)
-                        else "教务选课池"
+                        else "教务选课池",
+                        maxLines = 1,
                     )
                 },
                 modifier = Modifier.weight(1f)
@@ -935,26 +965,22 @@ private fun ShenzhenCourseCatalogScreen(
             FilterChip(
                 selected = source == ShenzhenCourseCatalogSource.SCHOOL,
                 onClick = { onSelectSource(ShenzhenCourseCatalogSource.SCHOOL) },
-                label = { Text("全校课表") },
+                label = { Text("全校课表", maxLines = 1) },
                 modifier = Modifier.weight(1f)
             )
         }
-        Text(
-            text = if (graduateMode) {
-                if (source == ShenzhenCourseCatalogSource.AVAILABLE) {
+        if (graduateMode) {
+            Text(
+                text = if (source == ShenzhenCourseCatalogSource.AVAILABLE) {
                     stringResource(R.string.graduate_catalog_candidates_hint)
                 } else {
                     stringResource(R.string.graduate_catalog_school_hint)
-                }
-            } else if (source == ShenzhenCourseCatalogSource.AVAILABLE) {
-                "学校选课任务池 · “必修”是课程性质，不代表你的个人必修"
-            } else {
-                "深圳 Web 教务 · 全校开课数据，只读浏览"
-            },
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            fontSize = 12.sp,
-            modifier = Modifier.padding(horizontal = tokens.spacing.xl)
-        )
+                },
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                fontSize = 11.sp,
+                modifier = Modifier.padding(horizontal = tokens.spacing.lg)
+            )
+        }
 
         CatalogFilters(
             termName = term?.let(TermNameFormatter::fullTermName) ?: "选择学期",
@@ -989,35 +1015,24 @@ private fun ShenzhenCourseCatalogScreen(
                 source == ShenzhenCourseCatalogSource.AVAILABLE -> onSelectPool
                 else -> onSelectStudentType
             },
-            modifier = Modifier.padding(horizontal = tokens.spacing.lg, vertical = tokens.spacing.sm)
+            showSelectionFilters = !graduateMode && source == ShenzhenCourseCatalogSource.AVAILABLE,
+            filters = selectionFilters,
+            onToggleIgnoreConflicting = onToggleIgnoreConflicting,
+            onToggleIgnoreZeroCapacity = onToggleIgnoreZeroCapacity,
+            onOpenCategoryPicker = { showCategoryPicker = true },
+            onRecommend = if (!graduateMode) onRecommend else null,
+            onShowCoursePlan = onShowCoursePlan,
+            previewCount = effectivePreviewCount,
+            modifier = Modifier.padding(horizontal = tokens.spacing.lg, vertical = tokens.spacing.xs)
         )
 
         if (graduateMode) {
             Text(
                 text = stringResource(R.string.graduate_catalog_read_only_hint),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                fontSize = 12.sp,
-                modifier = Modifier.padding(horizontal = tokens.spacing.xl)
+                fontSize = 11.sp,
+                modifier = Modifier.padding(horizontal = tokens.spacing.lg)
             )
-        }
-
-        if (!graduateMode) {
-            Button(
-                onClick = onRecommend,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = tokens.spacing.lg, vertical = tokens.spacing.xs)
-            ) {
-                Text("智能选课推荐")
-            }
-        }
-        OutlinedButton(
-            onClick = onShowCoursePlan,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = tokens.spacing.lg, vertical = tokens.spacing.xs)
-        ) {
-            Text("选课预览 · $effectivePreviewCount（已选 ${selectedCourses.size}）")
         }
 
         if (errorMessage != null) {
@@ -1040,77 +1055,57 @@ private fun ShenzhenCourseCatalogScreen(
             verticalArrangement = Arrangement.spacedBy(tokens.spacing.sm)
         ) {
             if (!graduateMode && source == ShenzhenCourseCatalogSource.AVAILABLE && page != null) {
-                when (openState) {
-                    true -> item(key = "selection-availability-banner") {
-                        val range = listOfNotNull(
-                            page.selectionAvailability?.startsAt,
-                            page.selectionAvailability?.endsAt,
-                        ).joinToString(" – ")
-                        Surface(
-                            modifier = Modifier.fillMaxWidth().testTag("course_selection_open_banner"),
-                            color = MaterialTheme.colorScheme.primaryContainer,
-                            shape = RoundedCornerShape(tokens.radius.md),
+                item(key = "selection-availability-banner") {
+                    val isOpen = openState == true
+                    val avail = page.selectionAvailability
+                    val range = listOfNotNull(avail?.startsAt, avail?.endsAt).joinToString(" – ")
+                    val serverNote = avail?.serverExplanation
+                        ?.let { CourseSelectionMessageSanitizer.sanitize(it) }
+                        ?.takeIf { it.isNotBlank() }
+                    Surface(
+                        modifier = Modifier.fillMaxWidth().testTag(
+                            when (openState) {
+                                true -> "course_selection_open_banner"
+                                false -> "course_selection_closed_banner"
+                                null -> "course_selection_unknown_open_banner"
+                            },
+                        ),
+                        color = if (isOpen) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.secondaryContainer,
+                        shape = RoundedCornerShape(tokens.radius.sm),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = tokens.spacing.sm, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Column(modifier = Modifier.padding(tokens.spacing.md)) {
+                            Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    stringResource(R.string.course_selection_open_banner),
-                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                    fontSize = 13.sp,
+                                    stringResource(
+                                        if (isOpen) R.string.course_selection_open_banner
+                                        else if (openState == false) R.string.course_selection_closed_banner
+                                        else R.string.course_selection_unknown_open_banner,
+                                    ),
+                                    color = if (isOpen) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSecondaryContainer,
+                                    fontSize = 12.sp,
                                     fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
                                 )
-                                if (range.isNotBlank()) {
+                                if (range.isNotBlank() || serverNote != null) {
                                     Text(
-                                        stringResource(R.string.course_selection_window_range, range),
-                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                        fontSize = 11.sp,
-                                        modifier = Modifier.padding(top = 2.dp),
+                                        listOfNotNull(range.takeIf { it.isNotBlank() }, serverNote).joinToString(" · "),
+                                        color = if (isOpen) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSecondaryContainer,
+                                        fontSize = 10.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.padding(top = 1.dp),
                                     )
                                 }
                             }
-                        }
-                    }
-                    else -> item(key = "selection-availability-banner") {
-                        val avail = page.selectionAvailability
-                        val range = listOfNotNull(avail?.startsAt, avail?.endsAt).joinToString(" – ")
-                        val serverNote = avail?.serverExplanation
-                            ?.let { CourseSelectionMessageSanitizer.sanitize(it) }
-                            ?.takeIf { it.isNotBlank() }
-                        Surface(
-                            modifier = Modifier.fillMaxWidth().testTag(
-                                if (openState == false) "course_selection_closed_banner" else "course_selection_unknown_open_banner",
-                            ),
-                            color = MaterialTheme.colorScheme.secondaryContainer,
-                            shape = RoundedCornerShape(tokens.radius.md),
-                        ) {
-                            Column(modifier = Modifier.padding(tokens.spacing.md)) {
-                                Text(
-                                    stringResource(
-                                        if (openState == false) R.string.course_selection_closed_banner
-                                        else R.string.course_selection_unknown_open_banner,
-                                    ),
-                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                )
-                                if (range.isNotBlank()) {
-                                    Text(
-                                        stringResource(R.string.course_selection_window_range, range),
-                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                        fontSize = 11.sp,
-                                        modifier = Modifier.padding(top = 2.dp),
-                                    )
-                                }
-                                if (serverNote != null) {
-                                    Text(
-                                        serverNote,
-                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                        fontSize = 11.sp,
-                                        modifier = Modifier.padding(top = 2.dp),
-                                    )
-                                }
-                                TextButton(onClick = onRefresh) {
-                                    Text(stringResource(R.string.course_selection_refresh_availability), fontSize = 12.sp)
-                                }
+                            TextButton(
+                                onClick = onRefresh,
+                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                                modifier = Modifier.heightIn(min = 30.dp),
+                            ) {
+                                Text(stringResource(R.string.course_selection_refresh_availability), fontSize = 11.sp, maxLines = 1)
                             }
                         }
                     }
@@ -1128,18 +1123,19 @@ private fun ShenzhenCourseCatalogScreen(
                     }
                 }
             }
+            // 顶部只放正在执行/等待中的任务；已结束的历史任务移到列表底部，不再遮挡课程浏览首屏。
             selectionJobItems(
                 activeJobs = if (graduateMode) emptyList() else activeSelectionJobs,
-                terminalJobs = if (graduateMode) emptyList() else terminalSelectionJobs,
+                terminalJobs = emptyList(),
                 onCancel = onCancelSelectionJob,
                 onReconfirm = onConfirmSelectionJob
             )
             if (page != null) {
-                item {
+                item(key = "catalog-page-summary") {
                     Text(
                         text = "共 ${page.total} 条 · 第 ${page.page} 页",
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        fontSize = 12.sp
+                        fontSize = 11.sp
                     )
                 }
                 items(page.items, key = { "${it.source}-${it.id}" }) { item ->
@@ -1172,6 +1168,14 @@ private fun ShenzhenCourseCatalogScreen(
                         hasNext = page.hasNextPage,
                         onPrevious = onPreviousPage,
                         onNext = onNextPage
+                    )
+                }
+                if (!graduateMode && terminalSelectionJobs.isNotEmpty()) {
+                    selectionJobItems(
+                        activeJobs = emptyList(),
+                        terminalJobs = terminalSelectionJobs,
+                        onCancel = onCancelSelectionJob,
+                        onReconfirm = onConfirmSelectionJob,
                     )
                 }
             } else if (isLoading) {
@@ -1220,48 +1224,46 @@ private fun SelectionActionBar(
     Surface(
         modifier = Modifier.navigationBarsPadding(),
         color = MaterialTheme.colorScheme.surface,
-        tonalElevation = 4.dp
+        tonalElevation = 3.dp
     ) {
-        Column(
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = tokens.spacing.lg, vertical = tokens.spacing.sm)
+                .padding(horizontal = tokens.spacing.md, vertical = tokens.spacing.xs),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(tokens.spacing.sm),
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = stringResource(R.string.course_selection_selected_count, selectedCount),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    fontSize = 13.sp,
-                    modifier = Modifier.weight(1f),
+                    fontSize = 12.sp,
+                    maxLines = 1,
                 )
                 if (isSubmitting) {
                     Text(
                         text = stringResource(R.string.course_selection_status_running),
                         color = MaterialTheme.colorScheme.primary,
-                        fontSize = 12.sp,
+                        fontSize = 11.sp,
+                        maxLines = 1,
                     )
                 }
             }
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = tokens.spacing.xs),
-                horizontalArrangement = Arrangement.spacedBy(tokens.spacing.sm)
+            OutlinedButton(
+                onClick = onSchedule,
+                enabled = selectedCount > 0 && !isSubmitting,
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                modifier = Modifier.heightIn(min = 38.dp).testTag("course_selection_schedule_submit"),
             ) {
-                OutlinedButton(
-                    onClick = onSchedule,
-                    enabled = selectedCount > 0 && !isSubmitting,
-                    modifier = Modifier.weight(1f).testTag("course_selection_schedule_submit"),
-                ) {
-                    Text(stringResource(R.string.course_selection_schedule_submit))
-                }
-                Button(
-                    onClick = onSubmitNow,
-                    enabled = selectedCount > 0 && !isSubmitting,
-                    modifier = Modifier.weight(1f).testTag("course_selection_submit_now"),
-                ) {
-                    Text(stringResource(R.string.course_selection_quick_submit))
-                }
+                Text(stringResource(R.string.course_selection_schedule_submit), fontSize = 12.sp, maxLines = 1)
+            }
+            Button(
+                onClick = onSubmitNow,
+                enabled = selectedCount > 0 && !isSubmitting,
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                modifier = Modifier.heightIn(min = 38.dp).testTag("course_selection_submit_now"),
+            ) {
+                Text(stringResource(R.string.course_selection_quick_submit), fontSize = 12.sp, maxLines = 1)
             }
         }
     }
@@ -1728,6 +1730,7 @@ private fun CatalogErrorCard(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun CatalogFilters(
     termName: String,
@@ -1737,44 +1740,234 @@ private fun CatalogFilters(
     onSearch: () -> Unit,
     onSelectTerm: () -> Unit,
     onSelectSecondary: () -> Unit,
+    showSelectionFilters: Boolean = false,
+    filters: ShenzhenCourseQueryFilters = ShenzhenCourseQueryFilters(),
+    onToggleIgnoreConflicting: (Boolean) -> Unit = {},
+    onToggleIgnoreZeroCapacity: (Boolean) -> Unit = {},
+    onOpenCategoryPicker: () -> Unit = {},
+    onRecommend: (() -> Unit)? = null,
+    onShowCoursePlan: (() -> Unit)? = null,
+    previewCount: Int = 0,
     modifier: Modifier = Modifier
 ) {
     val tokens = HitaTheme.tokens
-    val shape = RoundedCornerShape(tokens.radius.lg)
-    Card(
-        modifier = modifier
-            .fillMaxWidth()
-            .hitaGlassCardModifier(shape),
-        shape = shape,
-        colors = hitaGlassCardColors(),
-        border = hitaGlassCardBorder(),
-        elevation = CardDefaults.cardElevation(0.dp)
-    ) {
-        Column(modifier = Modifier.padding(tokens.spacing.md)) {
-            Row(horizontalArrangement = Arrangement.spacedBy(tokens.spacing.sm)) {
-                FilterValue(termName, onSelectTerm, Modifier.weight(1f))
-                FilterValue(secondaryName, onSelectSecondary, Modifier.weight(1f))
-            }
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = tokens.spacing.sm),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(tokens.spacing.sm)
-            ) {
-                OutlinedTextField(
-                    value = keyword,
-                    onValueChange = onKeywordChange,
-                    label = { Text("课程名 / 代码 / 教师") },
-                    singleLine = true,
-                    modifier = Modifier.weight(1f)
+    Column(modifier = modifier.fillMaxWidth()) {
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(tokens.spacing.sm),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            FilterValue(termName, onSelectTerm, Modifier.weight(1f))
+            FilterValue(secondaryName, onSelectSecondary, Modifier.weight(1f))
+        }
+        OutlinedTextField(
+            value = keyword,
+            onValueChange = onKeywordChange,
+            placeholder = { Text("课程名 / 代码 / 教师", fontSize = 13.sp, maxLines = 1) },
+            textStyle = TextStyle(fontSize = 14.sp),
+            singleLine = true,
+            leadingIcon = {
+                Icon(
+                    painter = painterResource(R.drawable.ic_baseline_search_24),
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
                 )
-                IconButton(onClick = onSearch) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_baseline_search_24),
-                        contentDescription = "搜索"
-                    )
+            },
+            trailingIcon = {
+                if (keyword.isNotEmpty()) {
+                    TextButton(
+                        onClick = { onKeywordChange(""); onSearch() },
+                        contentPadding = PaddingValues(horizontal = 6.dp),
+                    ) {
+                        Text("清空", fontSize = 11.sp, maxLines = 1)
+                    }
+                } else {
+                    IconButton(onClick = onSearch, modifier = Modifier.size(38.dp)) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_baseline_search_24),
+                            contentDescription = "搜索",
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
                 }
+            },
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+            keyboardActions = KeyboardActions(onSearch = { onSearch() }),
+            shape = RoundedCornerShape(tokens.radius.md),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = tokens.spacing.xs)
+                .testTag("catalog_keyword_input"),
+        )
+
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(tokens.spacing.xs),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+            modifier = Modifier.fillMaxWidth().padding(top = tokens.spacing.xs),
+        ) {
+            if (showSelectionFilters) {
+                FilterChip(
+                    selected = filters.ignoreConflicting,
+                    onClick = { onToggleIgnoreConflicting(!filters.ignoreConflicting) },
+                    label = { Text("忽略冲突", fontSize = 12.sp, maxLines = 1) },
+                    modifier = Modifier.testTag("filter_ignore_conflict"),
+                )
+                FilterChip(
+                    selected = filters.ignoreZeroCapacity,
+                    onClick = { onToggleIgnoreZeroCapacity(!filters.ignoreZeroCapacity) },
+                    label = { Text("忽略零余量", fontSize = 12.sp, maxLines = 1) },
+                    modifier = Modifier.testTag("filter_ignore_zero_capacity"),
+                )
+                val categoryLabel = if (filters.courseCategoryCode.isBlank()) {
+                    "课程类别"
+                } else {
+                    ShenzhenCourseCategoryCatalog.displayName(filters.courseCategoryCode)
+                }
+                FilterChip(
+                    selected = filters.courseCategoryCode.isNotBlank(),
+                    onClick = onOpenCategoryPicker,
+                    label = { Text(categoryLabel, fontSize = 12.sp, maxLines = 1) },
+                    modifier = Modifier.testTag("filter_course_category"),
+                )
+            }
+            if (onRecommend != null) {
+                TextButton(
+                    onClick = onRecommend,
+                    contentPadding = PaddingValues(horizontal = tokens.spacing.sm),
+                    modifier = Modifier.testTag("catalog_smart_recommend"),
+                ) {
+                    Text("智能推荐", fontSize = 12.sp, color = MaterialTheme.colorScheme.primary, maxLines = 1)
+                }
+            }
+            if (onShowCoursePlan != null) {
+                TextButton(
+                    onClick = onShowCoursePlan,
+                    contentPadding = PaddingValues(horizontal = tokens.spacing.sm),
+                    modifier = Modifier.testTag("catalog_course_plan_preview"),
+                ) {
+                    Text("选课预览 $previewCount", fontSize = 12.sp, color = MaterialTheme.colorScheme.primary, maxLines = 1)
+                }
+            }
+        }
+    }
+}
+
+/**
+ * 多级课程类别选择对话框：完整展示 27 个一级、文理通识下的二级（艺术鉴赏与创作、科学探索与创新、社会与当代中国等）
+ * 及其三级子分类（美育类、艺术鉴赏与创作其他、社会与当代中国其他、四史类课），支持折叠展开与名称搜索，
+ * 任意层级点击即可选中（传该级 dm 代码给 p_kclb）。
+ */
+@Composable
+private fun CourseCategoryPickerDialog(
+    selectedCode: String,
+    onSelect: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var search by remember { mutableStateOf("") }
+    var expanded by remember { mutableStateOf(ShenzhenCourseCategoryCatalog.defaultExpandedCodes) }
+    val visibleNodes = remember(expanded, search) {
+        ShenzhenCourseCategoryCatalog.visibleNodes(expandedCodes = expanded, query = search)
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("选择课程类别", fontSize = 17.sp, fontWeight = FontWeight.SemiBold) },
+        text = {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                OutlinedTextField(
+                    value = search,
+                    onValueChange = { search = it },
+                    placeholder = { Text("搜索类别名称", fontSize = 12.sp) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("course_category_search_input"),
+                )
+                LazyColumn(
+                    modifier = Modifier.fillMaxWidth().heightIn(max = 340.dp).padding(top = HitaTheme.tokens.spacing.xs),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    item(key = "category-all") {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onSelect("") }
+                                .padding(vertical = 10.dp, horizontal = 4.dp)
+                                .testTag("course_category_item_all"),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                "不限类别（全部）",
+                                fontSize = 14.sp,
+                                fontWeight = if (selectedCode.isBlank()) FontWeight.SemiBold else FontWeight.Normal,
+                                color = if (selectedCode.isBlank()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.weight(1f),
+                            )
+                            if (selectedCode.isBlank()) {
+                                Text("✓", color = MaterialTheme.colorScheme.primary, fontSize = 14.sp)
+                            }
+                        }
+                    }
+                    items(visibleNodes, key = { it.code }) { node ->
+                        CategoryNodeRow(
+                            node = node,
+                            selected = node.code == selectedCode,
+                            expanded = node.code in expanded,
+                            queryActive = search.isNotBlank(),
+                            onToggleExpand = {
+                                expanded = if (node.code in expanded) expanded - node.code else expanded + node.code
+                            },
+                            onClick = { onSelect(node.code) },
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("关闭") }
+        },
+    )
+}
+
+@Composable
+private fun CategoryNodeRow(
+    node: ShenzhenCourseCategoryNode,
+    selected: Boolean,
+    expanded: Boolean,
+    queryActive: Boolean,
+    onToggleExpand: () -> Unit,
+    onClick: () -> Unit,
+) {
+    val hasChildren = remember(node.code) { ShenzhenCourseCategoryCatalog.hasChildren(node.code) }
+    Surface(
+        color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
+        shape = RoundedCornerShape(8.dp),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(onClick = onClick)
+                .testTag("course_category_item_${node.code}")
+                .padding(vertical = 8.dp, horizontal = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (hasChildren && !queryActive) {
+                Box(
+                    modifier = Modifier.size(28.dp).clickable(onClick = onToggleExpand),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(if (expanded) "▾" else "▸", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            } else {
+                Spacer(modifier = Modifier.width(28.dp))
+            }
+            Text(
+                text = node.name,
+                fontSize = 14.sp,
+                fontWeight = if (selected || node.level == 1) FontWeight.SemiBold else FontWeight.Normal,
+                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(start = ((node.level - 1) * 14).dp),
+            )
+            if (selected) {
+                Text("✓", color = MaterialTheme.colorScheme.primary, fontSize = 14.sp)
             }
         }
     }
@@ -1783,19 +1976,19 @@ private fun CatalogFilters(
 @Composable
 private fun FilterValue(text: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
     Surface(
-        modifier = modifier.clickable(onClick = onClick),
-        shape = RoundedCornerShape(14.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.58f)
+        modifier = modifier.heightIn(min = 38.dp).clickable(onClick = onClick),
+        shape = RoundedCornerShape(10.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.52f)
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(text, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(text, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 13.sp)
             Icon(
                 painter = painterResource(R.drawable.ic_baseline_arrow_drop_down_24),
                 contentDescription = null,
-                modifier = Modifier.size(18.dp)
+                modifier = Modifier.size(16.dp)
             )
         }
     }
@@ -1832,59 +2025,72 @@ private fun CourseCatalogCard(
         border = hitaGlassCardBorder(),
         elevation = CardDefaults.cardElevation(0.dp)
     ) {
-        Column(modifier = Modifier.padding(tokens.spacing.lg)) {
-            Row(verticalAlignment = Alignment.Top) {
+        Column(modifier = Modifier.padding(tokens.spacing.md)) {
+            // 标题区与右侧学分、「加入预览」统一垂直居中对齐：学分与按钮同一中线，不再因 TextButton 默认内边距上下错位。
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(tokens.spacing.sm),
+            ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(item.courseName, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        item.courseName,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                     if (item.courseCode.isNotBlank()) {
                         Text(
                             item.courseCode,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            fontSize = 12.sp,
-                            modifier = Modifier.padding(top = 2.dp)
+                            fontSize = 11.sp,
+                            modifier = Modifier.padding(top = 1.dp),
+                            maxLines = 1,
                         )
                     }
                 }
-                if (item.credits.isNotBlank()) {
-                    Text("${item.credits} 学分", color = MaterialTheme.colorScheme.primary)
-                }
-                if (item.source == ShenzhenCourseCatalogSource.SCHOOL) {
-                    TextButton(
-                        onClick = onToggleCoursePlan,
-                        enabled = !selectedInEas
-                    ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(tokens.spacing.sm),
+                ) {
+                    if (item.credits.isNotBlank()) {
                         Text(
-                            when {
-                                selectedInEas -> "教务已选"
-                                inCoursePlan -> "已加入"
-                                else -> "加入预览"
-                            }
+                            "${item.credits} 学分",
+                            color = MaterialTheme.colorScheme.primary,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
                         )
                     }
-                    TextButton(
-                        onClick = onToggleFollow,
-                        enabled = followed || item.isFollowable
-                    ) {
-                        Text(
-                            when {
-                                followed -> "已关注"
-                                item.isFollowable -> "关注"
-                                else -> "时间不完整"
-                            }
-                        )
-                    }
-                } else {
-                    TextButton(
-                        onClick = onToggleCoursePlan,
-                        enabled = !selectedInEas
-                    ) {
-                        Text(
-                            when {
-                                selectedInEas -> "教务已选"
-                                inCoursePlan -> "已加入"
-                                else -> "加入预览"
-                            }
-                        )
+                    if (selectedInEas) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            shape = RoundedCornerShape(50),
+                        ) {
+                            Text(
+                                "教务已选",
+                                fontSize = 11.sp,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                maxLines = 1,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                            )
+                        }
+                    } else {
+                        OutlinedButton(
+                            onClick = onToggleCoursePlan,
+                            enabled = true,
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                            modifier = Modifier
+                                .heightIn(min = 32.dp)
+                                .testTag("preview_toggle_${item.selectionRequestId.ifBlank { item.id }}"),
+                        ) {
+                            Text(
+                                if (inCoursePlan) "已加入" else "加入预览",
+                                fontSize = 12.sp,
+                                maxLines = 1,
+                            )
+                        }
                     }
                 }
             }
@@ -1983,24 +2189,28 @@ private fun CourseCatalogCard(
                 Text(
                     metadata,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    fontSize = 13.sp,
-                    modifier = Modifier.padding(top = tokens.spacing.sm)
+                    fontSize = 12.sp,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(top = 6.dp)
                 )
             }
             if (item.selectionRequirement.isNotBlank()) {
                 Text(
                     text = "适用范围：${item.selectionRequirement}",
                     color = MaterialTheme.colorScheme.primary,
-                    fontSize = 13.sp,
-                    modifier = Modifier.padding(top = tokens.spacing.sm)
+                    fontSize = 12.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(top = 4.dp)
                 )
             }
             if (item.schedule.isNotBlank()) {
                 HorizontalDivider(
-                    modifier = Modifier.padding(vertical = tokens.spacing.sm),
+                    modifier = Modifier.padding(vertical = 6.dp),
                     color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
                 )
-                Text(item.schedule, fontSize = 13.sp, maxLines = 4, overflow = TextOverflow.Ellipsis)
+                Text(item.schedule, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
             if (conflictMessage != null) {
                 Text(
@@ -2013,17 +2223,37 @@ private fun CourseCatalogCard(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = tokens.spacing.sm),
+                    .padding(top = 4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                if (item.source == ShenzhenCourseCatalogSource.SCHOOL) {
+                    TextButton(
+                        onClick = onToggleFollow,
+                        enabled = followed || item.isFollowable,
+                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
+                        modifier = Modifier.heightIn(min = 30.dp),
+                    ) {
+                        Text(
+                            when {
+                                followed -> "已关注"
+                                item.isFollowable -> "关注此课程"
+                                else -> "时间不完整"
+                            },
+                            fontSize = 12.sp,
+                            maxLines = 1,
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(6.dp))
+                }
                 if (item.selectionPoolName.isNotBlank()) {
                     Text(
                         item.selectionPoolName,
                         color = MaterialTheme.colorScheme.primary,
-                        fontSize = 12.sp
+                        fontSize = 11.sp,
+                        maxLines = 1,
                     )
                 } else if (item.trainingLevel.isNotBlank()) {
-                    Text(item.trainingLevel, color = MaterialTheme.colorScheme.primary, fontSize = 12.sp)
+                    Text(item.trainingLevel, color = MaterialTheme.colorScheme.primary, fontSize = 11.sp, maxLines = 1)
                 }
                 Spacer(modifier = Modifier.weight(1f))
                 val seats = when {
@@ -2038,20 +2268,11 @@ private fun CourseCatalogCard(
                     Text(
                         seats,
                         color = if (full) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-                        fontSize = 12.sp
+                        fontSize = 12.sp,
+                        maxLines = 1,
                     )
                 }
             }
-            Text(
-                text = if (item.source == ShenzhenCourseCatalogSource.SCHOOL) {
-                    "关注后会显示在时间表、今日页和桌面小组件"
-                } else {
-                    "点击查看课程简介与教学大纲附件"
-                },
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                fontSize = 11.sp,
-                modifier = Modifier.padding(top = tokens.spacing.sm)
-            )
         }
     }
 }

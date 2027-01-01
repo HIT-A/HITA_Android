@@ -37,6 +37,13 @@ internal interface ShenzhenCourseSelectionGateway {
         course: CourseSelectionJobCourse
     ): CourseSelectionCourseResult
 
+    /** 带「忽略冲突/忽略零余量」开关覆盖的单课提交；默认委托旧方法以兼容纯内存测试替身。 */
+    suspend fun submitOnceWithFilters(
+        job: CourseSelectionJob,
+        course: CourseSelectionJobCourse,
+        filterOverrides: Map<String, String>,
+    ): CourseSelectionCourseResult = submitOnce(job, course)
+
     suspend fun selectedRequestIds(job: CourseSelectionJob): Set<String>
 }
 
@@ -69,6 +76,7 @@ internal class CourseSelectionExecutor(
 ) {
     suspend fun execute(
         job: CourseSelectionJob,
+        filterOverrides: Map<String, String> = emptyMap(),
         persistProgress: (CourseSelectionJob) -> Unit = {}
     ): CourseSelectionJob = coroutineScope {
         val distinctCourses = job.courses.distinctBy { it.courseId }
@@ -103,7 +111,7 @@ internal class CourseSelectionExecutor(
                 async {
                     semaphore.withPermit {
                         progress.markAttempted(course)
-                        progress.complete(gateway.submitOnce(job, course))
+                        progress.complete(gateway.submitOnceWithFilters(job, course, filterOverrides))
                     }
                 }
             }.awaitAll()

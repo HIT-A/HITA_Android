@@ -1,5 +1,21 @@
 package cn.limpu.hita.data.model.eas
 
+/** 选课候选浏览筛选条件（与官方网页「忽略冲突」「忽略零余量」「课程类别」控件一一对应）。 */
+data class ShenzhenCourseQueryFilters(
+    val ignoreConflicting: Boolean = false,
+    val ignoreZeroCapacity: Boolean = false,
+    val courseCategoryCode: String = "",
+) {
+    /** 透传给 addGouwuche 表单的 p_sfhlctkc / p_sfhllrlkc 开关值（官方真值为字符串 "1"/"0"）。 */
+    fun submissionFlagOverrides(): Map<String, String> = mapOf(
+        "p_sfhlctkc" to if (ignoreConflicting) "1" else "0",
+        "p_sfhllrlkc" to if (ignoreZeroCapacity) "1" else "0",
+    )
+
+    val cacheKeyFragment: String
+        get() = "${if (ignoreConflicting) 1 else 0}${if (ignoreZeroCapacity) 1 else 0}:$courseCategoryCode"
+}
+
 enum class ShenzhenCourseCatalogSource {
     AVAILABLE,
     SCHOOL

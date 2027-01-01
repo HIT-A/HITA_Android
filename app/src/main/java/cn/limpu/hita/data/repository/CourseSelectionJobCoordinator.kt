@@ -70,6 +70,7 @@ class CourseSelectionJobCoordinator @Inject constructor(
         term: TermItem,
         pool: ShenzhenSelectionPool,
         courses: List<ShenzhenCourseCatalogItem>,
+        filterOverrides: Map<String, String> = emptyMap(),
         onProgress: (CourseSelectionJob) -> Unit,
     ): CourseSelectionJob = executionMutex.withLock {
         val nowMillis = System.currentTimeMillis()
@@ -84,7 +85,7 @@ class CourseSelectionJobCoordinator @Inject constructor(
         onProgress(running)
 
         val finished = try {
-            val terminal = executor.execute(running) { progress ->
+            val terminal = executor.execute(running, filterOverrides = filterOverrides) { progress ->
                 store.update(progress)
                 onProgress(progress)
             }

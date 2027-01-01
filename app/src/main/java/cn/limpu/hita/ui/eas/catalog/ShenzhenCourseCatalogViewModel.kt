@@ -58,7 +58,8 @@ data class ShenzhenCourseCatalogQuery(
     val pool: ShenzhenSelectionPool,
     val studentType: String,
     val keyword: String,
-    val page: Int
+    val page: Int,
+    val filters: cn.limpu.hita.data.model.eas.ShenzhenCourseQueryFilters = cn.limpu.hita.data.model.eas.ShenzhenCourseQueryFilters(),
 )
 
 data class ShenzhenHistoricalFailureRequest(
@@ -407,7 +408,8 @@ class ShenzhenCourseCatalogViewModel @Inject constructor(
                 query.term,
                 query.pool,
                 query.keyword,
-                query.page
+                query.page,
+                filters = query.filters,
             )
             ShenzhenCourseCatalogSource.SCHOOL -> easRepo.queryShenzhenSchoolCourses(
                 query.term,
@@ -584,6 +586,33 @@ class ShenzhenCourseCatalogViewModel @Inject constructor(
         submitQuery(keyword = keyword.trim(), page = 1)
     }
 
+    val selectionFiltersLiveData = MutableLiveData(cn.limpu.hita.data.model.eas.ShenzhenCourseQueryFilters())
+
+    fun setIgnoreConflicting(enabled: Boolean) {
+        val current = selectionFiltersLiveData.value ?: cn.limpu.hita.data.model.eas.ShenzhenCourseQueryFilters()
+        if (current.ignoreConflicting == enabled) return
+        selectionFiltersLiveData.value = current.copy(ignoreConflicting = enabled)
+        submitQuery(page = 1)
+    }
+
+    fun setIgnoreZeroCapacity(enabled: Boolean) {
+        val current = selectionFiltersLiveData.value ?: cn.limpu.hita.data.model.eas.ShenzhenCourseQueryFilters()
+        if (current.ignoreZeroCapacity == enabled) return
+        selectionFiltersLiveData.value = current.copy(ignoreZeroCapacity = enabled)
+        submitQuery(page = 1)
+    }
+
+    fun setCourseCategory(code: String) {
+        val current = selectionFiltersLiveData.value ?: cn.limpu.hita.data.model.eas.ShenzhenCourseQueryFilters()
+        val normalized = code.trim()
+        if (current.courseCategoryCode == normalized) return
+        selectionFiltersLiveData.value = current.copy(courseCategoryCode = normalized)
+        submitQuery(page = 1)
+    }
+
+    private fun currentSubmissionFilterOverrides(): Map<String, String> =
+        (selectionFiltersLiveData.value ?: cn.limpu.hita.data.model.eas.ShenzhenCourseQueryFilters()).submissionFlagOverrides()
+
     fun previousPage() {
         val current = queryLiveData.value ?: return
         if (current.page > 1) submitQuery(page = current.page - 1)
@@ -598,7 +627,7 @@ class ShenzhenCourseCatalogViewModel @Inject constructor(
     fun retry(): Boolean {
         val query = queryLiveData.value ?: return false
         val term = selectedTermDisplay.current()?.takeIf { sameTermKey(it, query.term) } ?: return false
-        queryLiveData.value = query.copy(term = term)
+        queryLiveData.value = query.copy(term = term, filters = selectionFiltersLiveData.value ?: query.filters)
         return true
     }
 
@@ -686,7 +715,9 @@ class ShenzhenCourseCatalogViewModel @Inject constructor(
         _isDirectSubmittingLiveData.value = true
         viewModelScope.launch {
             try {
-                val finalJob = courseSelectionJobCoordinator.submitDirectInForeground(term, pool, courses) { progress ->
+                val finalJob = courseSelectionJobCoordinator.submitDirectInForeground(
+                    term, pool, courses, filterOverrides = currentSubmissionFilterOverrides(),
+                ) { progress ->
                     _activeDirectJobIdLiveData.postValue(progress.id)
                     _inlineSubmissionResultsLiveData.postValue(mapJobResultsByRequestId(progress))
                 }
@@ -1021,7 +1052,8 @@ class ShenzhenCourseCatalogViewModel @Inject constructor(
             pool = selectedPoolLiveData.value ?: pools.first(),
             studentType = studentTypeLiveData.value ?: "1",
             keyword = keyword,
-            page = page
+            page = page,
+            filters = selectionFiltersLiveData.value ?: cn.limpu.hita.data.model.eas.ShenzhenCourseQueryFilters(),
         )
     }
 

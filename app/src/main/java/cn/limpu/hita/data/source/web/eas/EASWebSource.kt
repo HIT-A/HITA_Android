@@ -802,6 +802,17 @@ class EASWebSource internal constructor(
     ): LiveData<DataState<ShenzhenCourseCatalogPage>> =
         academicSource.queryShenzhenAvailableCourses(token, term, pool, keyword, page, pageSize)
 
+    override fun queryShenzhenAvailableCoursesWithFilters(
+        token: EASToken,
+        term: TermItem,
+        pool: ShenzhenSelectionPool,
+        keyword: String,
+        page: Int,
+        pageSize: Int,
+        filters: cn.limpu.hita.data.model.eas.ShenzhenCourseQueryFilters,
+    ): LiveData<DataState<ShenzhenCourseCatalogPage>> =
+        academicSource.queryShenzhenAvailableCourses(token, term, pool, keyword, page, pageSize, filters)
+
     @WorkerThread
     override fun submitShenzhenCourseOnce(
         token: EASToken,

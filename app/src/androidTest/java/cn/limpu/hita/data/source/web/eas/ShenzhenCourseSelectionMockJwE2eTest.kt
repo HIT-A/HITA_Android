@@ -139,11 +139,19 @@ class ShenzhenCourseSelectionMockJwE2eTest {
                     assertTrue(device.wait(Until.hasObject(By.res("course_selection_open_banner")), 25_000))
 
                     // 1. 先修业务拒绝：展示教务拒绝原因，不标已选
+                    // 紧凑列表刷新后滚动位置可能回到顶部导致 cs399 卡未组合，主动把其原地结果卡滚入已组合树再读取。
                     val failTag = "quick_submit_req-cs399-a"
                     clickTagByAction(failTag)
-                    assertTrue(
-                        device.wait(Until.hasObject(By.textContains("未满足先修课程要求")), 25_000),
-                    )
+                    val failInlineTag = "inline_result_req-cs399-a"
+                    assertTrue("应能将 req-cs399-a 原地结果卡滚入组合树", scrollTagIntoTree(failInlineTag))
+                    var rejectText = ""
+                    val rejectDeadline = System.currentTimeMillis() + 15_000
+                    while (System.currentTimeMillis() < rejectDeadline) {
+                        rejectText = subtreeTextForTag(failInlineTag)
+                        if (rejectText.contains("未满足先修课程要求")) break
+                        Thread.sleep(300)
+                    }
+                    assertTrue("原地结果应展示先修拒绝原因，实际文案：$rejectText", rejectText.contains("未满足先修课程要求"))
                     assertFalse(device.hasObject(By.res("selected_eas_badge_req-cs399-a")))
 
                     // 2. HTTP 503 模拟结果未知：先等服务端确实收到本次 503 请求（纯 HTTP 轮询，不依赖 UI 组合时机，
@@ -259,6 +267,68 @@ class ShenzhenCourseSelectionMockJwE2eTest {
             // 初始 1 门已选 + 新选成功 1 门 = 2 门已选
             assertEquals(2, stats.getAsJsonArray("selectedIds").size())
         }
+    }
+
+    @Test
+    fun ignoreSwitchesAndMultiLevelCategoryPropagateToServerQueryFormAndCompactUiRenders() {
+        val sessionCookie = "mock-jw-flt-" + UUID.randomUUID().toString().replace("-", "").take(12)
+        withMockSession("select_open", sessionCookie) {
+            ActivityScenario.launch<ShenzhenCourseCatalogActivity>(
+                Intent(context, ShenzhenCourseCatalogActivity::class.java),
+            ).use {
+                assertTrue("完整标题应显示", device.wait(Until.hasObject(By.text("课程浏览和选课")), 20_000))
+                assertTrue("开放横幅应出现", device.wait(Until.hasObject(By.res("course_selection_open_banner")), 20_000))
+
+                // 1. 必修小字说明已移除。
+                assertFalse("必修课程性质小字说明应已删除", device.hasObject(By.textContains("是课程性质")))
+
+                // 2. 两个忽略开关与课程类别入口均存在且位于顶部非滚动筛选区。
+                assertTrue(device.wait(Until.hasObject(By.text("忽略冲突")), 10_000))
+                assertTrue(device.hasObject(By.text("忽略零余量")))
+
+                clickTagByAction("filter_ignore_conflict")
+                assertTrue(
+                    "开启忽略冲突后服务端 queryKxrw 应收到 p_sfhlctkc=1",
+                    waitForLastQueryFilter(sessionCookie, "p_sfhlctkc", "1", 15_000),
+                )
+
+                clickTagByAction("filter_ignore_zero_capacity")
+                assertTrue(
+                    "开启忽略零余量后服务端 queryKxrw 应收到 p_sfhllrlkc=1",
+                    waitForLastQueryFilter(sessionCookie, "p_sfhllrlkc", "1", 15_000),
+                )
+
+                // 3. 打开课程类别多级选择：二级与三级分类完整展示，选中三级「美育类」后服务端收到 p_kclb=040101。
+                clickTagByAction("filter_course_category")
+                assertTrue("类别对话框应显示一级「文理通识」", device.wait(Until.hasObject(By.text("文理通识")), 10_000))
+                assertTrue("默认展开下二级「艺术鉴赏与创作」直接可见", device.hasObject(By.text("艺术鉴赏与创作")))
+                assertTrue("默认展开下三级「美育类」直接可见，无需手动逐级展开", device.hasObject(By.text("美育类")))
+
+                requireNotNull(device.findObject(By.text("美育类"))).click()
+                assertTrue("点击三级类别后对话框应关闭并回显类别名", device.wait(Until.hasObject(By.text("美育类")), 8_000))
+                assertTrue(
+                    "服务端 queryKxrw 应收到 p_kclb=040101，实际=${getSelectionStats("select_open", sessionCookie)}",
+                    waitForLastQueryFilter(sessionCookie, "p_kclb", "040101", 15_000),
+                )
+            }
+        }
+    }
+
+    private fun waitForLastQueryFilter(
+        sessionCookie: String,
+        key: String,
+        expected: String,
+        timeoutMs: Long,
+    ): Boolean {
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (System.currentTimeMillis() < deadline) {
+            val filters = getSelectionStats("select_open", sessionCookie)
+                .getAsJsonObject("lastQueryFilters")
+            val value = filters?.get(key)?.takeIf { !it.isJsonNull }?.asString
+            if (value == expected) return true
+            Thread.sleep(300)
+        }
+        return false
     }
 
     private fun withMockSession(scenario: String, sessionCookie: String, block: suspend () -> Unit) = runBlocking {

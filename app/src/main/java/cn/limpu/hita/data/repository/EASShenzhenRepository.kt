@@ -126,6 +126,27 @@ internal class EASShenzhenRepository(
         }
     }
 
+    override suspend fun submitOnceWithFilters(
+        job: CourseSelectionJob,
+        course: CourseSelectionJobCourse,
+        filterOverrides: Map<String, String>,
+    ): CourseSelectionCourseResult {
+        if (filterOverrides.isEmpty()) return submitOnce(job, course)
+        val token = withContext(Dispatchers.IO) { courseSelectionExecutionTokens.requireToken(job) }
+        val contextGateway = shenzhenService as? cn.limpu.hita.data.source.web.eas.ShenzhenSelectionContextGateway
+        val base = selectionBatchContexts[job.id]
+        if (contextGateway != null && base != null) {
+            val merged = base.copy(
+                filtersConflictingCourses = filterOverrides["p_sfhlctkc"] ?: base.filtersConflictingCourses,
+                filtersCapacityLimitedCourses = filterOverrides["p_sfhllrlkc"] ?: base.filtersCapacityLimitedCourses,
+            )
+            return withContext(Dispatchers.IO) {
+                contextGateway.submitShenzhenCourseOnceWithContext(token, job, course, merged)
+            }
+        }
+        return submitOnce(job, course)
+    }
+
     override suspend fun selectedRequestIds(job: CourseSelectionJob): Set<String> =
         withContext(Dispatchers.IO) {
             shenzhenService.getShenzhenSelectedRequestIdsOnce(
@@ -168,22 +189,23 @@ internal class EASShenzhenRepository(
         pool: ShenzhenSelectionPool,
         keyword: String,
         page: Int,
-        pageSize: Int = 20
+        pageSize: Int = 20,
+        filters: cn.limpu.hita.data.model.eas.ShenzhenCourseQueryFilters = cn.limpu.hita.data.model.eas.ShenzhenCourseQueryFilters(),
     ): LiveData<DataState<ShenzhenCourseCatalogPage>> {
         val token = easPreferenceSource.getEasToken()
         val ownerKey = scoreCacheOwnerKey(token)
-            ?: return shenzhenService.queryShenzhenAvailableCourses(
-                token, term, pool, keyword, page, pageSize
+            ?: return shenzhenService.queryShenzhenAvailableCoursesWithFilters(
+                token, term, pool, keyword, page, pageSize, filters
             )
         return getCachedPayload(
             scope = EasQueryScope.from(token),
             ownerKey = ownerKey,
-            cacheKey = "catalog:available:${term.id}:${pool.name}:$keyword:$page:$pageSize",
+            cacheKey = "catalog:available:${term.id}:${pool.name}:$keyword:$page:$pageSize:${filters.cacheKeyFragment}",
             payloadType = ShenzhenCourseCatalogPage::class.java,
             canRefreshRemotely = token.isLogin(),
             remote = {
-                shenzhenService.queryShenzhenAvailableCourses(
-                    token, term, pool, keyword, page, pageSize
+                shenzhenService.queryShenzhenAvailableCoursesWithFilters(
+                    token, term, pool, keyword, page, pageSize, filters
                 )
             },
         )

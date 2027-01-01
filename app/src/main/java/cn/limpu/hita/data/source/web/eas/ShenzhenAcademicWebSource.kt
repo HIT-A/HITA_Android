@@ -66,6 +66,7 @@ internal fun buildShenzhenPoolQueryForm(
     keyword: String,
     page: Int,
     pageSize: Int,
+    filters: cn.limpu.hita.data.model.eas.ShenzhenCourseQueryFilters = cn.limpu.hita.data.model.eas.ShenzhenCourseQueryFilters(),
 ): LinkedHashMap<String, String> = linkedMapOf(
     "cxsfmt" to "0",
     "p_pylx" to studentType,
@@ -83,13 +84,13 @@ internal fun buildShenzhenPoolQueryForm(
     "p_xkfsdm" to poolCode,
     "p_xiaoqu" to "",
     "p_kkyx" to "",
-    "p_kclb" to "",
+    "p_kclb" to filters.courseCategoryCode,
     "p_xkxs" to "",
     "p_dyc" to "",
     "p_kkxnxq" to "",
     "p_id" to "",
-    "p_sfhlctkc" to "0",
-    "p_sfhllrlkc" to "0",
+    "p_sfhlctkc" to if (filters.ignoreConflicting) "1" else "0",
+    "p_sfhllrlkc" to if (filters.ignoreZeroCapacity) "1" else "0",
     "p_kxsj_xqj" to "",
     "p_kxsj_ksjc" to "",
     "p_kxsj_jsjc" to "",
@@ -189,6 +190,12 @@ internal class ShenzhenAcademicWebSource(
     private val shenzhenSelectedSubjectsForm: (token: EASToken, term: TermItem) -> Map<String, String>,
     private val requestShenzhenWebSelectedSubjects: (token: EASToken, term: TermItem) -> Connection.Response,
 ) {
+    /** 选课池会话初始化缓存：记录已完成 queryYxkc 初始化的 (会话代次, 学期, 选课池)，加速同池后续只读查询。 */
+    @Volatile
+    private var initializedPoolKey: String? = null
+
+    @Volatile
+    private var lastInitAvailabilityBody: String? = null
 
     // ================================================================ 学年学期列表
     fun getAllTerms(token: EASToken): LiveData<DataState<List<TermItem>>> {
@@ -378,7 +385,8 @@ internal class ShenzhenAcademicWebSource(
         pool: ShenzhenSelectionPool,
         keyword: String,
         page: Int,
-        pageSize: Int
+        pageSize: Int,
+        filters: cn.limpu.hita.data.model.eas.ShenzhenCourseQueryFilters = cn.limpu.hita.data.model.eas.ShenzhenCourseQueryFilters(),
     ): LiveData<DataState<ShenzhenCourseCatalogPage>> {
         val form = buildShenzhenPoolQueryForm(
             studentType = token.getStudentType(),
@@ -387,6 +395,7 @@ internal class ShenzhenAcademicWebSource(
             keyword = keyword,
             page = page,
             pageSize = pageSize,
+            filters = filters,
         )
         return queryShenzhenCourseCatalog(
             token = token,
@@ -394,7 +403,8 @@ internal class ShenzhenAcademicWebSource(
             refererPath = "/Xsxk/query/1",
             form = form,
             source = ShenzhenCourseCatalogSource.AVAILABLE,
-            selectionPoolName = pool.name
+            selectionPoolName = pool.name,
+            poolInitKey = "${token.sessionGeneration}:${term.getCode()}:${pool.code}",
         )
     }
 
@@ -526,7 +536,8 @@ internal class ShenzhenAcademicWebSource(
         form: Map<String, String>,
         source: ShenzhenCourseCatalogSource,
         studentType: String = token.getStudentType(),
-        selectionPoolName: String = ""
+        selectionPoolName: String = "",
+        poolInitKey: String? = null,
     ): LiveData<DataState<ShenzhenCourseCatalogPage>> {
         val result = MutableLiveData<DataState<ShenzhenCourseCatalogPage>>()
         Thread {
@@ -536,34 +547,67 @@ internal class ShenzhenAcademicWebSource(
             }
             try {
                 var initAvailabilityBody: String? = null
-                if (source == ShenzhenCourseCatalogSource.AVAILABLE) {
-                    // The portal binds queryKxrw to state initialized by queryYxkc for the same
-                    // term and selection mode. Calling queryKxrw directly can return jg=-1 or an
-                    // empty list even while courses are available.
+                val runInit: () -> DataState<ShenzhenCourseCatalogPage>? = runInitLambda@{
                     val initialization = jwFormPost(token, "/Xsxk/queryYxkc?sf_request_type=ajax", form, "/Xsxk/query/1")
                     if (isJwAuthenticationExpired(initialization)) {
-                        result.postValue(DataState(DataState.STATE.NOT_LOGGED_IN, "深圳 Web 会话已失效"))
-                        return@Thread
+                        initializedPoolKey = null
+                        return@runInitLambda DataState(DataState.STATE.NOT_LOGGED_IN, "深圳 Web 会话已失效")
                     }
-                    if (initialization.statusCode() != 200) {
-                        result.postValue(DataState(DataState.STATE.FETCH_FAILED, "选课查询初始化失败"))
-                        return@Thread
+                    val body = initialization.body()
+                    val initFailure = if (initialization.statusCode() == 200) {
+                        ShenzhenCourseCatalogParser.failureMessage(body)
+                    } else {
+                        "选课查询初始化失败"
                     }
-                    val initFailure = ShenzhenCourseCatalogParser.failureMessage(initialization.body())
                     if (initFailure != null) {
-                        result.postValue(DataState(DataState.STATE.FETCH_FAILED, initFailure))
-                        return@Thread
+                        initializedPoolKey = null
+                        return@runInitLambda DataState(DataState.STATE.FETCH_FAILED, initFailure)
                     }
-                    initAvailabilityBody = initialization.body()
-                    shenzhenSelectionQueryPacer.awaitTurn()
-                    Thread.sleep(150L)
+                    initAvailabilityBody = body
+                    if (poolInitKey != null) {
+                        lastInitAvailabilityBody = body
+                        initializedPoolKey = poolInitKey
+                    }
+                    null
                 }
-                val response = jwFormPost(token, path, form, refererPath)
+                if (source == ShenzhenCourseCatalogSource.AVAILABLE) {
+                    // 与官方选课页一致：首次进入某学期选课池先发一次 queryYxkc 绑定服务端上下文；
+                    // 同会话同池后续翻页/搜索/切筛选直接发 queryKxrw（省一次串行往返，比官方页面切换筛选更快），
+                    // 若直接查询失败则自动重置初始化并重试一次保证正确性。
+                    val canSkipInit = poolInitKey != null &&
+                        initializedPoolKey == poolInitKey &&
+                        lastInitAvailabilityBody != null
+                    if (canSkipInit) {
+                        initAvailabilityBody = lastInitAvailabilityBody
+                    } else {
+                        val initError = runInit()
+                        if (initError != null) {
+                            result.postValue(initError)
+                            return@Thread
+                        }
+                        shenzhenSelectionQueryPacer.awaitTurn()
+                        Thread.sleep(150L)
+                    }
+                }
+                var response = jwFormPost(token, path, form, refererPath)
+                var serverFailure = ShenzhenCourseCatalogParser.failureMessage(response.body())
+                if (source == ShenzhenCourseCatalogSource.AVAILABLE && poolInitKey != null &&
+                    (response.statusCode() != 200 || serverFailure != null) && !isJwAuthenticationExpired(response)
+                ) {
+                    initializedPoolKey = null
+                    shenzhenSelectionQueryPacer.awaitTurn()
+                    val retryInitError = runInit()
+                    if (retryInitError == null) {
+                        shenzhenSelectionQueryPacer.awaitTurn()
+                        Thread.sleep(150L)
+                        response = jwFormPost(token, path, form, refererPath)
+                        serverFailure = ShenzhenCourseCatalogParser.failureMessage(response.body())
+                    }
+                }
                 if (isJwAuthenticationExpired(response)) {
                     result.postValue(DataState(DataState.STATE.NOT_LOGGED_IN, "深圳 Web 会话已失效"))
                     return@Thread
                 }
-                val serverFailure = ShenzhenCourseCatalogParser.failureMessage(response.body())
                 val page = if (response.statusCode() == 200 && serverFailure == null) {
                     ShenzhenCourseCatalogParser.parsePage(
                         response.body(),

@@ -199,6 +199,18 @@ interface EASShenzhenService : EASService {
         page: Int,
         pageSize: Int,
     ): LiveData<DataState<ShenzhenCourseCatalogPage>>
+
+    /** 带忽略冲突/零余量与多级课程类别筛选的候选查询；默认委托旧方法以兼容测试替身。 */
+    fun queryShenzhenAvailableCoursesWithFilters(
+        token: EASToken,
+        term: TermItem,
+        pool: ShenzhenSelectionPool,
+        keyword: String,
+        page: Int,
+        pageSize: Int,
+        filters: cn.limpu.hita.data.model.eas.ShenzhenCourseQueryFilters,
+    ): LiveData<DataState<ShenzhenCourseCatalogPage>> =
+        queryShenzhenAvailableCourses(token, term, pool, keyword, page, pageSize)
     fun submitShenzhenCourseOnce(
         token: EASToken,
         job: CourseSelectionJob,
