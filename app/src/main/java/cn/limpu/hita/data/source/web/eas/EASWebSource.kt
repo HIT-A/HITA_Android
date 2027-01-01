@@ -83,7 +83,7 @@ class EASWebSource internal constructor(
     private val webHostOverride: String? = null,
     private val examApiHostOverride: String? = null,
     private val onApiSessionChanged: ((EASToken, String?, Map<String, String>) -> Unit)? = null,
-) : EASShenzhenService, EASScoreSummaryService {
+) : EASShenzhenService, EASScoreSummaryService, ShenzhenSelectionContextGateway {
 
     private val hostName = apiHostOverride?.trimEnd('/') ?: "https://mjw.hitsz.edu.cn/incoSpringBoot"
     private val jwDirectHostName = "https://jw.hitsz.edu.cn"
@@ -123,7 +123,8 @@ class EASWebSource internal constructor(
     )
 
     private fun jwHostName(token: EASToken): String =
-        webHostOverride?.trimEnd('/')
+        ShenzhenDebugWebHostOverride.current()
+            ?: webHostOverride?.trimEnd('/')
             ?: if (token.webBaseUrl?.trimEnd('/') == jwProxyHostName) jwProxyHostName else jwDirectHostName
 
     private fun jwRequestTimeout(path: String): Int = if (
@@ -808,6 +809,94 @@ class EASWebSource internal constructor(
         course: CourseSelectionJobCourse
     ): CourseSelectionCourseResult =
         academicSource.submitShenzhenCourseOnce(token, job, course)
+
+    override fun submitShenzhenCourseOnceWithContext(
+        token: EASToken,
+        job: CourseSelectionJob,
+        course: CourseSelectionJobCourse,
+        context: cn.limpu.hita.data.model.eas.CourseSelectionSubmissionContext?,
+    ): CourseSelectionCourseResult =
+        academicSource.submitShenzhenCourseOnce(token, job, course, context)
+
+    override fun fetchSelectionBatchContextOnce(
+        token: EASToken,
+        term: cn.limpu.hita.data.model.eas.TermItem,
+        poolCode: String,
+    ): ShenzhenSelectionBatchContext? {
+        return try {
+            if (!token.hasShenzhenWebSession()) {
+                return ShenzhenSelectionBatchContext(authRequired = true, httpOk = false, availability = null, submissionContext = null)
+            }
+            // 与选课页一致先用 queryYxkc 初始化学期/池会话状态，再从 queryKxrw 的 xsxkPage.xkgzszOne
+            // 读取官方行内按钮使用的 dqsj/ksrq/jsrq 窗口与提交表单上下文。
+            val form = buildShenzhenPoolQueryForm(
+                studentType = token.getStudentType(),
+                term = term,
+                poolCode = poolCode,
+                keyword = "",
+                page = 1,
+                pageSize = 1,
+            )
+            val initResponse = jwSelectionFormPostOnce(
+                token, "/Xsxk/queryYxkc?sf_request_type=ajax", form, "/Xsxk/query/1",
+            )
+            mergeShenzhenCourseSelectionCookies(token, initResponse)
+            if (isJwAuthenticationExpired(initResponse)) {
+                return ShenzhenSelectionBatchContext(authRequired = true, httpOk = false, availability = null, submissionContext = null)
+            }
+            if (initResponse.statusCode() !in 200..299) {
+                return ShenzhenSelectionBatchContext(authRequired = false, httpOk = false, availability = null, submissionContext = null)
+            }
+            val initBody = initResponse.body()
+            val initFailure = ShenzhenCourseCatalogParser.failureMessage(initBody)
+            val initAvailability = ShenzhenCourseCatalogParser.parseSelectionAvailabilityFromBody(initBody)
+            val initContext = ShenzhenCourseCatalogParser.parseSubmissionContextFromBody(initBody)
+            if (initFailure != null) {
+                return ShenzhenSelectionBatchContext(
+                    authRequired = false,
+                    httpOk = false,
+                    availability = initAvailability,
+                    submissionContext = null,
+                    errorMessage = initFailure,
+                )
+            }
+
+            shenzhenSelectionQueryPacer.awaitTurn()
+            Thread.sleep(150L)
+            val response = jwSelectionFormPostOnce(
+                token, "/Xsxk/queryKxrw?sf_request_type=ajax", form, "/Xsxk/query/1",
+            )
+            mergeShenzhenCourseSelectionCookies(token, response)
+            if (isJwAuthenticationExpired(response)) {
+                return ShenzhenSelectionBatchContext(authRequired = true, httpOk = false, availability = null, submissionContext = null)
+            }
+            if (response.statusCode() !in 200..299) {
+                return ShenzhenSelectionBatchContext(authRequired = false, httpOk = false, availability = null, submissionContext = null)
+            }
+            val body = response.body()
+            val failure = ShenzhenCourseCatalogParser.failureMessage(body)
+            if (failure != null) {
+                return ShenzhenSelectionBatchContext(
+                    authRequired = false,
+                    httpOk = false,
+                    availability = initAvailability,
+                    submissionContext = null,
+                    errorMessage = failure,
+                )
+            }
+            val pageAvailability = ShenzhenCourseCatalogParser.parseSelectionAvailabilityFromBody(body)
+            ShenzhenSelectionBatchContext(
+                authRequired = false,
+                httpOk = true,
+                availability = pageAvailability?.mergedWithFallback(initAvailability) ?: initAvailability,
+                submissionContext = ShenzhenCourseCatalogParser.parseSubmissionContextFromBody(body) ?: initContext,
+            )
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            null
+        }
+    }
 
     @WorkerThread
     override fun getShenzhenSelectedRequestIdsOnce(

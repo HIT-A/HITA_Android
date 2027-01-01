@@ -43,6 +43,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -68,7 +69,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.font.FontWeight
@@ -81,7 +85,9 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.limpu.component.data.DataState
 import com.limpu.style.widgets.PopUpCheckableList
 import cn.limpu.hita.R
+import cn.limpu.hita.data.model.eas.CourseSelectionCourseResult
 import cn.limpu.hita.data.model.eas.CourseSelectionCourseStatus
+import cn.limpu.hita.data.model.eas.CourseSelectionMessageSanitizer
 import cn.limpu.hita.data.model.eas.CourseSelectionJob
 import cn.limpu.hita.data.model.eas.CourseSelectionJobStatus
 import cn.limpu.hita.data.model.eas.GraduateFilterOptions
@@ -201,6 +207,8 @@ class ShenzhenCourseCatalogActivity :
                     val selectedSubmissionCourses by
                         viewModel.selectedSubmissionCoursesLiveData.observeAsState(emptyList())
                     val selectionJobs by viewModel.selectionJobsLiveData.observeAsState(emptyList())
+                    val inlineResults by viewModel.inlineSubmissionResultsLiveData.observeAsState(emptyMap())
+                    val isDirectSubmitting by viewModel.isDirectSubmittingLiveData.observeAsState(false)
                     val graduateCategories by viewModel.graduateCategories.observeAsState(emptyList())
                     val graduateFilters by viewModel.graduateFilters.observeAsState()
                     val graduateMode = viewModel.isGraduateCatalog
@@ -224,6 +232,10 @@ class ShenzhenCourseCatalogActivity :
                         selectedForSubmission = selectedForSubmission,
                         selectedSubmissionCourses = selectedSubmissionCourses,
                         selectionJobs = selectionJobs,
+                        inlineResults = inlineResults,
+                        isDirectSubmitting = isDirectSubmitting,
+                        onQuickSubmitCourse = { course -> viewModel.submitSingleCourseDirect(course) },
+                        onReconfirmDirect = { viewModel.reconfirmDirectResults() },
                         graduateMode = graduateMode,
                         graduateCategories = graduateCategories,
                         graduateFilters = graduateFilters,
@@ -265,7 +277,7 @@ class ShenzhenCourseCatalogActivity :
                             }
                         },
                         onToggleSubmission = { viewModel.toggleCourseForSubmission(it) },
-                        onCreateImmediateSelection = { viewModel.createImmediateSelectionJob() },
+                        onCreateImmediateSelection = { viewModel.submitSelectedDraftDirect() },
                         onCreateScheduledSelection = { viewModel.createScheduledSelectionJob(it) },
                         onCancelSelectionJob = { jobId ->
                             if (viewModel.cancelSelectionJob(jobId)) {
@@ -458,6 +470,8 @@ class ShenzhenCourseCatalogActivity :
                         getString(R.string.course_selection_job_cannot_cancel)
                     CourseSelectionCommandFailure.CANNOT_CONFIRM ->
                         getString(R.string.course_selection_reconfirmation_failed)
+                    CourseSelectionCommandFailure.SELECTION_NOT_OPEN ->
+                        getString(R.string.course_selection_not_open_toast)
                 }
             }
             Toast.makeText(this, message, Toast.LENGTH_LONG).show()
@@ -644,6 +658,10 @@ private fun ShenzhenCourseCatalogScreen(
     selectedForSubmission: Set<String>,
     selectedSubmissionCourses: List<ShenzhenCourseCatalogItem>,
     selectionJobs: List<CourseSelectionJob>,
+    inlineResults: Map<String, CourseSelectionCourseResult> = emptyMap(),
+    isDirectSubmitting: Boolean = false,
+    onQuickSubmitCourse: (ShenzhenCourseCatalogItem) -> Unit = {},
+    onReconfirmDirect: () -> Unit = {},
     graduateMode: Boolean = false,
     graduateCategories: List<GraduateSelectionCategory> = emptyList(),
     graduateFilters: GraduateFilterOptions? = null,
@@ -693,6 +711,8 @@ private fun ShenzhenCourseCatalogScreen(
 ) {
     val tokens = HitaTheme.tokens
     val selectedCourseIds = selectedCourses.mapTo(hashSetOf()) { it.taskId.ifBlank { it.id } }
+    val selectedRequestIds = selectedCourses.mapTo(hashSetOf()) { it.selectionRequestId }
+    val openState = ShenzhenCourseSelectionUiPolicy.pageOpenState(page)
     val effectivePreviewCount = (selectedCourses + coursePlanDraft?.courses.orEmpty())
         .distinctBy { it.taskId.ifBlank { it.id } }
         .size
@@ -838,6 +858,7 @@ private fun ShenzhenCourseCatalogScreen(
         modifier = Modifier
             .fillMaxSize()
             .windowInsetsPadding(WindowInsets.statusBars)
+            .semantics { testTagsAsResourceId = true }
     ) {
         TopAppBar(
             title = {
@@ -1018,6 +1039,95 @@ private fun ShenzhenCourseCatalogScreen(
             ),
             verticalArrangement = Arrangement.spacedBy(tokens.spacing.sm)
         ) {
+            if (!graduateMode && source == ShenzhenCourseCatalogSource.AVAILABLE && page != null) {
+                when (openState) {
+                    true -> item(key = "selection-availability-banner") {
+                        val range = listOfNotNull(
+                            page.selectionAvailability?.startsAt,
+                            page.selectionAvailability?.endsAt,
+                        ).joinToString(" – ")
+                        Surface(
+                            modifier = Modifier.fillMaxWidth().testTag("course_selection_open_banner"),
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            shape = RoundedCornerShape(tokens.radius.md),
+                        ) {
+                            Column(modifier = Modifier.padding(tokens.spacing.md)) {
+                                Text(
+                                    stringResource(R.string.course_selection_open_banner),
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                                if (range.isNotBlank()) {
+                                    Text(
+                                        stringResource(R.string.course_selection_window_range, range),
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        fontSize = 11.sp,
+                                        modifier = Modifier.padding(top = 2.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    else -> item(key = "selection-availability-banner") {
+                        val avail = page.selectionAvailability
+                        val range = listOfNotNull(avail?.startsAt, avail?.endsAt).joinToString(" – ")
+                        val serverNote = avail?.serverExplanation
+                            ?.let { CourseSelectionMessageSanitizer.sanitize(it) }
+                            ?.takeIf { it.isNotBlank() }
+                        Surface(
+                            modifier = Modifier.fillMaxWidth().testTag(
+                                if (openState == false) "course_selection_closed_banner" else "course_selection_unknown_open_banner",
+                            ),
+                            color = MaterialTheme.colorScheme.secondaryContainer,
+                            shape = RoundedCornerShape(tokens.radius.md),
+                        ) {
+                            Column(modifier = Modifier.padding(tokens.spacing.md)) {
+                                Text(
+                                    stringResource(
+                                        if (openState == false) R.string.course_selection_closed_banner
+                                        else R.string.course_selection_unknown_open_banner,
+                                    ),
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                                if (range.isNotBlank()) {
+                                    Text(
+                                        stringResource(R.string.course_selection_window_range, range),
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        fontSize = 11.sp,
+                                        modifier = Modifier.padding(top = 2.dp),
+                                    )
+                                }
+                                if (serverNote != null) {
+                                    Text(
+                                        serverNote,
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        fontSize = 11.sp,
+                                        modifier = Modifier.padding(top = 2.dp),
+                                    )
+                                }
+                                TextButton(onClick = onRefresh) {
+                                    Text(stringResource(R.string.course_selection_refresh_availability), fontSize = 12.sp)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if (isDirectSubmitting) {
+                item(key = "selection-direct-running") {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Text(
+                            stringResource(R.string.course_selection_direct_running_hint),
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth().padding(top = tokens.spacing.xs))
+                    }
+                }
+            }
             selectionJobItems(
                 activeJobs = if (graduateMode) emptyList() else activeSelectionJobs,
                 terminalJobs = if (graduateMode) emptyList() else terminalSelectionJobs,
@@ -1033,18 +1143,26 @@ private fun ShenzhenCourseCatalogScreen(
                     )
                 }
                 items(page.items, key = { "${it.source}-${it.id}" }) { item ->
+                    val selectedInEas = item.taskId.ifBlank { item.id } in selectedCourseIds ||
+                        (item.selectionRequestId.isNotBlank() && item.selectionRequestId in selectedRequestIds)
                     CourseCatalogCard(
                         item = item,
                         followed = item.taskId.ifBlank { item.id } in followedSectionIds,
-                        selectedInEas = item.taskId.ifBlank { item.id } in selectedCourseIds,
+                        selectedInEas = selectedInEas,
                         inCoursePlan = item.taskId.ifBlank { item.id } in coursePlanDraft?.courseIds.orEmpty(),
                         conflictMessage = conflictMessages[conflictKey(item)],
-                        selectable = ShenzhenCourseSelectionUiPolicy.canSelect(item),
+                        selectable = !selectedInEas && ShenzhenCourseSelectionUiPolicy.canSubmitForCourse(item, page),
                         selectedForSubmission = item.selectionRequestId.isNotBlank() &&
                             item.selectionRequestId in selectedForSubmission,
+                        showSelectionBadge = !graduateMode && selectedInEas,
+                        quickSubmitEnabled = !graduateMode && openState == true && !selectedInEas &&
+                            item.selectionRequestId.isNotBlank() && !isDirectSubmitting,
+                        inlineResult = inlineResults[item.selectionRequestId],
                         onToggleFollow = { onToggleFollow(item) },
                         onToggleCoursePlan = { onToggleCoursePlan(item) },
                         onToggleSubmission = { onToggleSubmission(item) },
+                        onQuickSubmit = { onQuickSubmitCourse(item) },
+                        onReconfirm = onReconfirmDirect,
                         onClick = { onCourseClick(item) }
                     )
                 }
@@ -1069,9 +1187,10 @@ private fun ShenzhenCourseCatalogScreen(
                 }
             }
         }
-        if (source == ShenzhenCourseCatalogSource.AVAILABLE && !graduateMode) {
+        if (source == ShenzhenCourseCatalogSource.AVAILABLE && !graduateMode && openState == true) {
             SelectionActionBar(
                 selectedCount = selectedSubmissionCourses.size,
+                isSubmitting = isDirectSubmitting,
                 onSubmitNow = { showImmediateConfirmation = true },
                 onSchedule = {
                     if (scheduleStep == null) {
@@ -1093,6 +1212,7 @@ private fun ShenzhenCourseCatalogScreen(
 @Composable
 private fun SelectionActionBar(
     selectedCount: Int,
+    isSubmitting: Boolean,
     onSubmitNow: () -> Unit,
     onSchedule: () -> Unit
 ) {
@@ -1107,11 +1227,21 @@ private fun SelectionActionBar(
                 .fillMaxWidth()
                 .padding(horizontal = tokens.spacing.lg, vertical = tokens.spacing.sm)
         ) {
-            Text(
-                text = stringResource(R.string.course_selection_selected_count, selectedCount),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                fontSize = 13.sp
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = stringResource(R.string.course_selection_selected_count, selectedCount),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontSize = 13.sp,
+                    modifier = Modifier.weight(1f),
+                )
+                if (isSubmitting) {
+                    Text(
+                        text = stringResource(R.string.course_selection_status_running),
+                        color = MaterialTheme.colorScheme.primary,
+                        fontSize = 12.sp,
+                    )
+                }
+            }
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1119,18 +1249,18 @@ private fun SelectionActionBar(
                 horizontalArrangement = Arrangement.spacedBy(tokens.spacing.sm)
             ) {
                 OutlinedButton(
-                    onClick = onSubmitNow,
-                    enabled = selectedCount > 0,
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Text(stringResource(R.string.course_selection_submit_now))
-                }
-                Button(
                     onClick = onSchedule,
-                    enabled = selectedCount > 0,
-                    modifier = Modifier.weight(1f)
+                    enabled = selectedCount > 0 && !isSubmitting,
+                    modifier = Modifier.weight(1f).testTag("course_selection_schedule_submit"),
                 ) {
                     Text(stringResource(R.string.course_selection_schedule_submit))
+                }
+                Button(
+                    onClick = onSubmitNow,
+                    enabled = selectedCount > 0 && !isSubmitting,
+                    modifier = Modifier.weight(1f).testTag("course_selection_submit_now"),
+                ) {
+                    Text(stringResource(R.string.course_selection_quick_submit))
                 }
             }
         }
@@ -1680,9 +1810,14 @@ private fun CourseCatalogCard(
     conflictMessage: String?,
     selectable: Boolean,
     selectedForSubmission: Boolean,
+    showSelectionBadge: Boolean = false,
+    quickSubmitEnabled: Boolean = false,
+    inlineResult: CourseSelectionCourseResult? = null,
     onToggleFollow: () -> Unit,
     onToggleCoursePlan: () -> Unit,
     onToggleSubmission: () -> Unit,
+    onQuickSubmit: () -> Unit = {},
+    onReconfirm: () -> Unit = {},
     onClick: () -> Unit
 ) {
     val tokens = HitaTheme.tokens
@@ -1753,32 +1888,87 @@ private fun CourseCatalogCard(
                     }
                 }
             }
+            if (showSelectionBadge) {
+                Text(
+                    text = stringResource(R.string.course_selection_selected_badge_eas),
+                    color = MaterialTheme.colorScheme.primary,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier
+                        .padding(top = tokens.spacing.sm)
+                        .testTag("selected_eas_badge_${item.selectionRequestId}"),
+                )
+            }
             if (selectable) {
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable(onClick = onToggleSubmission),
-                    verticalAlignment = Alignment.CenterVertically
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Checkbox(
-                        checked = selectedForSubmission,
-                        onCheckedChange = null
-                    )
-                    Text(
-                        text = stringResource(
-                            if (selectedForSubmission) {
-                                R.string.course_selection_selected_for_submission
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clickable(onClick = onToggleSubmission),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Checkbox(
+                            checked = selectedForSubmission,
+                            onCheckedChange = null
+                        )
+                        Text(
+                            text = stringResource(
+                                if (selectedForSubmission) {
+                                    R.string.course_selection_selected_for_submission
+                                } else {
+                                    R.string.course_selection_select_for_submission
+                                }
+                            ),
+                            color = if (selectedForSubmission) {
+                                MaterialTheme.colorScheme.primary
                             } else {
-                                R.string.course_selection_select_for_submission
-                            }
-                        ),
-                        color = if (selectedForSubmission) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                        fontWeight = FontWeight.Medium
-                    )
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            fontWeight = FontWeight.Medium,
+                            fontSize = 13.sp,
+                        )
+                    }
+                    if (quickSubmitEnabled) {
+                        Button(
+                            onClick = onQuickSubmit,
+                            modifier = Modifier.testTag("quick_submit_${item.selectionRequestId}"),
+                        ) {
+                            Text(stringResource(R.string.course_selection_row_submit_action), fontSize = 13.sp)
+                        }
+                    }
+                }
+            }
+            if (inlineResult != null) {
+                val resultStatus = inlineResult.status
+                val color = when (resultStatus) {
+                    CourseSelectionCourseStatus.CONFIRMED -> MaterialTheme.colorScheme.primary
+                    CourseSelectionCourseStatus.BUSINESS_FAILURE -> MaterialTheme.colorScheme.error
+                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                }
+                val statusText = when (resultStatus) {
+                    CourseSelectionCourseStatus.CONFIRMED ->
+                        stringResource(R.string.course_selection_result_confirmed)
+                    CourseSelectionCourseStatus.BUSINESS_FAILURE ->
+                        inlineResult.message.ifBlank { stringResource(R.string.course_selection_result_business_failure) }
+                    CourseSelectionCourseStatus.AUTH_REQUIRED ->
+                        stringResource(R.string.course_selection_result_auth_required)
+                    CourseSelectionCourseStatus.UNCONFIRMED ->
+                        listOf(stringResource(R.string.course_selection_inline_unconfirmed), inlineResult.message)
+                            .filter { it.isNotBlank() }.joinToString("：")
+                    CourseSelectionCourseStatus.UNKNOWN ->
+                        stringResource(R.string.course_selection_result_unknown) + " · " +
+                            stringResource(R.string.course_selection_no_auto_retry_hint)
+                }
+                Column(modifier = Modifier.fillMaxWidth().padding(top = tokens.spacing.xs).testTag("inline_result_${item.selectionRequestId}")) {
+                    Text(statusText, color = color, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                    if (resultStatus == CourseSelectionCourseStatus.UNKNOWN || resultStatus == CourseSelectionCourseStatus.UNCONFIRMED) {
+                        TextButton(onClick = onReconfirm, modifier = Modifier.testTag("reconfirm_${item.selectionRequestId}")) {
+                            Text(stringResource(R.string.course_selection_reconfirm_results), fontSize = 12.sp)
+                        }
+                    }
                 }
             }
             val metadata = listOf(

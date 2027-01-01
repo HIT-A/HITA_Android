@@ -51,6 +51,47 @@ internal class EASShenzhenRepository(
         private const val JW_PROXY_BASE_URL = "https://jw-hitsz-edu-cn.hitsz.edu.cn"
         private const val SCORE_CACHE_RETENTION_MS = 365L * 24L * 60L * 60L * 1000L
     }
+    private val selectionBatchContexts = java.util.concurrent.ConcurrentHashMap<String, cn.limpu.hita.data.model.eas.CourseSelectionSubmissionContext>()
+
+    override suspend fun prepareBatch(job: CourseSelectionJob): String? = withContext(Dispatchers.IO) {
+        val contextGateway = shenzhenService as? cn.limpu.hita.data.source.web.eas.ShenzhenSelectionContextGateway
+            ?: return@withContext null
+        val token = courseSelectionExecutionTokens.requireToken(job)
+        val term = TermItem(job.termYearCode, job.termYearCode, job.termCode, "")
+        val batch = contextGateway.fetchSelectionBatchContextOnce(token, term, job.courses.first().poolCode)
+            ?: return@withContext "网络异常，未能确认教务选课开放状态，本次未提交任何课程"
+        if (batch.authRequired) {
+            return@withContext "深圳 Web 会话已失效，请重新登录后再选课"
+        }
+        batch.errorMessage?.let { rawError ->
+            val sanitized = cn.limpu.hita.data.model.eas.CourseSelectionMessageSanitizer.sanitize(rawError)
+            return@withContext sanitized.ifBlank { "教务选课查询暂不可用，本次未提交任何课程" }
+        }
+        if (!batch.httpOk) {
+            return@withContext "教务选课服务暂不可用，本次未提交任何课程"
+        }
+        batch.submissionContext?.let { selectionBatchContexts[job.id] = it }
+        val availability = batch.availability
+        val open = availability?.isOpenForSelection
+        when (open) {
+            true -> null
+            false -> {
+                val rawMessage = availability.serverExplanation
+                val fallback = if (!availability.startsAt.isNullOrBlank() && !availability.endsAt.isNullOrBlank()) {
+                    "当前不在选课开放时间内（开放时段：${availability.startsAt} 至 ${availability.endsAt}），本次未提交任何课程"
+                } else {
+                    "当前不在选课开放时间内，本次未提交任何课程"
+                }
+                val message = rawMessage
+                    ?.let { cn.limpu.hita.data.model.eas.CourseSelectionMessageSanitizer.sanitize(it) }
+                    ?.takeIf { it.isNotBlank() }
+                    ?: fallback
+                message
+            }
+            null -> "教务未确认当前选课开放状态，当前仅可浏览，本次未提交任何课程"
+        }
+    }
+
     override suspend fun beginExecution(
         job: CourseSelectionJob,
         owner: Any
@@ -64,6 +105,7 @@ internal class EASShenzhenRepository(
         job: CourseSelectionJob,
         owner: Any
     ) {
+        selectionBatchContexts.remove(job.id)
         withContext(Dispatchers.IO) {
             courseSelectionExecutionTokens.end(job.id, owner)
         }
@@ -73,11 +115,15 @@ internal class EASShenzhenRepository(
         job: CourseSelectionJob,
         course: CourseSelectionJobCourse
     ): CourseSelectionCourseResult = withContext(Dispatchers.IO) {
-        shenzhenService.submitShenzhenCourseOnce(
-            courseSelectionExecutionTokens.requireToken(job),
-            job,
-            course
-        )
+        val token = courseSelectionExecutionTokens.requireToken(job)
+        val contextGateway = shenzhenService as? cn.limpu.hita.data.source.web.eas.ShenzhenSelectionContextGateway
+        if (contextGateway != null) {
+            contextGateway.submitShenzhenCourseOnceWithContext(
+                token, job, course, selectionBatchContexts[job.id],
+            )
+        } else {
+            shenzhenService.submitShenzhenCourseOnce(token, job, course)
+        }
     }
 
     override suspend fun selectedRequestIds(job: CourseSelectionJob): Set<String> =

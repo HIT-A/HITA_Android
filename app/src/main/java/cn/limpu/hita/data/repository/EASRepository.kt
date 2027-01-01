@@ -364,6 +364,8 @@ class EASRepository @Inject internal constructor(
     }
 
     // ===== 委托给 shenzhenRepository =====
+    override suspend fun prepareBatch(job: CourseSelectionJob): String? =
+        shenzhenRepository.prepareBatch(job)
     override suspend fun beginExecution(job: CourseSelectionJob,
         owner: Any) = shenzhenRepository.beginExecution(job, owner)
     override suspend fun endExecution(job: CourseSelectionJob,

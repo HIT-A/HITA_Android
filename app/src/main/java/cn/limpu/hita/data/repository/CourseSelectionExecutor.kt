@@ -3,6 +3,7 @@ package cn.limpu.hita.data.repository
 import cn.limpu.hita.data.model.eas.CourseSelectionCourseResult
 import cn.limpu.hita.data.model.eas.CourseSelectionCourseStatus
 import cn.limpu.hita.data.model.eas.CourseSelectionJob
+import cn.limpu.hita.data.model.eas.CourseSelectionMessageSanitizer
 import cn.limpu.hita.data.model.eas.CourseSelectionJobCourse
 import cn.limpu.hita.data.model.eas.CourseSelectionJobStatus
 import cn.limpu.hita.data.model.eas.EASToken
@@ -15,6 +16,12 @@ import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 
 internal interface ShenzhenCourseSelectionGateway {
+    /**
+     * 每批提交前的新鲜开放状态与规则上下文检查；返回非空字符串表示阻止本批提交的用户可读原因。
+     * 默认放行以保持纯内存单测替身行为不变。
+     */
+    suspend fun prepareBatch(job: CourseSelectionJob): String? = null
+
     suspend fun beginExecution(
         job: CourseSelectionJob,
         owner: Any
@@ -73,6 +80,24 @@ internal class CourseSelectionExecutor(
         val owner = Any()
         try {
             gateway.beginExecution(job, owner)
+            val blockReason = gateway.prepareBatch(job)
+            if (blockReason != null) {
+                distinctCourses.filterNot { it.courseId in attemptedCourseIds }.forEach { course ->
+                    progress.complete(
+                        CourseSelectionCourseResult(
+                            courseId = course.courseId,
+                            status = CourseSelectionCourseStatus.BUSINESS_FAILURE,
+                            message = CourseSelectionMessageSanitizer.sanitize(blockReason),
+                            submittedAtMillis = nowMillis(),
+                        ),
+                    )
+                }
+                return@coroutineScope job.copy(
+                    status = CourseSelectionJobStatus.FAILED,
+                    results = progress.snapshot().results,
+                    message = CourseSelectionMessageSanitizer.sanitize(blockReason),
+                )
+            }
             val semaphore = Semaphore(CourseSelectionJobPolicy.MAX_CONCURRENCY)
             distinctCourses.filterNot { it.courseId in attemptedCourseIds }.map { course ->
                 async {

@@ -10,7 +10,9 @@ import java.security.MessageDigest
 
 object CourseSelectionJobPolicy {
     const val MAX_COURSES = 20
-    const val MAX_CONCURRENCY = 10
+
+    /** 教务对高频提交有限流；并发上限保持小值，并由请求起点节流器控制实际发送间隔。 */
+    const val MAX_CONCURRENCY = 2
     const val MIN_SCHEDULE_DELAY_MS = 500L
     const val MAX_SCHEDULE_AHEAD_MS = 86_400_000L
 
