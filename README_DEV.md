@@ -80,16 +80,17 @@ app 通过项目依赖使用 timetable-core 产出的 JAR；分享协议与比�
 
 ### 可选设备联调
 
-以下 MockJW 设备测试共 8 个 runner 类（7 个文件），全部只在显式传入 `mockJw=true` 时运行，否则由 `assumeTrue` 跳过：
+以下 MockJW 设备测试共 9 个 runner 类（8 个课表同步 runner 在 7 个文件中，另加 1 个选课 MockJW 端到端 runner），全部只在显式传入 `mockJw=true` 时运行，否则由 `assumeTrue` 跳过：
 
 - [MockJwUndergraduateSyncTest](app/src/androidTest/java/cn/limpu/hita/data/repository/MockJwUndergraduateSyncTest.kt)（`MockJwUndergraduateSyncTest`，22 项）：三校区本科同步与检查。同文件还定义了夹具 `replayUndergraduate` 和 `MockJwReplay`，负责请求服务器、解析学期与课表并断言初始契约。
 - [MockJwLoopbackTest.kt](app/src/androidTest/java/cn/limpu/hita/data/repository/MockJwLoopbackTest.kt)（一个文件含 3 个顶层 runner 类）：深圳 `MockJwLoopbackTest`、本部 `MockJwHarbinLoopbackTest`、威海 `MockJwWeihaiLoopbackTest`，各继承执行同一组 14 项课次回放。
 - [MockJwAccountIsolationTest](app/src/androidTest/java/cn/limpu/hita/data/repository/MockJwAccountIsolationTest.kt)（31 项）与 [MockJwIncompleteIdentityTest](app/src/androidTest/java/cn/limpu/hita/data/repository/MockJwIncompleteIdentityTest.kt)（14 项）：多账号归属、考试写入隔离与不完整身份恢复。
 - [MockJwPersonalEditTest](app/src/androidTest/java/cn/limpu/hita/data/repository/MockJwPersonalEditTest.kt)（6 项）与 [MockJwSemester62Test](app/src/androidTest/java/cn/limpu/hita/data/repository/MockJwSemester62Test.kt)（16 项）：`semester62` 大课表场景下的个人编辑保护与批量变更。
+- [ShenzhenCourseSelectionMockJwE2eTest](app/src/androidTest/java/cn/limpu/hita/data/source/web/eas/ShenzhenCourseSelectionMockJwE2eTest.kt)（`cn.limpu.hita.data.source.web.eas` 包，4 项）：深圳「课程浏览和选课」在 MockJW 下的真实 UI 端到端用例，覆盖快捷选课一次提交成功与计数、先修拒绝原因、503 结果未知不自动重发与只读核对零重发、未开放仅浏览零提交、两冲突课一确认一冲突不重复提交。MockJW Web 选课路由要求合成 `mock-` 前缀的 `JSESSIONID`/`route` Cookie，并按 `(场景, JSESSIONID)` 隔离已选状态；服务端监听 backlog 为 256 且响应显式 `Connection: close`，避免并发拉周经 `adb reverse` 触发丢 SYN 超时。
 
 它们都直接或间接经 `replayUndergraduate` 用真实教务 HTTP 客户端与解析器访问 `http://127.0.0.1:18765/case/<场景>/...`（本部前缀 `/case/<场景>/campus/harbin`，威海 `/case/<场景>/campus/weihai`，深圳挂在 `/case/<场景>` 下；本部/威海分别解析学期和整学期 HTML，深圳解析分周 JSON），通过 `TimetableImportFlowHarness` 写入隔离的内存 Room 数据库，不操作正式版数据库或自动点击界面。登录身份是虚构的；默认夹具的考试查询返回空，仅 `MockJwAccountIsolationTest` 和 `MockJwIncompleteIdentityTest` 覆盖 `fetchExams` 返回一条模拟考试（2026-12-31 09:00–11:00 `B101`），用于验证考试落库的归属边界。
 
-1. 在团队维护的独立 MockJW 仓库根目录运行 `python -B server.py --port 18765`，保持终端开启。测试代码本身只请求 `/case/<场景>/...`，不请求 `/state`；`/state` 仅作人工确认服务状态的入口（应能看到 `campusPeriods.harbin`、`campusPeriods.weihai`、`campusPeriods.shenzhen`）。服务须支持固定场景路径 `/case/<场景>/...`，运行时无需切换网页按钮。跑齐下方全部 8 个 runner 需要 **16 个场景**：`before`、`moved`、`rooms`、`changed`、`terms403`、`week403`、`unavailable`、`broken`、`empty`、`missing`、`wedfri`、`monwedfri`、`semester62`、`rooms62`、`whitespace62`、`names62`。若只跑前 4 个类（64 项冒烟集），仍需要除后 4 个 `*62` 外的 12 个场景。
+1. 在团队维护的独立 MockJW 仓库根目录运行 `python -B server.py --port 18765`，保持终端开启。测试代码本身只请求 `/case/<场景>/...`，不请求 `/state`；`/state` 仅作人工确认服务状态的入口（应能看到 `campusPeriods.harbin`、`campusPeriods.weihai`、`campusPeriods.shenzhen`）。服务须支持固定场景路径 `/case/<场景>/...`，运行时无需切换网页按钮。跑齐下方 8 个课表同步 runner 需固定 `/case/<场景>/...` 课表场景（MockJW 服务当前共注册 20 个场景，包含课表场景及供选课 E2E 使用的 `select_open`/`select_closed`/`select_rate_limited` 三个选课场景）：`before`、`moved`、`rooms`、`changed`、`terms403`、`week403`、`unavailable`、`broken`、`empty`、`missing`、`wedfri`、`monwedfri`、`semester62`、`rooms62`、`whitespace62`、`names62`。若只跑前 4 个类（64 项冒烟集），仍需要除后 4 个 `*62` 外的 12 个场景。
 
    夹具初始契约：`before` 等基础场景须为 `2026-2027-1` 学期、`2026-08-31` 开学、本科 12 节作息（`importInitial` 强断言，不满足会直接失败而非跳过）；`semester62` 须展开为 62 个课次、6 门课，教室分布为 `T2803:16, T2804:12, T2805:12, T2806:10, T2807:6, T2808:6`（首条 `T2803` 为周二第 9–10 节）。场景预期方面，`terms403` / `week403` 模拟 403（深圳检查期望 `DENIED`，本部/威海期望 `NOT_LOGGED_IN`），`unavailable` / `broken` / `empty` 期望检查失败且原表与 12 节作息不变，`missing` 期望 `OBSERVING`。
 
@@ -101,8 +102,17 @@ if ($LASTEXITCODE -ne 0 -or $rules -match 'tcp:18765\s') { throw "请检查设�
 adb reverse tcp:18765 tcp:18765
 if ($LASTEXITCODE -ne 0) { throw "未能建立测试转发" }
 try {
-    $tests = @("MockJwUndergraduateSyncTest", "MockJwHarbinLoopbackTest", "MockJwWeihaiLoopbackTest", "MockJwLoopbackTest", "MockJwAccountIsolationTest", "MockJwIncompleteIdentityTest", "MockJwPersonalEditTest", "MockJwSemester62Test")
-    $classes = ($tests | ForEach-Object { "cn.limpu.hita.data.repository.$_" }) -join ","
+    $classes = (@(
+        "cn.limpu.hita.data.repository.MockJwUndergraduateSyncTest",
+        "cn.limpu.hita.data.repository.MockJwHarbinLoopbackTest",
+        "cn.limpu.hita.data.repository.MockJwWeihaiLoopbackTest",
+        "cn.limpu.hita.data.repository.MockJwLoopbackTest",
+        "cn.limpu.hita.data.repository.MockJwAccountIsolationTest",
+        "cn.limpu.hita.data.repository.MockJwIncompleteIdentityTest",
+        "cn.limpu.hita.data.repository.MockJwPersonalEditTest",
+        "cn.limpu.hita.data.repository.MockJwSemester62Test",
+        "cn.limpu.hita.data.source.web.eas.ShenzhenCourseSelectionMockJwE2eTest"
+    )) -join ","
     .\gradlew.bat :app:connectedDebugAndroidTest --max-workers=2 --no-parallel `
         "-Pandroid.testInstrumentationRunnerArguments.class=$classes" `
         "-Pandroid.testInstrumentationRunnerArguments.mockJw=true"
@@ -112,7 +122,7 @@ try {
 }
 ```
 
-3. 在 `app/build/reports/androidTests/connected/` 核对 **131 个设备用例**的实际结果，确认没有跳过或失败。按当前源码 `@Test` 与继承关系静态计算，预期执行数为 `22 + 14×3 + 31 + 14 + 6 + 16 = 131`（静态计数不等于已实测通过，以 JUnit XML 为准）。只跑原前 4 个类时对应 64 项冒烟集。普通 CI 不传 `mockJw` 参数，这组测试全部跳过；一旦传入 `mockJw=true` 而服务器未启动或场景缺失，测试会失败而不是跳过。也可缩小 `$tests` 只跑其中一组。
+3. 在 `app/build/outputs/androidTest-results/connected/`（报告页在 `app/build/reports/androidTests/connected/`）核对 **135 个设备用例**的 JUnit XML，确认 `tests=135`、`failures=0`、`errors=0` 且 **`skipped=0`**（跳过不算通过）。按当前源码 `@Test` 与继承关系计算的预期执行数为 `22 + 14×3 + 31 + 14 + 6 + 16 + 4 = 135`（既有 8 个课表 runner 131 项 + 选课 E2E 4 项；2027-01-01 本机专用 API 35 模拟器实测 JUnit XML 为 `tests=135 failures=0 errors=0 skipped=0`）。普通 CI 不传 `mockJw` 参数时这组测试按设计跳过（CI 默认跳过不算 MockJW 回归通过）；一旦传入 `mockJw=true` 而服务器未启动或场景缺失，测试会失败而不是跳过。也可缩小 `$classes` 只跑其中一组。
 
 - `MockJwUndergraduateSyncTest` 每校区 7 项，另有 1 项验证本部旧表在核实本科归属后补齐作息。三校区共同用例比较首次导入的时间和校区、接受调课、保留后撤回、换教室、自动刷新、异常恢复、新晚课的节次选择及退出后查看历史再登录的影响。接受周三第 7–8 节调至周五第 9–10 节后，除核对事件起止时间，还用周视图的时间定位函数检查 18:50，并在事件副本上试选第 9–10 节。尚无晚课时也要能选第 11–12 节。
 - 本部 `MockJwHarbinLoopbackTest`、威海 `MockJwWeihaiLoopbackTest` 和深圳 `MockJwLoopbackTest` 各跑下表 14 项。同周碰撞用例从 `moved` 切换至 `wedfri` 或 `monwedfri`，确保作息和课程来自同一份完整课表。旧提醒用例在解析后修改教室，模拟新教室尚未同步的情况。
@@ -161,11 +171,11 @@ python3 scripts/check_repository.py         # 仓库卫生、Markdown 本地链�
 
 Windows 上若命令名为 `python` 或只有 `py -3`（`python3` 不在 PATH 时），用对应解释器执行上述 Python 脚本。`scripts/ci/repository-checks.sh` 在 CI 中依次执行这四个脚本，并在调用最后的 `check_repository.py` 时传入 `--base-ref`（见下文「分层依赖检查」）。
 
-- 在 [app/build.gradle](app/build.gradle) 维护公测版本名 `appVersionNameValue` 和默认构建号 `appVersionCodeValue`。`VERSION_CODE` 环境变量为纯数字（`\d+`）时优先采用，否则回退默认值；当前 `android-ci.yml` 未注入 `VERSION_CODE`，CI Debug 包使用默认构建号。配置阶段强制检查 `appVersionCodeValue` 必须高于内置下限（当前 `3.3.6-beta.9` 下限为 `2026122702`，即须高于 beta.8），否则抛 `GradleException`。每次准备新公测包须同时上调 `appVersionNameValue`、默认 `appVersionCodeValue` 和下限值（beta.3 曾把下限设为 `3.3.5-recovery.1` 的 `2026122402` 以避开恢复包构建号）。手动或外部脚本注入 `VERSION_CODE` 时，核对 APK 实际构建号与发版记录一致。
+- 在 [app/build.gradle](app/build.gradle) 维护公测版本名 `appVersionNameValue` 和默认构建号 `appVersionCodeValue`。`VERSION_CODE` 环境变量为纯数字（`\d+`）时优先采用，否则回退默认值；当前 `android-ci.yml` 未注入 `VERSION_CODE`，CI Debug 包使用默认构建号。配置阶段强制检查 `appVersionCodeValue` 必须高于内置下限（当前 `3.4.0-beta.0` 门禁下限为 `2026123101`，即构建号须严格高于上一本地测试包构建号 `2026123101`；当前默认构建号为 `2027010101`），否则抛 `GradleException`。每次准备新公测包须同时上调 `appVersionNameValue`、默认 `appVersionCodeValue` 和下限值（beta.3 曾把下限设为 `3.3.5-recovery.1` 的 `2026122402` 以避开恢复包构建号）。手动或外部脚本注入 `VERSION_CODE` 时，核对 APK 实际构建号与发版记录一致。
 - 插件和库的版本统一维护在 [gradle/libs.versions.toml](gradle/libs.versions.toml)；模块保留各自的依赖作用域、Compose BOM 及已有版本差异，调整版本时应分别验证受影响模块。
 - 插件和库默认仅使用 [settings.gradle](settings.gradle) 中的远端仓库（阿里云 / 腾讯 / JitPack 等），不读取 Maven 本地仓库；CI 使用这一默认配置。
 - 需要使用本机发布的插件或库时，运行 `./gradlew assembleDebug -Phita.useMavenLocal=true`。同一开关会在插件和库的两个仓库域中将 `mavenLocal()` 放在首位；未设置或设为 `false` 时均关闭。个人默认偏好可写入 `~/.gradle/gradle.properties`，不要在仓库中启用。
-- Debug 包使用独立 applicationId `cn.limpu.hita.diag`（应用名"HITA 诊断版"），可与正式版共存安装
+- Debug 包使用独立 applicationId `cn.limpu.hita.diag`（应用名"HITA 诊断版"），可与正式版共存安装。测试包签名不能和已有测试包冲突：本地诊断测试包固定使用同一 debug 密钥与 `.diag` 后缀，不更换密钥覆盖已有测试包，也不与正式版 release 签名混用同一 `applicationId`。本地诊断测试包出包时递增默认 `appVersionCodeValue` 并同步上调配置期下限门禁；本轮本地诊断测试包按约定保持 `versionName` 为 `3.4.0-beta.0` 不变、`versionCode` 升至 `2027010101`（公测/正式发布仍须同时递增 `appVersionNameValue`）
 - 深圳校区「内置 aTrust 通道」需要深信服私有 AAR：把 `SangforSDK.aar`（2.7.10.2）放到 `app/libs/SangforSDK.aar`。该文件被 gitignore，不要提交；存在时 `ATRUST_SDK_ENABLED=true`，APK 会带 `libsangforsdk.so`，缺失时功能自动关闭并走原有 WebVPN 链路。CI 从仓库 secret `ATRUST_SDK_AAR_BASE64`（AAR 的 base64）注入，未配置时按无 SDK 构建。
 - Release 签名需要本地配置 `keystore.properties`（`storeFile` / `storePassword` / `keyAlias` / `keyPassword`）及对应的 `.jks` 文件，二者均被 gitignore，不要提交
 - 设备测试可在 Android Studio 创建 API 35 模拟器，选用 Google APIs x86_64 系统镜像。将 `ANDROID_HOME` 指向本机 SDK、`JAVA_HOME` 指向 JDK 21，不提交个人路径。

@@ -1,0 +1,167 @@
+# 功能扩展、本部/威海校园卡与图书馆、评教与课程浏览和选课
+
+本文说明 Android 端「更多 → 功能扩展」的校区隔离分组、「更多资源」条目分组，以及本部/威海校园卡与图书馆、深圳教学评价（评教）和「课程浏览和选课」的现行规则。校园卡/图书馆链接与解析逻辑、评教协议与选课上下文参考 iOS 仓库 `D:\project\HITA\HITA-Aura`（只读参考，未修改），并遵循本仓 [登录态持久化](login-session-persistence.md) 与 [校园通讯录](campus-contacts.md) 的边界。真机人工核对清单不另建文档，随交付汇报直接输出。
+
+## 代码入口与数据流
+
+- **目录与可见性**：
+  - `ui/main/navigation/CampusExtension.kt`（`CampusExtension.available(campus, loggedIn)`）决定「功能扩展」上方校区组；`MoreVisibilityPolicy.showTeachingEvaluation(loggedIn, campus)` 决定中间「评教」组；`FunctionExtensionActivity` 组装三组卡片。
+  - `ui/main/navigation/CourseResourcesActivity`（「更多资源」）与 `ui/main/navigation/NavigationWidgets.kt`（`NavigationGroup` / `NavigationRow`）负责分组卡片与行布局。
+  - `agent/guide/AppFeatureGuide.kt` 的 `AppGuideEntry.isVisibleNow` 直接复用上述策略函数，`MoreRuleKey` 绑定对应入口，助手 `query_app_guide` 与界面同源。
+- **本部/威海校园卡**：
+  - `data/source/web/campus/CampusPortalCardProtocol.kt`（`BenbuCampusCardProtocol`、`WeihaiCampusCardProtocol`、`CampusPortalCardValueParser`）：URL 白名单判定、WebView JS 提取脚本、金额与回包解析、非 PII 流水合并。
+  - `data/model/campus/CampusPortalCardModels.kt`：快照与消费统计模型；`data/source/preference/CampusSnapshotStores.kt` 中的 `CampusPortalCardSnapshotStore` 按 `(校区, 学号 SHA-256 前 12 字节 hex)` 分键缓存。
+  - `ui/campus/CampusPortalCardActivity.kt`：持有单实例 `WebView` 与主线程协程轮询状态机（`PortalCardRuntime`），用原生 Material3 卡片展示已校验余额与统计；`CampusLinkOpener` 统一处理网页链接打开。
+- **本部/威海图书馆**：
+  - `data/model/campus/CampusLibraryModels.kt`（`CampusLibrarySiteConfig`、快照模型、OPAC URL 百分号编码）；`data/source/web/campus/CampusLibraryInfoClient.kt` 用 Jsoup 直连公共 HTTPS 页（禁重定向、8s 超时、不附 Cookie），解析开馆时间与公告并允许单分区降级。
+  - `ui/campus/CampusLibraryActivity.kt` 与 `CampusLibraryViewModel`：先显按校区隔离的 `CampusLibrarySnapshotStore` 缓存再后台刷新；部分失败时保留该分区旧数据，不全盘清空。
+- **评教**：
+  - `data/model/evaluation/TeachingEvaluationModels.kt`：纯 Kotlin 任务、课程、问卷、题型、草稿、提交载荷模型。
+  - `data/source/web/evaluation/`：
+    - `TeachingEvaluationCrypto.kt`：AES-128-ECB/PKCS5Padding（密钥 `nfZYwnW2ppQc3CXr`、后缀 `d^PrEK&c`、Base64 用 `java.util.Base64`），RSA PKCS#1 v1.5 分块加密与 16 位字 hex `AuthKey` 格式化，SSO Token `encodeURIComponent(decodeURIComponent(...))` 编码与 HTML 清理。
+    - `TeachingEvaluationRules.kt`：显示逻辑、计分、多选互斥/上限、标签互斥与文本合并、必填/全同项/满分/理由校验、提交 `Subjects` 组装、课程状态聚合。
+    - `ShenzhenTeachingEvaluationParser.kt`：Gson 解析回包 `Value` 中任务、配置、课程项、Header/教师目标、问卷与题型映射（`SubjectType`：1 单选、2 多选、3 填空、7/17 计分分值题、9 静态说明、其余文本题）、快捷标签、已答/草稿恢复，以及 URL `token` 提取（fragment 或 query，`host == hitsz.mycospxk.com`）。
+    - `ShenzhenTeachingEvaluationClient.kt`：OkHttp（禁自动重定向，超时 45s）POST 加密 `{"SystemParams":..., "RequestParams":...}` 到 `/service/apis.do?ApiName=...`、`/apiservice/<path>`、`/questionnaire/<path>`，处理 `Token` 轮换与 `Code`/`Success` 错误码（`-3` 会话过期、`-4` 无权限、`-6` 维护）。
+  - `data/repository/TeachingEvaluationSessionManager.kt`：`@Singleton` 内存会话持有者，按 `SHENZHEN|<学号>|<sessionGeneration>` 作用域键绑定，切账号或换会话代次自动失效，Token 不落盘。
+  - `ui/evaluation/TeachingEvaluationViewModel.kt` 与 `TeachingEvaluationActivity.kt`：CAS WebView SSO 捕获 token 换取业务会话，任务/课程列表与进度，问卷填写、草稿暂存、倒计时确认提交、忽略教师；非深圳账号或未登录直接拦截并关闭页面。
+- **课程浏览和选课**：
+  - `ui/eas/catalog/ShenzhenCourseCatalogActivity.kt` / `ShenzhenCourseCatalogViewModel.kt`：原「深圳课程浏览」（字符串 `shenzhen_course_catalog_title` 值改为「课程浏览和选课」）合并选课状态横幅、单课快捷选课与底部立即选课。
+  - `data/source/web/eas/ShenzhenCourseCatalogParser.kt`：解析窗口字段 `ksrq`/`jsrq`（回退镜像 `ktxkkssj`/`ktxkjssj`）、服务端当前时间 `dqsj`、开关 `sfkt`/`zksfkt`/`cqxzsfkt` 与代选标志 `p_sfgldjr`（合并根级、`xsxkPage` 与 `xkgzszOne`，`xkgzszOne` 优先）；解析服务端动态选课池 `xkgzszList`；`failureMessage` 识别 `jg != "1"` 的查询失败/限流回包；提交上下文优先取 `xsxkPage` 的 `p_dqxn`/`p_dqxq`/`p_dqxnxq`/`p_sfgldjr`/`p_sfhlctkc`/`p_sfhllrlkc`（`p_dqxn`/`p_dqxq` 缺失时回退 `p_xn`/`p_xq`）。
+  - `data/source/web/eas/ShenzhenCourseSelectionProtocol.kt`：`ShenzhenCourseSelectionForm` 支持可选服务端规则上下文回填；`ShenzhenCourseSelectionResponseParser` 同时解析根级与 `content` 嵌套 `jg`/`message`，保留凭据回显清洗与认证优先判定；`ShenzhenSelectionContextGateway` 提供批前查询与带上下文提交。
+  - `data/repository/CourseSelectionExecutor.kt` 与 `CourseSelectionJobCoordinator.kt`：`prepareBatch` 批次前门禁（`EASShenzhenRepository` 实现，`CourseSelectionJobCoordinator` 内缓存上下文供本批 `submitOnce` 使用）；`submitDirectInForeground` 在 ViewModel 协程内直发并持久化到选课任务记录，不启动前台服务、不要求通知/精确闹钟权限。
+  - `data/source/web/eas/ShenzhenDebugWebHostOverride.kt`：仅 `BuildConfig.DEBUG` 且仅接受 `http://127.0.0.1`/`localhost` 的回环地址覆盖（供仪器/E2E 测试连接本机 MockJW），release 构建恒忽略。
+
+## 现行规则与行为
+
+### 1. 三校区功能扩展隔离与 More 布局
+
+- 「功能扩展」页由独立卡片组自上而下排列，组间间距由 `MoreDirectoryScaffold` 的 `Arrangement.spacedBy(tokens.spacing.sm)`（8dp）统一提供：
+  1. 上方校区扩展组（带「扩展功能」组标题）：深圳已登录显示原四项 `校园卡 / 静音舱 / 大学城图书馆 / 电子实验中心`；本部已登录显示 `校园卡 / 图书馆`（点击分别进 `CampusPortalCardActivity`/`CampusLibraryActivity` 并携带 `BENBU`）；威海已登录显示 `校园卡 / 图书馆`（携带 `WEIHAI`）。三校区扩展枚举集合两两不相交；未登录时上方组整体不渲染。
+  2. 中间评教组（独立 `NavigationGroup`，tag `more_extension_teaching_eval_group`）：仅 `loggedIn && campus == SHENZHEN` 显示「评教」一行，位于上方校区扩展组与下方底部功能组之间，与上方组和下方底部功能组之间各隔出与原有分组相同的间距。未登录或非深圳不渲染该组，不留空卡片。
+  3. 下方「底部功能」组（`MoreFeaturesActivity` 开关入口）：所有登录态保持可见。
+- 「更多资源」只有一个 `NavigationGroup` 卡片：查询资源、提交课程资料 PR、（登录可见）实用网址、（登录可见）校园通讯录按固定 56dp 行高连续排列，无额外分隔卡片或间距；未登录时前两项仍在，不留多余空组。
+- 三个新校园服务 Activity（`CampusLibraryActivity`、`CampusPortalCardActivity`、`TeachingEvaluationActivity`）都在启动时与 `observeEasToken` 变化时校验「已登录且当前教务校区 == 功能所属校区」，不满足立即关闭，防止直接构造 Intent 跨校区查看；`AndroidManifest` 中均声明 `android:exported="false"`。
+
+### 2. 本部校园卡（i.hit.edu.cn）
+
+- 入口 URL：`https://i.hit.edu.cn/portal/home/`，卡详情页：`https://i.hit.edu.cn/portal/card/detail`。
+- URL 判定：门户源要求 `https` + host `i.hit.edu.cn` + 端口 443/默认；CAS 判定允许 `ids.hit.edu.cn` / `ivpn.hit.edu.cn` / `vpn.hit.edu.cn` 的 HTTPS 443。WebView 内仅放行 `i.hit.edu.cn` 与 `ids.hit.edu.cn` 等白名单 HTTPS 导航，非白名单 `http/https` 拦截并交系统浏览器打开；`onReceivedSslError` 一律 `cancel()`；关闭文件访问、禁用第三方 Cookie。
+- 状态机流程：
+  - 落到 CAS 登录页或非门户中间页（如二次验证页）时显示 WebView 供用户操作；回到门户主页延时 1.2s 跳转卡详情页并轮询 `balanceScript`（每 300ms，15s 截止）读取「卡内余额」与「编号」两项。
+  - 解析 `[ownerID, amountText]` 后，若 `expectedStudentId`（教务 `stuId` 或 `username`）非空则必须与 `ownerID` 完全一致：不一致进入 `AccountMismatch` 错误态，不缓存不展示，提示切换账号并展示 WebView 让用户退出重登（重登按钮走 `ids.hit.edu.cn/authserver/logout` 退出 CAS 当前会话后重进）。
+  - 余额校验通过且学号非空才写入按 `(校区, 学号哈希)` 分键的本地快照；随后轮询 `spendingScript`（30s 级超时保护），严格校验 13/14 元素汇总结构（`today<=total`、`count+skipped<=500`、`daily.sum==total` 等）与负整数消费流水，按时间/金额/商户/方式去重合并历史流水（上限 1000 条）。
+- 页面展示：余额主卡（`¥ x.xx` 状态与更新时间）、昨日/本周/本月三指标、近 7 天消费柱状图（纯 Compose 绘制）、消费明细筛选（最近10条 / 本周（周一以来）/ 本月 / 全部已同步）。支持「查看门户页面」手动模式与「收起」返回原生卡片。
+
+### 3. 威海校园卡（sinojy 缴费平台）
+
+- 入口 `WeihaiCampusCardProtocol.LOGIN_URL`（`https://sso.mp.sinojy.cn/commonThirdAuthorize/CAS?domain=hebgydxwh.mp.sinojy.cn...`），业务页判定为 `https://hebgydxwh.mp.sinojy.cn`（443/默认端口）；WebView 导航白名单 `hebgydxwh.mp.sinojy.cn`、`sso.mp.sinojy.cn`、`ids.hit.edu.cn`。
+- 脚本读取同源 `sessionStorage.userBaseInfo` 的 `userInfoId` 与 `payUserNO`（或 `userNumber`）：无有效用户标识时页面含登录表单特征返回 `guest`（展示 WebView 让用户登录并继续轮询，不触发超时），否则返回 `pending`（每 500ms 重试，20s 超时提示）。学号非空且与 `no` 不一致返回 `mismatch`（提示缴费平台账号与教务学号不一致）。
+- 通过站点自身 webpack 模块找到 HTTP 客户端后 POST `/api/rechargeMobileService/selectAndCheckOrder` 取 `money` 字段：严格纯数字金额解析为分（`parsePlainYuanToCents`），`40310001` 判会话过期、`30300000` 取余额；成功后按 `(WEIHAI, ownerKey)` 缓存并展示「威海校区」状态。威海余额接口无消费汇总，原生页提示可在缴费平台页面查看明细并提供入口。
+
+### 4. 本部/威海图书馆（公共 HTTPS）
+
+- 图书馆页面数据来自公共页面，无需登录读者账号、不携带 Cookie、禁自动重定向、不引入 Mock：
+  - 本部：站点 `https://lib.hit.edu.cn/`，开馆时间 `https://lib.hit.edu.cn/14763/list.htm`（`.wp_articlecontent` 中表格行 `td>=3` 且第 3 列含时间正则 `\d+[:：]\d+`，标题取前两列 ` · ` 连接），公告 `https://lib.hitwh.edu.cn` 对应的本部页 `https://lib.hit.edu.cn/14793/list.htm`（路径匹配 `^/(\d{4})/(\d{4})/(c\d+a\d+)/page\.htm$` 且文章号前缀 `c14793a`）。开馆时间与公告同时失败才整页报网络错误，单分区失败保留另一分区并显示分区提示；标题优先取 `title` 属性（可见文本为空或被 `...`/`…` 截断且 `title` 更长时），按 URL 去重、上限 20 条，日期拼为 `YYYY-MM-DD`。
+  - 威海：站点 `https://lib.hitwh.edu.cn/`，开馆时间 `https://lib.hitwh.edu.cn/3378/list.htm`（`.wp_articlecontent` 中 `p` 段落以 `^[１-９1-9][.．]` 开头开启新标题块，其余非空段落归入正文），公告 `https://lib.hitwh.edu.cn/tzxx/list.htm`（文章号前缀 `c3547a`）。
+- OPAC 检索：查询词 trim 后按 UTF-8 RFC 3986（仅保留 `A-Za-z0-9-._~`）百分号编码：
+  - 本部 `https://opac.lib.hit.edu.cn/space/searchList?strSearchType=keyword&strText=<enc>`（HTTPS 走 `InternalWebActivity`）；
+  - 威海 `http://libopac.hitwh.edu.cn:8080/opac/search_adv.php?q0=<enc>&sType0=any&pageSize=50&sort=score&desc=true`（HTTP 明文未在 `network_security_config.xml` 放行，按仓库约定用 `Intent.ACTION_VIEW` 交系统浏览器并提示需威海校园网/WebVPN）。
+- 页面分「服务 / 开放时间 / 公告」三段（公告标签带非零数量）：服务段含 OPAC 检索卡（空词禁用检索）、开放时间速览卡（前 2 项 + 全部入口跳转开放时间 Tab）和「读者服务/入馆指南」分组链接卡片。顶部可刷新与打开官网。
+
+### 5. 评教（深圳麦可思 MyCOS）
+
+- 可见性与网址：仅深圳已登录入口可见。SSO 登录入口 `https://ids.hit.edu.cn/authserver/login?service=https%3A%2F%2Fhitsz.mycospxk.com%2FDealSSO.ashx%2F%3Funiversitycode%3D40039_1`，网页版入口 `https://hitsz.mycospxk.com/index.html?v=4.9.0`（平台当前前端构建已升级到 **4.10.0**，带 `v=4.9.0` 参数或 CAS 回跳进入均正常跳转到当前前端 `index.html?v=4.10.0`），SSO 回调 `https://hitsz.mycospxk.com/DealSSO.ashx/?universitycode=40039_1`。
+- 登录链路：进入页面优先自动打开 WebView 加载 CAS 登录 URL；拦截/监听 URL 跳转（`shouldOverrideUrlLoading`、`onPageStarted`、`onPageFinished`、`doUpdateVisitedHistory`），当 `host == hitsz.mycospxk.com` 且 fragment/query 含非空 `token=` 时立即拦截（不再在 WebView 内加载 token URL），交客户端以 `Login/GetUserContextByToken` 换取 `Code`（学工号）、`Token` 与用户信息；随后 best-effort 调 `University/GetCurrentUniversityInfo` 解析 `AddtionalParams` JSON 中的 `ShowIgnoreOnFinal`（同时兼容 `AdditionalParams` 拼写、直接 `ShowIgnoreOnFinal` 字段或字符串 JSON `Value`，取不到时保持 iOS 一致的默认 `true`），决定能否显示忽略操作。WebView 的 `onReceivedSslError` 一律取消；仅允许 `ids.hit.edu.cn` 与 `hitsz.mycospxk.com` 的 HTTPS 导航。
+- 会话与网络：`SessionState` 只存内存（`TeachingEvaluationSessionManager` 按教务作用域键隔离，切账号自动失效）。所有接口请求把 `SystemParams`（`DegreeLevel`、`Token`、`UserCode`、`UniversityCode`、`ApiName`、上海时区 `ClientTime`、`ClientId`、`ClientType=0`、`RequestOriginPageAddress`、服务类型 `SERVICE_TYPE`、11 位截断 `Semester` 与可选 `PageContext`）和 `RequestParams` 组装为 JSON 后加后缀 `d^PrEK&c` 做 AES-128-ECB 加密并 Base64，以 `application/json; charset=utf-8` 裸密文字符串作为请求体。回包直接读 JSON `Token`（非空则更新会话 token）与 `Value`；只有 `Code` 显式存在且非 0、或 `Success` 显式为 `false` 时才判业务失败，因此同时兼容生产 `/service/apis.do` 仅含 `{"Value":..., "RequestId":...}` 的信封与 `/apiservice/`、`/questionnaire/` 的 `{"Status":..., "Success":true, "Value":...}` 信封（`GetMyTaskItemByAnswerStatus` 完整 `ApiName` 为 `Mycos.JP.MyTask.MyTask.GetMyTaskItemByAnswerStatus`，`Value` 含 `TotalCount`/`Items`，行字段 `TaskId`/`QuestionnaireName`/`QuestionnaireId`/`TaskStatus`/`AnsweredCount`/`TotalAnswerCount` 均已对生产只读回包核实）。401/3xx 或 `Code=-3` 判会话过期并清内存会话回到登录页（不自动无密码重试，避免死循环）；403/`Code=-4` 提示权限不足；`Code=-6` 提示系统维护。
+- 查询流程：
+  - 任务列表并发拉 `UnFinished` 与 `Finished`（`GetMyTaskItemByAnswerStatus`，分页 50，`SortBy=QuestionnaireName`），按 `id` 去重（`taskStatus=1` 优先）并排序（进行中/未开始 rank → `endTime` 降序 → `id` 降序）。
+  - 任务课程并发查 `FindAsync`（配置，失败回退默认提交确认文案）、`GetMyTaskItemDetailAsync`（待答）与 `GetMyTaskItemDetailHadAnswerAsync`（已答，`StatusNew` 按 `taskStatus==1` 取 1 否则 2）并合并；列表为空且存在 `questionnaireID` 时回退 `GetFinalQuestionnaireHeaderAsync` 的 `CourseList`。
+  - 打开课程问卷并发拉 Header、问卷详情与文本标签（`public/textTag/GetTextTagList`，按 `typeCode` 缓存）；Header 中教师 `answerStatus==2` 拉已交答案（`Student/Lesson/StudentReporter/Other` 走 `public/GetQuestionnaireAnswerAsync`，否则 `FinalTaskAndQuestionnaire/GetFinalQuestionnaireAnswerAsync`，均走 `questionnaire` 路径），`answerStatus==0` 且任务进行中拉 `GetQuestionnaireDraftAnswer` 草稿并恢复本地作答状态。
+- 填写与校验规则（纯函数 `TeachingEvaluationRules`）：
+  - 逻辑显隐：单选题 `Logics`（`SourceItemId`→`TargetSubjectId`）控制的目标题仅在源单选选中指定选项时显示；隐藏题不计必填与总分。
+  - 计分：分值题取分值，单选取所选 `bandScore` 四舍五入，多选取选中项 `bandScore` 求和后四舍五入；多选支持 `isExclusive` 互斥清空与 `maxSelections` 上限提示。
+  - 快捷标签：按分组切换正/负标签，互斥关系（`RestrictTagName` 对正面标签约束）冲突时不修改并显示原因；点击自动在文本末尾以中文逗号「，」拼接标签、再次点击移除标签文本。
+  - 提交前校验顺序：可见必答未完成（返回首题 ID 与「还有 N 道必答题未完成」并在顶部横幅 + 题目红框 + 自动滚动定位）→ 若 `isSameOptionIndexAllowed=false` 且可见单选 ≥2 题全部选同一序号则提示「您全部选择的相同选项，请认真作答。」→ 若 `isScore && !isFullMarkAllowed && score >= maxScore` 提示不允许满分 → 若 `isScore` 且 `ReasonSetting` 低/高分阈值触发则弹出理由输入框（最小字数 `isSetTxtNum ? maxTxtNum : 1`），通过后进入提交确认。
+- 提交与核对安全：
+  - 提交参数含 `DetailId`、`QuestionnaireId`（字符串）、`TaskId`、`QuestionnaireType`、`Version`、`PersonCode`、`TotalAnsweredSecond`（最小 1）、`ClientType=0`、`IsChange`、RSA `AuthKey`（`Login/GetPublicKey` 取 `PublicKey`/`PublicValue` 构造 RSA 公钥，对 `"<DetailId>&<PersonCode>"` 分块加密 hex 拼接）与 `Subjects`（`SubjectId` + `SubjectItems`，每项 `OptionId` 及可选 `ItemScore`/`ItemValue`）；有理由时附 `QTResultValue`（`{"EvaluateReason":...}` JSON 字符串）。公开类型（`Student/Lesson/StudentReporter/Other`）附 `TypeCode` 并走 `questionnaire` 路径的 `public/SaveStudentDraftAnswerAsync` / `public/SaveAnswerAsync`，其余走 `apis.do` 的 `Mycos.JP.Questionnaire.SaveDraftAnswer` / `SaveAnswer`。
+  - 提交确认弹窗显示 `submitConfirmText`，倒计时（`hasSubmitConfirmText` 时按 `submitConfirmDuration`，否则 3 秒）结束后才可确认；提交期间按钮禁用防连点。提交成功后若本课程还有未评教师自动切到下一位，否则返回课程列表并强制刷新任务课程；提交或暂存失败保留本地草稿不清空。忽略教师调 `Mycos.JP.Questionnaire.SkipFinalQuestionnaire`（弹窗确认后执行）。
+
+### 6. 课程浏览和选课（合并深圳课程浏览与选课）
+
+- 入口与标题：「更多 → 教务功能」中 `CourseCatalogMode.SHENZHEN` 的 `R.string.shenzhen_course_catalog_title` 值为「课程浏览和选课」；威海研究生仍为「研究生课程目录」（只读，`REMOTE_SELECTION_UNSUPPORTED` 不变），本部/威海本科仍不显示该入口（`MoreVisibilityPolicy.academicFunctions`）。
+- 校区/数据源：`教务选课池`（`AVAILABLE`）走深圳 Web 教务选课接口；`全校课表`（`SCHOOL`）保持只读浏览与本地预览/关注，不提供远端提交。
+- 选课开放状态判定（按深圳教务生产选课页行内「选课」按钮的真实禁用公式对齐，并经真实账号只读接口核对）：
+  - 官方行内「选课」按钮禁用条件为 `queryform.p_sfgldjr != '1' && (new Date(dqsj) > new Date(jsrq) || new Date(dqsj) < new Date(ksrq))`，时间取自 `xsxkPage.xkgzszOne`（`dqsj` 服务端当前时间、`ksrq`/`jsrq` 窗口起止，镜像为 `ktxkkssj`/`ktxkjssj`）。`sfkt` 在窗口未开放时也可能返回 `"1"`（仅代表池功能启用），单独拿 `sfkt` 判开放会把未开放误判成开放。
+  - `ShenzhenSelectionAvailability.isOpenForSelection`（可注入时间的 `isOpenAt(nowMillis)`）规则：
+    - 时间参考点优先用可解析的 `dqsj`（固定按 `Asia/Shanghai` 解析墙钟时间，避免设备时区/时钟偏差），缺失时才用本地时间；窗口闭区间 `[ksrq, jsrq]`（起点/终点临界秒包含在内，与官方 `>`/`<` 严格比较一致）。
+    - 窗口起止均存在且可解析：落在窗口外直接判 `false`（即使 `sfkt=1`）；落在窗口内再取 `allowsSelection ?: isGloballyOpen ?: true`（池开关显式 `false` 仍不可提交）。
+    - 窗口字段残缺或不可解析（含只有一端、格式非法）：一律判 `false`（用户要求「教务未确认开放时只浏览」，不做放行猜测）。
+    - 仅当窗口起止都未携带时回退 `allowsSelection ?: isGloballyOpen`（全无字段则为 `null`）。行级（`row` 合并行内 `xkgzszOne`）状态非空时优先，否则回退页级 `openState`；`p_sfgldjr == "1"` 的特殊代选账号按官方逻辑不套窗口禁用但仍看池开关。
+  - 查询流程与限流保护（真实教务对快速连发 `queryKxrw` 会返回 HTTP 200、`jg="-1"`、`message="查询请求频率过高 请稍后重试！"`）：
+    - 目录查询先 `POST /Xsxk/queryYxkc?sf_request_type=ajax` 初始化当前 `(term, pool)`；若初始化即返回 `jg != "1"`，直接以该服务端原因结束为 `FETCH_FAILED`，**不再发送 `queryKxrw`**。
+    - 发 `queryKxrw` 前经过共享 `RequestStartPacer`（最小起点间隔 650ms）并保留 150ms 初始化后间隔；`queryKxrw` 或学校课查询返回 `jg != "1"` 时按 `FETCH_FAILED` 透出服务端 message，**绝不把限流/拒绝 JSON 解析成「0 门课程」**；`queryKxrw` 成功时同时把初始化 `queryYxkc` 的 `xkgzszList` 动态选课池写入 `page.availablePools`（目录 `ViewModel` 据此把课程类型下拉池更新为服务端真实池名与池集合，初始兜底池表含必修/限选/体育/写作与沟通等官方名称）。
+    - 通用 `RequestStartPacer` 只按递增槽位控制请求起点间隔、不跨整个 HTTP 请求持锁，因此慢请求可以重叠，不会把并发请求彻底串死。真实 `addGouwuche` 提交起点节流最小间隔 200ms；`CourseSelectionJobPolicy.MAX_CONCURRENCY` 从 10 下调为 **2**（教务对高频提交有限流，避免 10 路并发触发限流或批量 `UNKNOWN`）。
+- 未开放或状态未知（浏览态）：
+  - `openState == false` 显示「选课未开放，当前仅可浏览课程」横幅（含开放窗口与服务端说明及「重新查询开放状态」按钮）；`openState == null`（教务未返回明确开关/未确认开放）显示「教务未返回选课开放状态，当前仅可浏览课程」。页级通用成功提示 `message="操作成功"` 不会作为失败/说明文案显示在横幅或提交拒绝原因中。
+  - 两者都不渲染勾选「加入提交」框、单课「选课」按钮与底部提交栏；已选课程展示「教务已选」标识，浏览、搜索、翻页、详情/大纲附件、历史挂科率、智能推荐与本地选课预览照常可用。既有选课任务记录仍可见、可取消等待中任务或核对已结束任务。
+- 开放时（`openState == true`）的快速选课 UX：
+  - 顶部显示「选课开放中」与开放时间窗口横幅。
+  - 每张未选课程卡提供「加入提交」勾选框与单课「选课」按钮：单课点「选课」一键直发该门（带 2 秒防连点冷却，已在教务已选中的课程不重复提交）；也可多选后点底部主按钮「立即选课」（保留确认弹窗防误触，确认后前台直发；定时提交保留为次要按钮走原有闹钟流程）。
+  - 前台直发与核对逻辑：
+    1. 批次执行前 `CourseSelectionExecutor` 先调用网关 `prepareBatch`：`EASShenzhenRepository` 通过 `ShenzhenSelectionContextGateway.fetchSelectionBatchContextOnce` 实时查询该池最新开放状态与提交规则上下文——与选课页一致先轻量 `queryYxkc`（`pageSize=1`）初始化会话状态，再经节流后请求 **`queryKxrw`（`pageSize=1`）** 读取返回的 `xsxkPage`（表单上下文）与 `xsxkPage.xkgzszOne`（`dqsj`/`ksrq`/`jsrq`/`sfkt` 等完整规则；真实教务 `queryYxkc` 的 `xkgzszOne` 不含窗口规则，只查它会拿不到窗口导致永远拒绝提交）。未开放、教务未确认开放（含窗口缺失/残缺）、限流/查询 `jg=-1`、会话过期、HTTP 非 2xx 或网络失败时返回阻止原因（限流原因直接展示服务端 message，未开放原因附窗口起止），**一个 `addGouwuche` 请求都不发**，所有目标课程直接落 `BUSINESS_FAILURE` 原因并结束为 `FAILED`。开放时缓存服务端上下文（`p_dqxn`/`p_dqxq`/`p_dqxnxq`/`p_sfgldjr`/`p_sfhlctkc`/`p_sfhllrlkc`），本批所有 `addGouwuche` 表单按上下文回填，批次结束清除缓存。
+    2. 批次内每门课程只发一次 `addGouwuche`（最多 20 门、并发上限 2，表单 `p_id=选课记录 id`、`p_xktjz=rwtjzyx`、`p_xkfsdm=池代码` 与官方页面一致，请求起点经 200ms 节流），回执 `jg=1`（含 `content.jg=1`）记 `UNCONFIRMED`、`jg=-1` 记 `BUSINESS_FAILURE`（显示教务返回 message）、登录失效记 `AUTH_REQUIRED`、HTTP 非 2xx/超时/非 JSON 记 `UNKNOWN`。网络层不盲目重发（Jsoup 单次请求封装不重试）。
+    3. 批次后统一查 `queryYxkc`（`yixuan`）核对已选身份集合（`id`/`rwid`/`rwh` 等原始字段），把匹配项标为 `CONFIRMED`；已确认课程的 `requestId` 从勾选草稿移除，未确认/失败项保留草稿方便处理。
+    4. 课程卡片原地显示结果（不弹一堆结果弹窗）：`已确认选中`、待核对提示、教务拒绝原因（`error` 色）或 `结果未知 · 不会自动重发`；`UNKNOWN`/`UNCONFIRMED` 提供「重新查询结果」按钮（`reconfirmDirectResults` 只调用只读核对 `confirm`，绝不重发 `addGouwuche`）。选课记录区同步展示持久化的任务状态并支持只读核对。
+
+### 7. UI/UX 设计依据与参考资料（前置检索）
+
+设计前已实际通过 `web_search` 检索以下资料与原则，并结合 iOS 信息架构与 Android 既有 `HitaTheme` / `NavigationGroup` / `CampusServiceStateCard` 风格落地：
+
+- Material Design 3 Lists / Selection / Spacing（<https://m3.material.io/components/lists/guidelines>、<https://m3.material.io/foundations/interaction/selection>、<https://m3.material.io/foundations/layout/grids-spacing/spacing>）：
+  - 显式分组用卡片边界表达归属，相关行紧凑相连（因此「校园通讯录」并入上方卡片，功能扩展三段各用独立 `NavigationGroup` 保持组间距）；
+  - 选择状态不能只靠颜色表达，必须配合 Checkbox / RadioButton / FilterChip 等非颜色指示（单选用 `RadioButton`、多选用 `Checkbox`、筛选/分值用 `FilterChip`）；
+  - 行文本简短可扫读、辅助信息限宽省略、图标与尾部箭头位置一致（复用 56dp `NavigationRow` 与卡片行结构）。
+- 移动端选课 UX 案例（Texas Law 早期选课案例 <https://law.utexas.edu/ux-case-studies/early-registration>、UVU 注册体验研究 <https://medium.com/tressa-hopkinson-portfolio/uvu-class-registration-fbbaaeee00b3>、CHI 2025 CourseFix <https://dl.acm.org/doi/full/10.1145/3764687.3769937>）：
+  - 选课痛点集中在时间冲突不可见、余量不透明、逐一进详情步骤繁琐与选后状态焦虑；
+  - 对策：列表卡片直接展示教师、上课时间、余量（`已选 x / y` 满员红字）与既有冲突提示；提供「单课一键选课 + 勾选多课一键提交」两条短路径，减少教务网页反复切池/翻页/弹窗步骤；提交状态原地反馈并保留选课记录，结果未知时只核对不重发，避免重复请求教务。
+- 移动端问卷 UX 研究（Google Open Health Stack 数据采集设计指南 <https://developers.google.com/open-health-stack/design/data-capture-guideline>、US Census 移动端问卷设计标准 <https://www2.census.gov/adrm/CBSM/rsm2022-02.pdf>、NN/g 移动端可用性报告 <https://www.nngroup.com/reports/mobile-website-and-application-usability>）：
+  - 长问卷顶部提供必答进度与实时总分进度指示；
+  - 错误采用「顶部横幅 + 首道错题高亮并滚动定位」而非仅弹窗，减少打断；
+  - 避免移动端难以精确点按的滑块作为唯一分值输入：计分题用 0–N 分值 `FilterChip` 网格点选，单选用整行可点的 RadioButton，多选受限数量直接提示；暂存草稿与提交分离，提交前倒计时确认防止误提交且失败不丢答案。
+- 主题一致性：全部页面使用 `HitaComposeTheme` + `MaterialTheme.colorScheme` + `HitaTheme.tokens` 间距/圆角令牌与 `hitaGlassCard*` 卡片外观，不引入 iOS 色彩硬编码或第三方 UI 库；所有文案放 `strings.xml`。
+
+## 影响与边界
+
+- 不改 `Room` 数据库 schema、不升 `AppDatabase.VERSION`；不改 `network_security_config.xml` 与 `analytics-catalog-v2.json`（避免钉死测试失败）。图书馆 HTTP 链接与 OPAC 全部交外部浏览器，不在本应用网络栈放宽明文。
+- 评教与选课均为深圳专属：本部/威海教务账号既看不到评教入口也进不去评教页（直接构造 Intent 会被关闭）；选课仅 `CourseCatalogMode.SHENZHEN` 模式开放，威海研究生目录保持只读。本部/威海校园卡与图书馆按校区分键缓存、学号校验，跨校区 Intent 直接启动立即关闭。
+- 校园卡与图书馆未使用真实账号联调，也未添加任何 Mock 端点/Mock 仓库类：其页面脚本抓取、门户流水统计与公共网页解析在模拟器自动化中只覆盖入口、分组隔离、页面骨架/链接配置与纯函数解析（金额分转换、URL 编码、脚本结果 JSON 解码校验、评分/标签等纯函数），真实网页 DOM 与接口返回需真机账号复核。
+- 未给校园卡/图书馆编写 HTML 响应假数据的 Mock 测试（遵守用户「mock 不涉及图书馆和校园卡」约束）；评教允许使用测试数据与本地回环测试服务器验证加密协议与提交流程。真实麦可思站点已在 PC 浏览器实测 CAS SSO 无感跳转与生产回包字段，但 App 内 WebView 登录态下的完整评教交互与任何真实评价提交/暂存/忽略操作未在自动化中联调（真实账号本学期评价已 7/7 完成，不做写入测试）。
+- 选课定时提交若设定在选课窗口开放之前触发，批前新鲜校验会拦截并落「未开放未提交」而非反复打教务接口；需要抢开放瞬间的用户应把定时时间设在教务公布开放时刻或之后。
+
+## 验证方式与未覆盖项
+
+以下仅记录本轮**实际执行**的命令与 JUnit XML / unittest 统计结果；条件跳过的用例不计入通过数，跳过与环境失败均单列。用户手机端人工「待你真机验证清单」随交付聊天汇报直接输出，不另建文档。
+
+- **MockJW 本地 Python 测试**（目录 `HITA_Android_MockJW`）：
+  - 命令：`python -B -m unittest -v`；结果：`Ran 12 tests`，**12 项 OK、0 skipped、退出码 0**（覆盖 20 场景注册、三校区 HTML/校历路由、合成 `mock-` Cookie 与 Origin 门禁、选课开放/未开放/容量满/冲突/先修/重复/503 规则与会话隔离、`select_rate_limited` `jg=-1` 限流、24 线程 120 请求并发洪峰测试）。
+  - MockJW 仓库本地提交：`8d69b66d043304f13dc86b85d11163eed4cef184`（父提交 `eee410bccb0dae5f2c9a4feb1c5eaccf3f2220d0`，未 push）。
+- **Android 编译与全量未过滤 JVM 单测**（JDK 21；在 `appVersionCodeValue` 默认 `2027010101`、门禁下限 `<= 2026123101` 已生效时执行）：
+  - 命令：`gradlew.bat assembleDebug :app:testDebugUnitTest :component:testDebugUnitTest :hitauser:testDebugUnitTest :style:testDebugUnitTest :timetable-core:test :timetable-core:jar --continue --console=plain --max-workers=4`；结果：`BUILD SUCCESSFUL in 8m 29s`，Gradle 退出码 **0**。
+  - 各模块 JUnit XML 统计（`tests / failures / errors / skipped`）：
+    - `app`：**1835 / 0 / 0 / 1**（唯一跳过为仓库预存的 `HoaMultiProjectCompatibilityTest#all indexed multi project repositories support structured preview ops`，其源码 `assumeTrue(System.getenv("HOA_INTEGRATION_TEST") == "1")` 要求显式环境变量连接已部署服务，CI 默认同样跳过；非本轮新增测试）。
+    - `component`：**7 / 0 / 0 / 0**；`hitauser`：**4 / 0 / 0 / 0**；`timetable-core`：**57 / 0 / 0 / 0**；`style`：无 JVM 测试源，Gradle 任务为 **`NO-SOURCE`**（不计通过数）。
+  - 本轮重点新增/修改测试类的 XML 实测（全部 `failures=0, errors=0, skipped=0`）：`ShenzhenSelectionLiveProtocolTest` 8 项（服务器窗口优先于 `sfkt`、限流 `jg=-1` 识别、节流槽位、回环真实 `EASWebSource` + `CourseSelectionExecutor` 未开放零提交与开放提交核对闭环）、`ShenzhenCourseSelectionAvailabilityTest` 6 项、`CourseSelectionPrepareBatchTest` 2 项、`ShenzhenCourseSelectionProtocolTest` 8 项、`ShenzhenCourseSelectionUiPolicyTest` 9 项、`CourseSelectionExecutorTest` 24 项、`CampusPortalCardProtocolTest` 6 项、`CampusLibraryConfigTest` 2 项、`ShenzhenTeachingEvaluationClientTest` 4 项（`LoopbackHttpServer` 回环真实 AES/RSA 加解密、SSO 交换、Token 轮换、错误码）、`TeachingEvaluationProtocolTest` 7 项、`CampusExtensionTest` 7 项、`MoreVisibilityPolicyTest` 6 项、`AgentReadToolsContractTest` 9 项。
+- **专用 API 35 模拟器仪器与端到端测试**（AVD `hita_ci_agent06`，API 35 `google_apis` `x86_64`、4G RAM、`swiftshader_indirect`、关闭窗口/过渡/动画时长、独立端口 5560 序列号 `emulator-5560`、`-wipe-data` 干净镜像；各阶段串行 `--no-parallel`，全程只用该专用模拟器）：
+  1. **默认非性能 App 仪器测试**（不传 `mockJw`，传 `notClass` 排除 4 个 `cn.limpu.hita.perf` 类）：`:app:connectedDebugAndroidTest` `BUILD SUCCESSFUL`、Gradle 退出码 0；JUnit XML `<testcase>` 共 **1408** 条，`failures=0, errors=0, skipped=140`，其中 **1268 条实际执行全部通过（0 跳过）**，140 条跳过经逐类核对 100% 为显式开关条件：`mockJw` 未开启的 9 个 MockJW runner 类 **135** 条、`hitaReadOnlyShenzhen` 未开启的 `ShenzhenReadOnlyDeviceTest` **4** 条、`benbuPublicEntry` 未开启的 `BenbuWebEntryInstrumentedTest` **1** 条（该类另 1 条已实跑通过）；XML 中 `cn.limpu.hita.perf.` 类 **0** 条。本轮重点新增非 MockJW 用例实测：`MoreCampusIsolationInstrumentedTest` **3/3 通过 0 跳过**（三校区扩展隔离、三组 8dp 等间距、评教位于扩展与底部组之间、通讯录同卡 56dp 紧邻、跨校区/未登录直接启动新 Activity 立即关闭）、`TeachingEvaluationClientInstrumentedTest` **1/1 通过 0 跳过**（MockWebServer 任务→课程→问卷→校验→草稿→提交→已答回读→忽略→过期端到端）、`CampusContactsAndMoreGateE2eTest` 4/4、`MoreDirectoryE2eTest` 3/3。默认轮中 MockJW 135 条跳过由下面的专项轮补足证明，绝不混报为通过。
+  2. **MockJW 联调与选课 E2E 专项**（本机 `python -B server.py --port 18765` + `adb reverse tcp:18765 tcp:18765`，`class` 指定全部 9 个 MockJW runner 类、`mockJw=true`）：`:app:connectedDebugAndroidTest` `BUILD SUCCESSFUL`、Gradle 与 XML 核验退出码均为 0；JUnit XML 汇总 **`tests=135, failures=0, errors=0, skipped=0`**。既有 8 个课表同步 runner 各 `tests` 数（31/14/14/14/6/16/22/14）合计 **131/131 全过 0 跳过**；`ShenzhenCourseSelectionMockJwE2eTest` **4/4 全过 0 跳过**（真实 Activity UI 验证「课程浏览和选课」改名与快捷选课 1 次请求成功核对、先修拒绝原因展示、HTTP 503 结果未知不自动重发且核对零 `addGouwuche` 重发、未开放仅浏览无提交控件且零提交、两冲突课批量直发恰好 1 确认 1 冲突失败且无重复）。
+  3. **其余三模块设备测试**（`:component:connectedDebugAndroidTest :hitauser:connectedDebugAndroidTest :style:connectedDebugAndroidTest`）：`component` **7/7**、`hitauser` **11/11**、`style` **8/8**，全部 `failures=0, errors=0, skipped=0`。
+- **仓库与 CI 静态检查（原始退出码与分类如实记录）**：
+  - `python scripts/test_android_resources.py`：退出码 **0**（5 项 OK）。
+  - `python scripts/check_android_resources.py`：退出码 **0**（`Verified 1909 tracked files`）。
+  - `python scripts/check_repository.py --base-ref origin/beta`：退出码 **0**（源码构件、本地 Markdown 链接、`docs/README.md` 文档索引与分层依赖检查全部通过）；`scripts/layer_allowlist.txt` 相对 `origin/beta` **零差异**（无新增/替换例外）；根 `README.md`、`network_security_config.xml`、`analytics-catalog-v2.json` 无本次未提交改动。
+  - `python scripts/test_check_repository.py`：原始退出码 **1**，28 项中 **27 项通过、1 项 ERROR**——唯一失败 `test_external_symlink_source_is_rejected_without_reading_its_content` 报 `OSError: [WinError 1314] 客户端没有所需的特权`（`Path.symlink_to` 创建符号链接），是本机 Windows 未开启开发者模式/管理员 symlink 特权导致的**环境失败**，其余 27 项全部通过；不记为全部通过，留待 Linux CI 环境复核该项。
+- **真实账号只读联调（PC 真实浏览器与教务会话，非模拟器/非真机 App 自动化，无任何业务写入）**：
+  - 已通过 CAS 密码 + 手机短信二次认证登录 `https://jw.hitsz.edu.cn`（`/user/me` 200，会话 Cookie 保存于仓库外 `D:\tmp\hita-live-session\` 并在任务期间保活，凭据/验证码/Cookie 均未落仓库或记忆）；未调用 `addGouwuche` 对真实账号提交选课或退课。
+  - 只读核实：选课列表 `xkgzszList` 池名称与 `ksrq/jsrq/dqsj/ktxkkssj/ktxkjssj` 字段、`queryKxrw` 的 `xsxkPage.xkgzszOne` 完整上下文、`jg=-1`「查询请求频率过高」限流与短间隔连续快发请求触发实测；`2026-2027-2`（2027 春季）选课窗口为 **2027-01-04 13:00:00 – 2027-01-06 16:00:00**（只读查询时未开放，官方行内「选课」按钮禁用而候选可浏览）。
+  - 评教站点只读实测：CAS `CASTGC` 无感 SSO 成功进入 `https://hitsz.mycospxk.com/index.html?v=4.10.0`（4.10.0 前端），生产 `GetMyTaskItemByAnswerStatus` 回包顶层 `Value`/`RequestId` 信封与 `Items` 字段和客户端解析兼容；本学期校级期末评价已完成 **7/7**（只读查看，未点击任何提交/暂存/忽略）。
+- **未覆盖范围（详情见交付聊天汇报中的待真机验证清单）**：真机安装本地诊断包后的实际页面交互与覆盖安装体验、App 内校园卡/图书馆真实网页账号提取、App 内评教 WebView 登录态与真实提交流程（需等下一轮开放评教任务或用可提交账号）、选课窗口实际开放（2027-01-04 13:00 起）后的真实提交与核对、以及 Windows symlink 特权受限的 Python 测试用例在 Linux 环境下的表现。

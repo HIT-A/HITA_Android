@@ -11,10 +11,10 @@ plugins {
 def envVersionCode = System.getenv("VERSION_CODE")
 def appVersionCodeValue = (envVersionCode != null && envVersionCode.matches("\\d+"))
     ? Integer.parseInt(envVersionCode)
-    : 2026123101
+    : 2027010101
 def appVersionNameValue = "3.4.0-beta.0"
-if (appVersionCodeValue <= 2026122801) {
-    throw new GradleException("3.4.0-beta.0 的 VERSION_CODE 必须高于 3.3.6-beta.9 的 2026122801")
+if (appVersionCodeValue <= 2026123101) {
+    throw new GradleException("3.4.0-beta.0 的 VERSION_CODE 必须高于上一测试包构建号 2026123101")
 }
 
 def keystorePropertiesFile = rootProject.file("keystore.properties")
