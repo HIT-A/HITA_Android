@@ -63,7 +63,15 @@ class OpenLabImportInstrumentedTest {
             for ((token, expected) in cases) {
                 replaceSession(token)
                 ActivityScenario.launch(AcademicFunctionsActivity::class.java).use {
-                    assertTrue(device.wait(Until.hasObject(By.text(app.getString(R.string.ade_exam))), 8_000))
+                    val examLabel = app.getString(R.string.ade_exam)
+                    if (token.isLogin()) {
+                        assertTrue("Logged-in token must show exam entry: $token", device.wait(Until.hasObject(By.text(examLabel)), 8_000))
+                    } else {
+                        // 教务功能二级目录未登录隐藏：等待 Activity RESUMED 与 UI 稳定后，考试安排与开放实验导入均不可见
+                        device.waitForIdle()
+                        Thread.sleep(600)
+                        assertFalse("Logged-out token must not show exam entry", device.hasObject(By.text(examLabel)))
+                    }
                     val visible = device.hasObject(By.textContains(app.getString(R.string.weihai_lab_import_entry)))
                     assertEquals("Unexpected entry for $token", expected, visible)
                 }

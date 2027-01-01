@@ -1,5 +1,6 @@
 package cn.limpu.hita.agent.llm
 
+import cn.limpu.hita.agent.tools.ReActToolCatalog
 import cn.limpu.hita.agent.tools.ReActToolRegistry
 import java.io.File
 import org.junit.Assert.assertEquals
@@ -25,18 +26,30 @@ class LlmChatServiceTest {
 
     @Test
     fun `react prompt tool list matches registry`() {
-        val registryNames = ReActToolRegistry.createDefault().names().sorted()
-        val prompt = listOf(
+        val registry = ReActToolRegistry.createDefault()
+        val registryNames = registry.names().sorted()
+        val template = listOf(
             File("src/main/assets/react_system_prompt.txt"),
             File("app/src/main/assets/react_system_prompt.txt"),
         ).first { it.exists() }.readText()
+        val toolsSection = ReActToolCatalog.buildPromptSection(registry.descriptors())
+        val prompt = ReactPromptBuilder.render(
+            template = template,
+            nowMillis = 1_767_000_000_000L,
+            userMessage = "测试问题",
+            history = emptyList(),
+            loggedIn = false,
+            hostContextJson = "{}",
+            toolsSection = toolsSection,
+        )
         val promptNames = Regex("""(?m)^\d+\.\s+([a-z_][a-z_]*)""")
             .findAll(prompt)
             .map { it.groupValues[1] }
             .toList()
-            .sorted()
 
-        assertEquals(registryNames, promptNames)
+        assertEquals(registryNames.size, promptNames.size)
+        assertEquals(promptNames.size, promptNames.toSet().size)
+        assertEquals(registryNames, promptNames.sorted())
     }
 
     @Test

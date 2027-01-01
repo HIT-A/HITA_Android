@@ -1,41 +1,34 @@
 package cn.limpu.hita.agent.tools
 
 import cn.limpu.hita.agent.timetable.TimetableAgentInput
-import java.text.SimpleDateFormat
-import java.util.Calendar
-import java.util.Date
-import java.util.Locale
 
 class GetTimetableTool : SuspendingReActTool {
     override suspend fun execute(input: ReActToolInput): String {
-        val dayOffset = ToolHelper.parseDayOffset(input.userMessage)
-        val cal = Calendar.getInstance().apply {
-            add(Calendar.DAY_OF_MONTH, dayOffset)
-            set(Calendar.HOUR_OF_DAY, 0)
-            set(Calendar.MINUTE, 0)
-            set(Calendar.SECOND, 0)
-            set(Calendar.MILLISECOND, 0)
+        if (!input.easRepository.getEasToken().isLogin()) {
+            return AgentToolAccess.loginRequiredJson("课表查询")
         }
-        val fromMs = cal.timeInMillis
-        cal.add(Calendar.DAY_OF_MONTH, 1)
-        val toMs = cal.timeInMillis
+        val range = TimetableQueryArgs.resolve(input.actionInput, input.userMessage)
+        val explicitTimetableId = ReActToolArgs.optString(
+            ReActToolArgs.parseObject(input.actionInput),
+            "timetable_id",
+        ).ifBlank { input.timetableId }
 
         val agentInput = TimetableAgentInput(
             application = input.application,
             action = TimetableAgentInput.Action.GET_LOCAL_TIMETABLE,
-            timetableId = input.timetableId,
-            fromMs = fromMs,
-            toMs = toMs
+            timetableId = explicitTimetableId,
+            fromMs = range.fromMs,
+            toMs = range.toMs,
         )
 
-        val info = ToolHelper.formatTimetableResult(ToolHelper.runTimetableTool(agentInput, input.agentProvider, input.onTrace))
-
-        val dateLabel = SimpleDateFormat("yyyy-MM-dd EEEE", Locale.CHINA).format(Date(fromMs))
-
+        val info = ToolHelper.formatTimetableResult(
+            ToolHelper.runTimetableTool(agentInput, input.agentProvider, input.onTrace),
+        )
+        val scopeNote = if (explicitTimetableId == null) "（当前显示目标课表）" else ""
         return if (info.isBlank()) {
-            "[$dateLabel] 没有课程安排"
+            "[${range.dateLabel}]$scopeNote 没有已导入的课程/考试/活动安排"
         } else {
-            "[$dateLabel]\n$info"
+            "[${range.dateLabel}]$scopeNote\n$info"
         }
     }
 }

@@ -21,6 +21,7 @@ internal object ToolHelper {
 
     private val prServerBaseUrl = BuildConfig.HOA_BASE_URL.removeSuffix("/")
     private val prServerApiKey = BuildConfig.HOA_API_KEY
+    private const val MAX_TIMETABLE_LINES = 60
 
     fun prServerRequest(url: String): Connection {
         val req = Jsoup.connect(url)
@@ -93,16 +94,30 @@ internal object ToolHelper {
                 TimetableAgentInput.Action.GET_LOCAL_TIMETABLE -> {
                     if (output.events.isEmpty()) ""
                     else {
-                        val sdf = SimpleDateFormat("HH:mm", Locale.CHINA)
+                        val sdf = SimpleDateFormat("MM-dd HH:mm", Locale.CHINA)
+                        val shown = output.events.take(MAX_TIMETABLE_LINES)
                         buildString {
-                            output.events.take(15).forEach { ev ->
+                            val scopeName = output.timetableName
+                            if (!scopeName.isNullOrBlank() && scopeName != "全部课表") {
+                                append("显示目标：$scopeName\n")
+                            }
+                            shown.forEach { ev ->
                                 val from = sdf.format(Date(ev.fromMs))
                                 val to = sdf.format(Date(ev.toMs))
-                                append("- ${ev.name}  $from~$to")
+                                val typeLabel = when (ev.type.name) {
+                                    "EXAM" -> "[考试]"
+                                    "CLASS" -> "[课程]"
+                                    else -> "[活动]"
+                                }
+                                append("- $typeLabel ${ev.name}  $from~$to")
                                 if (ev.place.isNotBlank()) append("  @ ${ev.place}")
+                                if (ev.teacher.isNotBlank()) append("  教师: ${ev.teacher}")
                                 append("\n")
                             }
-                        }
+                            if (output.events.size > shown.size) {
+                                append("（共 ${output.events.size} 项，已显示前 ${shown.size} 项，请缩小日期范围或用 search_timetable 查询）\n")
+                            }
+                        }.trimEnd()
                     }
                 }
                 TimetableAgentInput.Action.ADD_TIMETABLE_ARRANGEMENT -> {

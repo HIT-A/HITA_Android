@@ -103,9 +103,25 @@ class ReActToolRegistry {
 
     fun names(): List<String> = tools.keys.toList()
 
+    /** 当前注册表对应的元数据列表：注入提示词的工具清单直接从这里生成，避免静态模板漂移。 */
+    fun descriptors(): List<ReActToolSpec> = names().map { name ->
+        ReActToolCatalog.byName[name] ?: ReActToolSpec(
+            name = name,
+            signature = name,
+            displayName = name,
+            description = "已注册的扩展工具。",
+            inputExample = "{}",
+            domain = "custom",
+            requiresLogin = false,
+        )
+    }
+
     companion object {
+        // 埋点 execution 维度白名单值仅允许 local / remote。
         private val LOCAL_TOOLS = setOf(
             "get_timetable", "add_activity", "search_empty_classroom", "search_timetable",
+            "get_app_context", "list_timetables_and_groups", "query_friend_timetables",
+            "search_campus_contacts", "query_app_guide",
         )
 
         fun normalizeName(name: String): String {
@@ -131,6 +147,14 @@ class ReActToolRegistry {
             register("crawl_site", CrawlSiteTool())
             register("crawl_status", CrawlStatusTool())
             register("submit_review", SubmitReviewTool())
+            // 新增只读能力（与需求 3 信息域契约一致）
+            register("get_app_context", GetAppContextTool())
+            register("list_timetables_and_groups", ListTimetablesAndGroupsTool())
+            register("query_scores", QueryScoresTool())
+            register("query_exams", QueryExamsTool())
+            register("query_friend_timetables", QueryFriendTimetablesTool())
+            register("search_campus_contacts", SearchCampusContactsTool())
+            register("query_app_guide", QueryAppGuideTool())
         }
     }
 }

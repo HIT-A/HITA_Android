@@ -8,14 +8,16 @@ import java.util.Locale
 
 class SubmitReviewTool : OutcomeReActTool {
     override suspend fun executeWithOutcome(input: ReActToolInput): ReActToolOutcome {
-        val courseCode = Regex(""""course_code"\s*:\s*"([^"]+)"""").find(input.actionInput)?.groupValues?.get(1) ?: ""
-        val content = Regex(""""content"\s*:\s*"([^"]+)"""").find(input.actionInput)?.groupValues?.get(1) ?: ""
-        val authorName = Regex(""""author_name"\s*:\s*"([^"]*)"""").find(input.actionInput)?.groupValues?.get(1) ?: "匿名"
-        val lecturerName = Regex(""""lecturer_name"\s*:\s*"([^"]*)"""").find(input.actionInput)?.groupValues?.get(1) ?: ""
-        val teacherName = Regex(""""teacher_name"\s*:\s*"([^"]*)"""").find(input.actionInput)?.groupValues?.get(1) ?: ""
-        val courseName = Regex(""""course_name"\s*:\s*"([^"]*)"""").find(input.actionInput)?.groupValues?.get(1) ?: ""
-        val reviewType = Regex(""""review_type"\s*:\s*"([^"]*)"""").find(input.actionInput)?.groupValues?.get(1) ?: "lecturer"
-        val title = Regex(""""title"\s*:\s*"([^"]*)"""").find(input.actionInput)?.groupValues?.get(1) ?: "课程评价"
+        val json = ReActToolArgs.parseObject(input.actionInput)
+        val courseCode = ReActToolArgs.optString(json, "course_code")
+        val content = ReActToolArgs.optString(json, "content")
+        val authorName = ReActToolArgs.optString(json, "author_name").ifBlank { "匿名" }
+        val lecturerName = ReActToolArgs.optString(json, "lecturer_name")
+        val teacherName = ReActToolArgs.optString(json, "teacher_name")
+        val courseName = ReActToolArgs.optString(json, "course_name")
+        val reviewType = ReActToolArgs.optString(json, "review_type").ifBlank { "lecturer" }
+        val rawTitle = ReActToolArgs.optString(json, "title")
+        val title = rawTitle.ifBlank { if (reviewType == "section") "" else "课程评价" }
 
         if (courseCode.isBlank() || content.isBlank()) {
             return ReActToolOutcome.Failed("提交评价失败：缺少课程代码或评价内容", retryable = true)

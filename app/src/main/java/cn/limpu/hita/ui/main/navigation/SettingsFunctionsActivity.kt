@@ -282,7 +282,7 @@ private fun SettingsRows(
                 Switch(checked = usageAnalyticsEnabled, onCheckedChange = { onToggleUsageAnalytics() })
             },
         )
-        if (BuildConfig.ATRUST_SDK_ENABLED && easToken.campus == EASToken.Campus.SHENZHEN) {
+        if (MoreVisibilityPolicy.showATrust(BuildConfig.ATRUST_SDK_ENABLED, easToken.isLogin(), easToken.campus)) {
             NavigationRow(
                 icon = R.drawable.ic_baseline_link_24,
                 title = stringResource(R.string.atrust_entry_title),

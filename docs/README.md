@@ -30,6 +30,8 @@
 | [timetable-display-management.md](timetable-display-management.md) | 课表显示目标（单表/组合）与课表管理、版本恢复 |
 | [timetable-source-sync.md](timetable-source-sync.md) | 教务课表刷新、调课确认、个人编辑保护、账号归属、12 节作息与提醒重排 |
 | [score-query.md](score-query.md) | 深圳成绩查询主/回退通道、可选汇总隔离、403/过期双状态、信封校验与学期合并规则 |
+| [campus-contacts.md](campus-contacts.md) | 校园通讯录（一校三区离线数据、拼音/混写/场景搜索与 UI）、「更多资源」入口与 More 页登录/校区可见性规则 |
+| [agent.md](agent.md) | AI 助手 ReAct 链路、21 个工具能力矩阵、执行层登录/校区鉴权、自定义 OpenAI 兼容接口与安全规则 |
 
 ### 登录与网络
 

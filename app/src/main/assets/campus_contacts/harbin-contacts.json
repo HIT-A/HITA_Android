@@ -1,0 +1,4074 @@
+{
+  "campus": "harbin",
+  "campusTitle": "哈尔滨工业大学（校本部）",
+  "areaCode": "0451",
+  "switchboard": "0451-86412114",
+  "address": "黑龙江省哈尔滨市南岗区西大直街92号",
+  "postalCode": "150001",
+  "directoryURL": "https://www.hit.edu.cn/11588/list.htm",
+  "updatedAt": "2026-12-31",
+  "quickScenarios": [
+    "报警求助",
+    "后勤报修",
+    "校医院急诊",
+    "成绩单",
+    "选课排课",
+    "校园网",
+    "心理咨询",
+    "师生服务中心",
+    "报销",
+    "档案证明",
+    "图书馆",
+    "计算机"
+  ],
+  "emergencyHotlines": [
+    {
+      "id": "hit-hotline-police1",
+      "title": "一校区 24h 报警",
+      "subtitle": "保卫处 · 二区 86283110",
+      "phone": "0451-86412110",
+      "badge": "24小时",
+      "symbol": "shield.lefthalf.filled",
+      "tint": "red",
+      "officeLocation": "一校区保卫处",
+      "sourceURL": "http://bwc.hit.edu.cn/"
+    },
+    {
+      "id": "hit-hotline-hospital",
+      "title": "校医院急诊室",
+      "subtitle": "发热门诊 86418520",
+      "phone": "0451-86413266",
+      "badge": "急诊",
+      "symbol": "cross.case.fill",
+      "tint": "red",
+      "officeLocation": "校医院",
+      "sourceURL": "http://hityy.hit.edu.cn/2020/1009/c13466a257390/page.htm"
+    },
+    {
+      "id": "hit-hotline-hq",
+      "title": "后勤服务一线通",
+      "subtitle": "报修呼叫中心 86412345",
+      "phone": "13274601100",
+      "badge": "报修",
+      "symbol": "wrench.and.screwdriver.fill",
+      "tint": "orange",
+      "officeLocation": "后勤集团",
+      "sourceURL": "http://hqjt.hit.edu.cn/7899/list.htm"
+    },
+    {
+      "id": "hit-hotline-nic",
+      "title": "网信技术服务热线",
+      "subtitle": "校园网 · VPN · 校园卡",
+      "phone": "0451-86414659",
+      "badge": "网信",
+      "symbol": "wifi",
+      "tint": "blue",
+      "officeLocation": "一区22号楼 / 22窗",
+      "sourceURL": "http://ca.hit.edu.cn/gywm/lxwm.htm"
+    },
+    {
+      "id": "hit-hotline-psy",
+      "title": "学生心理 24h 热线",
+      "subtitle": "心理健康教育与咨询中心",
+      "phone": "0451-86413256",
+      "badge": "24小时",
+      "symbol": "heart.text.square.fill",
+      "tint": "teal",
+      "officeLocation": "一校区",
+      "sourceURL": null
+    },
+    {
+      "id": "hit-hotline-duty",
+      "title": "学校总值班室",
+      "subtitle": "查号台 86412114 · 办事大厅 86210700",
+      "phone": "0451-86415999",
+      "badge": "值班",
+      "symbol": "building.2.fill",
+      "tint": "indigo",
+      "officeLocation": "主楼212室",
+      "sourceURL": "http://office.hit.edu.cn/fgjlxfs/list.htm"
+    }
+  ],
+  "departments": [
+    {
+      "id": "hit-uc-jwc",
+      "name": "本科生院 · 教务处",
+      "shortName": "本科教务处",
+      "category": "academic",
+      "summary": "本科选课排课、成绩单、四六级、学籍异动、转专业、推免、国内外交流、实验毕设与师生服务中心16号窗口",
+      "officeLocation": "一校区格物楼 701~713 / 服务中心16窗",
+      "mainPhone": "0451-86413520",
+      "email": "hituc@hit.edu.cn",
+      "sourceURL": "http://hituc.hit.edu.cn/17787/list.htm",
+      "accessNote": null,
+      "keywords": [
+        "本科生院",
+        "教务处",
+        "选课",
+        "排课",
+        "成绩单",
+        "四六级",
+        "体测",
+        "学籍",
+        "转专业",
+        "推免",
+        "保研",
+        "交流",
+        "辅修",
+        "学生证",
+        "毕业设计",
+        "竞赛",
+        "16号窗口"
+      ],
+      "entries": [
+        {
+          "id": "hit-uc-xuping",
+          "unit": "处领导",
+          "person": "徐平",
+          "role": "处长",
+          "duties": "本科生院副院长兼教务处处长，分管学籍与交流中心、教学支持服务中心",
+          "phones": [
+            "0451-86413167"
+          ],
+          "email": "pxu@hit.edu.cn",
+          "officeLocation": "格物楼711-2室",
+          "keywords": [
+            "教务处"
+          ]
+        },
+        {
+          "id": "hit-uc-liubing",
+          "unit": "处领导",
+          "person": "刘冰",
+          "role": "副处长",
+          "duties": "分管教学运行中心、师生服务中心",
+          "phones": [
+            "0451-86403223"
+          ],
+          "email": "liubing66@hit.edu.cn",
+          "officeLocation": "格物楼707室",
+          "keywords": [
+            "教学运行"
+          ]
+        },
+        {
+          "id": "hit-uc-lichen",
+          "unit": "处领导",
+          "person": "李琛",
+          "role": "副处长",
+          "duties": "分管创新实践与信息化中心",
+          "phones": [
+            "0451-86413357"
+          ],
+          "email": "lichen1992@hit.edu.cn",
+          "officeLocation": "格物楼",
+          "keywords": [
+            "创新实践"
+          ]
+        },
+        {
+          "id": "hit-uc-liujinlong",
+          "unit": "处领导",
+          "person": "刘金龙",
+          "role": "副处长",
+          "duties": "分管学生竞赛管理中心",
+          "phones": [
+            "0451-86417607"
+          ],
+          "email": "yq20@hit.edu.cn",
+          "officeLocation": "格物楼",
+          "keywords": [
+            "学生竞赛"
+          ]
+        },
+        {
+          "id": "hit-uc-wanghuan",
+          "unit": "本科生院办公室",
+          "person": "王欢",
+          "role": "主任",
+          "duties": "院务日常管理与对外协调",
+          "phones": [
+            "0451-86413267"
+          ],
+          "email": "wanghuan@hit.edu.cn",
+          "officeLocation": "格物楼701室",
+          "keywords": [
+            "本科生院"
+          ]
+        },
+        {
+          "id": "hit-uc-chendanyang",
+          "unit": "本科生院办公室",
+          "person": "陈丹洋",
+          "role": null,
+          "duties": "院务日常管理与协调",
+          "phones": [
+            "0451-86413267"
+          ],
+          "email": "cdy@hit.edu.cn",
+          "officeLocation": "格物楼701室",
+          "keywords": [
+            "本科生院"
+          ]
+        },
+        {
+          "id": "hit-uc-fushanshan",
+          "unit": "教学运行中心",
+          "person": "付珊珊",
+          "role": "主任",
+          "duties": "校历、排课调停课、选课退补选、体测、成绩单、四六级、教材助教",
+          "phones": [
+            "0451-86413520"
+          ],
+          "email": "fss@hit.edu.cn",
+          "officeLocation": "格物楼713室",
+          "keywords": [
+            "选课",
+            "排课",
+            "成绩单",
+            "四六级",
+            "体测"
+          ]
+        },
+        {
+          "id": "hit-uc-wanxiaoyang",
+          "unit": "教学运行中心",
+          "person": "万晓阳",
+          "role": "职员",
+          "duties": "教学运行、选课与成绩管理",
+          "phones": [
+            "0451-86418312"
+          ],
+          "email": "wanxiaoyang@hit.edu.cn",
+          "officeLocation": "格物楼713室",
+          "keywords": [
+            "选课",
+            "成绩"
+          ]
+        },
+        {
+          "id": "hit-uc-duqingying",
+          "unit": "教学运行中心",
+          "person": "杜清颖",
+          "role": "职员",
+          "duties": "教学运行、排课与考务管理",
+          "phones": [
+            "0451-86402076"
+          ],
+          "email": "duqingying@hit.edu.cn",
+          "officeLocation": "格物楼713室",
+          "keywords": [
+            "排课",
+            "考试"
+          ]
+        },
+        {
+          "id": "hit-uc-wangqian",
+          "unit": "学籍与交流中心",
+          "person": "王倩",
+          "role": "主任",
+          "duties": "学籍异动/转专业/推免/毕结业/学生证（86415676）；国内外交流/CSC/C9暑校（86402367）",
+          "phones": [
+            "0451-86415676",
+            "0451-86402367"
+          ],
+          "email": "jwcjlk@hit.edu.cn",
+          "officeLocation": "格物楼704室",
+          "keywords": [
+            "学籍",
+            "转专业",
+            "推免",
+            "保研",
+            "学生证",
+            "交流",
+            "辅修"
+          ]
+        },
+        {
+          "id": "hit-uc-chengyanyu",
+          "unit": "创新实践与信息化中心",
+          "person": "程彦宇",
+          "role": "主任",
+          "duties": "实验、实习、课程设计、毕业论文与教学信息化",
+          "phones": [
+            "0451-86413367"
+          ],
+          "email": "jwcsjk@hit.edu.cn",
+          "officeLocation": "格物楼705室",
+          "keywords": [
+            "实习",
+            "实验",
+            "毕业论文",
+            "毕设"
+          ]
+        },
+        {
+          "id": "hit-uc-liwenjing",
+          "unit": "学生竞赛管理中心",
+          "person": "李文静",
+          "role": "主任",
+          "duties": "大创、高水平科创竞赛、保研加分目录、微专业运行",
+          "phones": [
+            "0451-86403228"
+          ],
+          "email": "lwj1987@hit.edu.cn",
+          "officeLocation": "格物楼",
+          "keywords": [
+            "竞赛",
+            "大创",
+            "微专业"
+          ]
+        },
+        {
+          "id": "hit-uc-weilihong",
+          "unit": "师生服务中心 16 号窗口",
+          "person": "魏立红",
+          "role": "职员",
+          "duties": "本科生院进驻师生服务中心一站式业务办理",
+          "phones": [
+            "0451-86210167"
+          ],
+          "email": "ucs@hit.edu.cn",
+          "officeLocation": "明德楼E区16号窗口",
+          "keywords": [
+            "16号窗口",
+            "师生服务中心"
+          ]
+        },
+        {
+          "id": "hit-uc-huangbaocheng",
+          "unit": "教学支持服务中心",
+          "person": "黄宝成",
+          "role": "职员",
+          "duties": "教学支持与现代教育技术服务",
+          "phones": [
+            "0451-86402092"
+          ],
+          "email": "huangbaocheng@hit.edu.cn",
+          "officeLocation": "格物楼402室",
+          "keywords": [
+            "教学技术"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "hit-uc-jyc",
+      "name": "本科生院 · 教学研究与质量管理处",
+      "shortName": "教研处",
+      "category": "academic",
+      "summary": "本科培养方案修订、教改项目、课程教材建设与教学质量监测评价",
+      "officeLocation": "格物楼 702~711",
+      "mainPhone": "0451-86413467",
+      "email": "wchy@hit.edu.cn",
+      "sourceURL": "http://hituc.hit.edu.cn/17799/list.htm",
+      "accessNote": null,
+      "keywords": [
+        "教研处",
+        "培养方案",
+        "教改",
+        "教学质量",
+        "评教",
+        "课程建设"
+      ],
+      "entries": [
+        {
+          "id": "hit-jyc-wangguangzhi",
+          "unit": "处领导",
+          "person": "王广智",
+          "role": "处长",
+          "duties": "本科生院副院长兼教研处处长，分管教师教学发展中心",
+          "phones": [
+            "0451-86403255"
+          ],
+          "email": "wangguangzhi@hit.edu.cn",
+          "officeLocation": "格物楼711-1室",
+          "keywords": [
+            "教研处"
+          ]
+        },
+        {
+          "id": "hit-jyc-zhenyubao",
+          "unit": "处领导",
+          "person": "甄玉宝",
+          "role": "副处长",
+          "duties": "分管教学质量监测与评价中心",
+          "phones": [
+            "0451-86403705"
+          ],
+          "email": "zhenyb@hit.edu.cn",
+          "officeLocation": "格物楼709室",
+          "keywords": [
+            "教学质量"
+          ]
+        },
+        {
+          "id": "hit-jyc-liuhongchen",
+          "unit": "处领导",
+          "person": "刘洪臣",
+          "role": "副处长",
+          "duties": "分管基础学科人才培养改革、教学研究与教学建设中心",
+          "phones": [
+            "0451-86403967"
+          ],
+          "email": "fenmiao@hit.edu.cn",
+          "officeLocation": "格物楼",
+          "keywords": [
+            "教改"
+          ]
+        },
+        {
+          "id": "hit-jyc-wuchunyan",
+          "unit": "教学研究与教学建设中心",
+          "person": "吴春燕",
+          "role": "主任",
+          "duties": "培养方案修订、教改项目、专业与课程建设、在线开放课程",
+          "phones": [
+            "0451-86413467"
+          ],
+          "email": "wchy@hit.edu.cn",
+          "officeLocation": "格物楼703室",
+          "keywords": [
+            "培养方案",
+            "教改",
+            "课程"
+          ]
+        },
+        {
+          "id": "hit-jyc-xuzhuorui",
+          "unit": "教学研究与教学建设中心",
+          "person": "徐卓睿",
+          "role": "职员",
+          "duties": "教学研究与教学建设业务",
+          "phones": [
+            "0451-86402867"
+          ],
+          "email": "xuzhuorui@hit.edu.cn",
+          "officeLocation": "格物楼703室",
+          "keywords": [
+            "教改",
+            "课程"
+          ]
+        },
+        {
+          "id": "hit-jyc-mupengyu",
+          "unit": "教学研究与教学建设中心",
+          "person": "穆芃宇",
+          "role": "职员",
+          "duties": "教学研究与教学建设业务",
+          "phones": [
+            "0451-86413467"
+          ],
+          "email": "mupengyu@hit.edu.cn",
+          "officeLocation": "格物楼703室",
+          "keywords": [
+            "教改"
+          ]
+        },
+        {
+          "id": "hit-jyc-wanglei",
+          "unit": "教学质量监测与评价中心",
+          "person": "王磊",
+          "role": "主任",
+          "duties": "教学质量监测、课程评价与督导",
+          "phones": [
+            "0451-86418290"
+          ],
+          "email": "wanglei11100@hit.edu.cn",
+          "officeLocation": "格物楼702室",
+          "keywords": [
+            "评教",
+            "质量监测"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "hit-gs",
+      "name": "研究生院（含研招办 / 国家卓工学院）",
+      "shortName": "研究生院",
+      "category": "academic",
+      "summary": "硕博招生、研究生培养与成绩考试、学籍奖助、学位授予、导师管理与师生服务中心18号窗口",
+      "officeLocation": "格物楼 714~721 / 服务中心18窗",
+      "mainPhone": "0451-86412296",
+      "email": "wxy@hit.edu.cn",
+      "sourceURL": "http://hitgs.hit.edu.cn/2084/list.htm",
+      "accessNote": null,
+      "keywords": [
+        "研究生院",
+        "研招办",
+        "硕士招生",
+        "博士招生",
+        "推免",
+        "研究生学籍",
+        "研究生奖助",
+        "学位",
+        "答辩",
+        "导师",
+        "18号窗口"
+      ],
+      "entries": [
+        {
+          "id": "hit-gs-zongyingying",
+          "unit": "院领导",
+          "person": "宗影影",
+          "role": "常务副院长",
+          "duties": "研究生院常务副院长兼国家卓越工程师学院院长",
+          "phones": [
+            "0451-86413966"
+          ],
+          "email": "hagongda@hit.edu.cn",
+          "officeLocation": "格物楼715-1室",
+          "keywords": [
+            "研究生院"
+          ]
+        },
+        {
+          "id": "hit-gs-lijun",
+          "unit": "院领导",
+          "person": "李均",
+          "role": "副院长",
+          "duties": "分管研究生培养、学位、国际交流等",
+          "phones": [
+            "0451-86403534"
+          ],
+          "email": "lijuna@hit.edu.cn",
+          "officeLocation": "格物楼715-2室",
+          "keywords": [
+            "培养",
+            "学位"
+          ]
+        },
+        {
+          "id": "hit-gs-lideyou",
+          "unit": "院领导",
+          "person": "李德友",
+          "role": "副院长",
+          "duties": "分管专业学位培养、研究生教育研究、导师管理等",
+          "phones": [
+            "0451-86403047"
+          ],
+          "email": "lideyou@hit.edu.cn",
+          "officeLocation": "格物楼716室",
+          "keywords": [
+            "专业学位",
+            "导师"
+          ]
+        },
+        {
+          "id": "hit-gs-renzhe",
+          "unit": "研究生招生办公室",
+          "person": "任哲",
+          "role": "主任",
+          "duties": "分管研究生招生相关工作",
+          "phones": [
+            "0451-86415254"
+          ],
+          "email": "renz@hit.edu.cn",
+          "officeLocation": "格物楼718室",
+          "keywords": [
+            "研招办"
+          ]
+        },
+        {
+          "id": "hit-gs-yangxuebo",
+          "unit": "国家卓越工程师学院",
+          "person": "杨学博",
+          "role": "副院长",
+          "duties": "分管国家卓越工程师学院",
+          "phones": [
+            "0451-86412293"
+          ],
+          "email": "xueboyang@hit.edu.cn",
+          "officeLocation": "格物楼",
+          "keywords": [
+            "卓工学院"
+          ]
+        },
+        {
+          "id": "hit-gs-zhangyanxiang",
+          "unit": "研究生培养处",
+          "person": "张雁祥",
+          "role": "副处长",
+          "duties": "协助分管导师管理、研究生教育研究、研究生创新大赛",
+          "phones": [
+            "0451-86414958"
+          ],
+          "email": "hitzhang@hit.edu.cn",
+          "officeLocation": "格物楼714室",
+          "keywords": [
+            "导师",
+            "竞赛"
+          ]
+        },
+        {
+          "id": "hit-gs-yangyuqian",
+          "unit": "研究生招生办公室",
+          "person": "杨郁茜",
+          "role": "副主任",
+          "duties": "硕士招生（86416113）、博士招生（86414004）、传真 86415167",
+          "phones": [
+            "0451-86416113",
+            "0451-86414004"
+          ],
+          "email": "hityyq@hit.edu.cn",
+          "officeLocation": "格物楼721室",
+          "keywords": [
+            "硕士招生",
+            "博士招生",
+            "考研",
+            "考博"
+          ]
+        },
+        {
+          "id": "hit-gs-liuyang",
+          "unit": "培养办公室",
+          "person": "刘杨",
+          "role": "主任",
+          "duties": "培养过程管理、国际生培养管理、教材建设",
+          "phones": [
+            "0451-86413771"
+          ],
+          "email": "yliu423@hit.edu.cn",
+          "officeLocation": "格物楼717室",
+          "keywords": [
+            "培养",
+            "教材"
+          ]
+        },
+        {
+          "id": "hit-gs-huqiaoqian",
+          "unit": "培养办公室",
+          "person": "胡乔迁",
+          "role": "职员",
+          "duties": "研究生学籍与奖助发放管理",
+          "phones": [
+            "0451-86413971"
+          ],
+          "email": "hityzb@126.com",
+          "officeLocation": "格物楼717室",
+          "keywords": [
+            "研究生学籍",
+            "奖助学金"
+          ]
+        },
+        {
+          "id": "hit-gs-jinan",
+          "unit": "培养办公室",
+          "person": "纪楠",
+          "role": "职员",
+          "duties": "特色课程建设、成绩与考试管理、国优计划",
+          "phones": [
+            "0451-86413771"
+          ],
+          "email": "jinan@hit.edu.cn",
+          "officeLocation": "格物楼717室",
+          "keywords": [
+            "成绩",
+            "考试"
+          ]
+        },
+        {
+          "id": "hit-gs-yueyamei",
+          "unit": "专业学位培养办",
+          "person": "岳亚美",
+          "role": "副主任",
+          "duties": "专业学位培养相关工作",
+          "phones": [
+            "0451-86418112"
+          ],
+          "email": "yummie@hit.edu.cn",
+          "officeLocation": "格物楼720室",
+          "keywords": [
+            "专业学位"
+          ]
+        },
+        {
+          "id": "hit-gs-heyuhan",
+          "unit": "国家卓越工程师学院",
+          "person": "和禹含",
+          "role": "职员",
+          "duties": "国家卓越工程师学院相关工作",
+          "phones": [
+            "0451-86418113"
+          ],
+          "email": "Hyhannah@hit.edu.cn",
+          "officeLocation": "格物楼720室",
+          "keywords": [
+            "卓工学院"
+          ]
+        },
+        {
+          "id": "hit-gs-zhaowei",
+          "unit": "学位办公室",
+          "person": "赵薇",
+          "role": "副主任",
+          "duties": "学位授权点建设、校学位会组织、教育教学检查",
+          "phones": [
+            "0451-86418305"
+          ],
+          "email": "xwb@hit.edu.cn",
+          "officeLocation": "格物楼715室",
+          "keywords": [
+            "学位"
+          ]
+        },
+        {
+          "id": "hit-gs-yingshuang",
+          "unit": "学位办公室",
+          "person": "英爽",
+          "role": "职员",
+          "duties": "博士学位管理、任课教师准入",
+          "phones": [
+            "0451-86413071"
+          ],
+          "email": "yingshuang@hit.edu.cn",
+          "officeLocation": "格物楼715室",
+          "keywords": [
+            "博士学位"
+          ]
+        },
+        {
+          "id": "hit-gs-zhanglijuan",
+          "unit": "学位办公室",
+          "person": "张丽娟",
+          "role": "职员",
+          "duties": "硕士学位管理、课程评价、培养过程检查",
+          "phones": [
+            "0451-86403220"
+          ],
+          "email": "zhanglijuan@hit.edu.cn",
+          "officeLocation": "格物楼715室",
+          "keywords": [
+            "硕士学位",
+            "答辩"
+          ]
+        },
+        {
+          "id": "hit-gs-yuhang",
+          "unit": "中上合博士生培养办",
+          "person": "于航",
+          "role": "主任",
+          "duties": "中国-上合组织博士生培养与国际交流",
+          "phones": [
+            "0451-86413871"
+          ],
+          "email": "yuhang1101@hit.edu.cn",
+          "officeLocation": "格物楼717室",
+          "keywords": [
+            "上合",
+            "国际交流"
+          ]
+        },
+        {
+          "id": "hit-gs-miaoruhua",
+          "unit": "研究生导师发展中心",
+          "person": "苗茹花",
+          "role": "副主任",
+          "duties": "研究生导师遴选与管理",
+          "phones": [
+            "0451-86403286"
+          ],
+          "email": "dsfzzx@hit.edu.cn",
+          "officeLocation": "格物楼719室",
+          "keywords": [
+            "导师"
+          ]
+        },
+        {
+          "id": "hit-gs-weixianyu",
+          "unit": "综合办公室",
+          "person": "魏宪宇",
+          "role": "主任",
+          "duties": "研究生院综合事务",
+          "phones": [
+            "0451-86412296"
+          ],
+          "email": "wxy@hit.edu.cn",
+          "officeLocation": "格物楼",
+          "keywords": [
+            "研究生院综合"
+          ]
+        },
+        {
+          "id": "hit-gs-liuguiling",
+          "unit": "师生服务中心 18 号窗口",
+          "person": "刘桂玲",
+          "role": "职员",
+          "duties": "研究生院派驻师生服务中心业务办理",
+          "phones": [
+            "0451-86214753"
+          ],
+          "email": "lgl@hit.edu.cn",
+          "officeLocation": "明德楼E区18号窗口",
+          "keywords": [
+            "18号窗口",
+            "师生服务中心"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "hit-zsb",
+      "name": "本科生招生办公室",
+      "shortName": "本科招办",
+      "category": "academic",
+      "summary": "哈尔滨工业大学本科招生政策与高考录取咨询",
+      "officeLocation": "一校区",
+      "mainPhone": "0451-86414671",
+      "email": null,
+      "sourceURL": "https://zsb.hit.edu.cn/",
+      "accessNote": null,
+      "keywords": [
+        "本科招生",
+        "招生办",
+        "高考",
+        "强基计划"
+      ],
+      "entries": [
+        {
+          "id": "hit-zsb-main",
+          "unit": "本科招生咨询热线",
+          "person": null,
+          "role": null,
+          "duties": "高考招生、强基计划与录取咨询",
+          "phones": [
+            "0451-86414671"
+          ],
+          "email": null,
+          "officeLocation": "一校区",
+          "keywords": [
+            "本科招生",
+            "高考"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "hit-sce",
+      "name": "继续教育学院",
+      "shortName": "继续教育",
+      "category": "academic",
+      "summary": "非学历培训、雅思等标准化外语考试、出国留学预备课程与继续教育",
+      "officeLocation": "一校区 / 二校区",
+      "mainPhone": "0451-86412901",
+      "email": null,
+      "sourceURL": "http://sce.hit.edu.cn/xyjs/jgsz.htm",
+      "accessNote": null,
+      "keywords": [
+        "继续教育",
+        "雅思",
+        "外语考试",
+        "留学培训",
+        "短期培训"
+      ],
+      "entries": [
+        {
+          "id": "hit-sce-office",
+          "unit": "学院办公室",
+          "person": null,
+          "role": null,
+          "duties": "学院综合事务",
+          "phones": [
+            "0451-86412901"
+          ],
+          "email": null,
+          "officeLocation": null,
+          "keywords": [
+            "继续教育"
+          ]
+        },
+        {
+          "id": "hit-sce-exam",
+          "unit": "知识更新与技能中心",
+          "person": null,
+          "role": null,
+          "duties": "雅思等标准化外语考试管理、非学历项目招生",
+          "phones": [
+            "0451-86414382",
+            "0451-86402401",
+            "0451-86418418"
+          ],
+          "email": null,
+          "officeLocation": null,
+          "keywords": [
+            "雅思",
+            "外语考试"
+          ]
+        },
+        {
+          "id": "hit-sce-abroad",
+          "unit": "出国留学培训中心",
+          "person": null,
+          "role": null,
+          "duties": "留学预备课程与语言培训",
+          "phones": [
+            "0451-86283885",
+            "0451-86416903",
+            "0451-86412820"
+          ],
+          "email": null,
+          "officeLocation": null,
+          "keywords": [
+            "出国留学培训"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "hit-xgb",
+      "name": "学生工作部（处）/ 团委 / 武装部 / 就业指导中心",
+      "shortName": "学工部/团委",
+      "category": "studentAffairs",
+      "summary": "全校学生思想政治教育、共青团与社团、就业指导、武装征兵、资助心理与基础学部统筹",
+      "officeLocation": "活动中心 / 二校区",
+      "mainPhone": "0451-86415867",
+      "email": "wangfang@hit.edu.cn",
+      "sourceURL": "https://xgb.hit.edu.cn/bmgk/ldfg1/xbb.htm",
+      "accessNote": null,
+      "keywords": [
+        "学工部",
+        "学生处",
+        "团委",
+        "就业指导中心",
+        "武装部",
+        "征兵",
+        "社团",
+        "基础学部",
+        "资助",
+        "研工部"
+      ],
+      "entries": [
+        {
+          "id": "hit-xgb-main",
+          "unit": "学工部总机",
+          "person": null,
+          "role": null,
+          "duties": "学生工作部（处）综合联系",
+          "phones": [
+            "0451-86415867"
+          ],
+          "email": null,
+          "officeLocation": null,
+          "keywords": [
+            "学工部"
+          ]
+        },
+        {
+          "id": "hit-xgb-lvyan",
+          "unit": "部领导",
+          "person": "吕焱",
+          "role": "部（处）长",
+          "duties": "统筹负责学校及一校三区学生工作，主持学工部/团委全面工作",
+          "phones": [
+            "0451-86413095"
+          ],
+          "email": "lyan_hit@163.com",
+          "officeLocation": null,
+          "keywords": [
+            "学工"
+          ]
+        },
+        {
+          "id": "hit-xgb-wangweisi",
+          "unit": "团委",
+          "person": "王维思",
+          "role": "团委书记",
+          "duties": "主持共青团全面工作、学生会/研究生会/社团与校园文化活动",
+          "phones": [
+            "0451-86402033"
+          ],
+          "email": "wangweisi@hit.edu.cn",
+          "officeLocation": null,
+          "keywords": [
+            "团委",
+            "社团",
+            "学生会"
+          ]
+        },
+        {
+          "id": "hit-xgb-wangfang",
+          "unit": "就业指导中心",
+          "person": "王芳",
+          "role": "副部（处）长兼主任",
+          "duties": "统筹一校三区学生就业工作、学生就业指导中心与生涯发展",
+          "phones": [
+            "0451-86417801"
+          ],
+          "email": "wangfang@hit.edu.cn",
+          "officeLocation": null,
+          "keywords": [
+            "就业",
+            "校招",
+            "三方"
+          ]
+        },
+        {
+          "id": "hit-xgb-pangdonghe",
+          "unit": "武装部 / 资助中心",
+          "person": "庞东贺",
+          "role": "副部（处）长兼武装部长",
+          "duties": "负责武装部、一校三区学生资助、学业支持与学工信息化",
+          "phones": [
+            "0451-86418130"
+          ],
+          "email": "pangdonghe@hit.edu.cn",
+          "officeLocation": null,
+          "keywords": [
+            "武装部",
+            "征兵",
+            "军训",
+            "资助"
+          ]
+        },
+        {
+          "id": "hit-xgb-zhangyutao",
+          "unit": "思政与研工部",
+          "person": "张玉涛",
+          "role": "副部（处）长",
+          "duties": "负责学生思想政治教育、研工部工作及课程建设",
+          "phones": [
+            "0451-86412599"
+          ],
+          "email": "zhangyt@hit.edu.cn",
+          "officeLocation": null,
+          "keywords": [
+            "思政",
+            "研工部"
+          ]
+        },
+        {
+          "id": "hit-xgb-fuzihang",
+          "unit": "日常管理与心理",
+          "person": "付梓航",
+          "role": "副部（处）长",
+          "duties": "负责学生日常管理、辅导员队伍建设与学生心理健康教育",
+          "phones": [
+            "0451-86403540"
+          ],
+          "email": "fuzihang@hit.edu.cn",
+          "officeLocation": null,
+          "keywords": [
+            "日常管理",
+            "心理"
+          ]
+        },
+        {
+          "id": "hit-xgb-zhanghe",
+          "unit": "基础学部",
+          "person": "张赫",
+          "role": "基础学部副主任",
+          "duties": "基础学部教务管理、学业支持、通识教育与大一年度项目",
+          "phones": [
+            "0451-86283692"
+          ],
+          "email": "h.zhang@hit.edu.cn",
+          "officeLocation": "二校区",
+          "keywords": [
+            "基础学部",
+            "大一"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "hit-psy",
+      "name": "心理健康教育与咨询中心",
+      "shortName": "心理中心",
+      "category": "studentAffairs",
+      "summary": "校本部学生 24 小时心理援助热线与教职工心理咨询预约",
+      "officeLocation": "一校区 / 老幼儿园203室（教职工）",
+      "mainPhone": "0451-86413256",
+      "email": null,
+      "sourceURL": "https://xgb.hit.edu.cn/",
+      "accessNote": null,
+      "keywords": [
+        "心理咨询",
+        "心理热线",
+        "24小时",
+        "心理健康",
+        "情绪"
+      ],
+      "entries": [
+        {
+          "id": "hit-psy-stu",
+          "unit": "学生心理 24 小时热线",
+          "person": null,
+          "role": null,
+          "duties": "校本部在校学生 24 小时心理咨询与危机干预热线",
+          "phones": [
+            "0451-86413256"
+          ],
+          "email": null,
+          "officeLocation": "一校区",
+          "keywords": [
+            "学生心理",
+            "24小时",
+            "心理热线"
+          ]
+        },
+        {
+          "id": "hit-psy-staff",
+          "unit": "教职工心理健康发展中心",
+          "person": null,
+          "role": null,
+          "duties": "校工会联合教职工心理咨询预约（亦可于 booking.hit.edu.cn 预约）",
+          "phones": [
+            "0451-86413078"
+          ],
+          "email": null,
+          "officeLocation": "一校区老幼儿园203室",
+          "keywords": [
+            "教职工心理"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "hit-bwc",
+      "name": "保卫处（部）",
+      "shortName": "保卫处",
+      "category": "logisticsSecurity",
+      "summary": "四校区 24 小时校园报警求助、户籍办理、车辆授权、消防交通与师生服务中心24号窗口",
+      "officeLocation": "一校区 / 师生服务中心24窗",
+      "mainPhone": "0451-86412110",
+      "email": "bwcbgs@hit.edu.cn",
+      "sourceURL": "http://bwc.hit.edu.cn/",
+      "accessNote": null,
+      "keywords": [
+        "保卫处",
+        "报警",
+        "24小时",
+        "户籍",
+        "户口",
+        "车辆授权",
+        "进校",
+        "政审",
+        "消防",
+        "交通",
+        "24号窗口"
+      ],
+      "entries": [
+        {
+          "id": "hit-bwc-alarm",
+          "unit": "24 小时报警求助（四校区）",
+          "person": null,
+          "role": null,
+          "duties": "一校区 86412110；二校区 86283110；科学园 86402110；学府校区 86683224",
+          "phones": [
+            "0451-86412110",
+            "0451-86283110",
+            "0451-86402110",
+            "0451-86683224"
+          ],
+          "email": "bwcbgs@hit.edu.cn",
+          "officeLocation": "各校区值班室",
+          "keywords": [
+            "报警",
+            "急救",
+            "24小时",
+            "一校区",
+            "二校区",
+            "科学园"
+          ]
+        },
+        {
+          "id": "hit-bwc-fssc",
+          "unit": "师生服务中心 24 号窗口",
+          "person": null,
+          "role": null,
+          "duties": "车辆授权、政审、未受刑事处罚证明等业务办理",
+          "phones": [
+            "0451-86210297"
+          ],
+          "email": null,
+          "officeLocation": "明德楼E区24号窗口",
+          "keywords": [
+            "车辆授权",
+            "政审",
+            "24号窗口"
+          ]
+        },
+        {
+          "id": "hit-bwc-office",
+          "unit": "办公室 / 户籍 / 防火 / 交通",
+          "person": null,
+          "role": null,
+          "duties": "总机 86414090（转 2031 户籍室、2051 政保、2071 防火办、1031/1041 交通办）；一区保卫科 86414890",
+          "phones": [
+            "0451-86414090",
+            "0451-86414890"
+          ],
+          "email": "bwcbgs@hit.edu.cn",
+          "officeLocation": "一校区",
+          "keywords": [
+            "户籍",
+            "户口",
+            "消防",
+            "交通",
+            "保卫科"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "hit-hqjt",
+      "name": "总务处 / 后勤集团",
+      "shortName": "总务/后勤",
+      "category": "logisticsSecurity",
+      "summary": "后勤一线通、水电暖电梯土建分类报修、学生公寓、饮食餐饮与校园会议场地预订",
+      "officeLocation": "西大直街92号",
+      "mainPhone": "0451-86412345",
+      "email": null,
+      "sourceURL": "http://hqjt.hit.edu.cn/7899/list.htm",
+      "accessNote": null,
+      "keywords": [
+        "总务处",
+        "后勤",
+        "报修",
+        "水电",
+        "供暖",
+        "电梯",
+        "宿舍",
+        "公寓",
+        "食堂",
+        "餐厅",
+        "会务",
+        "场地",
+        "微后勤"
+      ],
+      "entries": [
+        {
+          "id": "hit-hq-hotline",
+          "unit": "后勤服务一线通 / 呼叫中心",
+          "person": null,
+          "role": null,
+          "duties": "后勤综合受理与报修热线（总机 0451-86414111）",
+          "phones": [
+            "13274601100",
+            "0451-86412345",
+            "0451-86414111"
+          ],
+          "email": null,
+          "officeLocation": "后勤集团",
+          "keywords": [
+            "报修",
+            "一线通",
+            "总务"
+          ]
+        },
+        {
+          "id": "hit-hq-repair",
+          "unit": "水电暖电梯 / 土建分类报修",
+          "person": null,
+          "role": null,
+          "duties": "电力 86413460；供排水/采暖/电梯 86414809；土建（一区 86413037 / 二区 86282063）",
+          "phones": [
+            "0451-86413460",
+            "0451-86414809",
+            "0451-86413037",
+            "0451-86282063"
+          ],
+          "email": null,
+          "officeLocation": "能源动力与物业中心",
+          "keywords": [
+            "电力报修",
+            "暖气",
+            "电梯",
+            "漏水",
+            "土建"
+          ]
+        },
+        {
+          "id": "hit-hq-dining",
+          "unit": "饮食中心（餐饮与团餐）",
+          "person": null,
+          "role": null,
+          "duties": "团餐预订 86418709；西苑餐厅 86403088；功夫厨房 86402233",
+          "phones": [
+            "0451-86418709",
+            "0451-86403088",
+            "0451-86402233"
+          ],
+          "email": null,
+          "officeLocation": "各校区餐厅",
+          "keywords": [
+            "食堂",
+            "团餐",
+            "餐饮"
+          ]
+        },
+        {
+          "id": "hit-hq-meeting",
+          "unit": "保障管理中心（会议场地）",
+          "person": "张老师",
+          "role": null,
+          "duties": "活动中心、主楼、文体中心、2H楼等共享会议场地预订咨询",
+          "phones": [
+            "0451-86417850"
+          ],
+          "email": null,
+          "officeLocation": "保障管理中心",
+          "keywords": [
+            "会议场地",
+            "活动中心",
+            "借场地"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "hit-hospital",
+      "name": "校医院",
+      "shortName": "校医院",
+      "category": "logisticsSecurity",
+      "summary": "校医院急诊、发热门诊、门诊挂号、内外科、口腔皮肤五官、检验药局与体检中心",
+      "officeLocation": "一校区 / 二校区（嵩山部）",
+      "mainPhone": "0451-86413266",
+      "email": null,
+      "sourceURL": "http://hityy.hit.edu.cn/2020/1009/c13466a257390/page.htm",
+      "accessNote": null,
+      "keywords": [
+        "校医院",
+        "急诊",
+        "发热门诊",
+        "挂号",
+        "内科",
+        "口腔科",
+        "牙科",
+        "皮肤科",
+        "五官科",
+        "体检",
+        "药局",
+        "看病",
+        "报销"
+      ],
+      "entries": [
+        {
+          "id": "hit-hos-er",
+          "unit": "急诊室 / 发热门诊",
+          "person": null,
+          "role": null,
+          "duties": "24 小时急诊室（86413266）、发热门诊（86418520）",
+          "phones": [
+            "0451-86413266",
+            "0451-86418520"
+          ],
+          "email": null,
+          "officeLocation": "校医院",
+          "keywords": [
+            "急诊",
+            "发烧",
+            "发热"
+          ]
+        },
+        {
+          "id": "hit-hos-reg",
+          "unit": "门诊挂号 / 内科 / 药局",
+          "person": null,
+          "role": null,
+          "duties": "门诊挂号 86402707；内科门诊 86403565；门诊住院药局 86418079；出入院 86418531",
+          "phones": [
+            "0451-86402707",
+            "0451-86403565",
+            "0451-86418079",
+            "0451-86418531"
+          ],
+          "email": null,
+          "officeLocation": "校医院",
+          "keywords": [
+            "挂号",
+            "内科",
+            "取药"
+          ]
+        },
+        {
+          "id": "hit-hos-spec",
+          "unit": "专科门诊（口腔/皮肤/五官/检验）",
+          "person": null,
+          "role": null,
+          "duties": "口腔科四楼 86402302 / 五楼 86417022；皮肤科 86417027；五官科 86417157；检验科 86403431；放射线 86403432",
+          "phones": [
+            "0451-86402302",
+            "0451-86417022",
+            "0451-86417027",
+            "0451-86417157",
+            "0451-86403431"
+          ],
+          "email": null,
+          "officeLocation": "校医院",
+          "keywords": [
+            "口腔",
+            "牙科",
+            "皮肤科",
+            "五官科",
+            "抽血",
+            "拍片"
+          ]
+        },
+        {
+          "id": "hit-hos-check",
+          "unit": "体检接待（教化部 / 嵩山部）",
+          "person": null,
+          "role": null,
+          "duties": "教化部体检 86402704 / 86418541；嵩山部（二区）体检 86282055 / 86282208",
+          "phones": [
+            "0451-86402704",
+            "0451-86418541",
+            "0451-86282055",
+            "0451-86282208"
+          ],
+          "email": null,
+          "officeLocation": "教化部 / 嵩山部",
+          "keywords": [
+            "体检",
+            "入职体检",
+            "新生体检"
+          ]
+        },
+        {
+          "id": "hit-hos-adm",
+          "unit": "医务科 / 办公室 / 财务科",
+          "person": null,
+          "role": null,
+          "duties": "医务科 86418827；院办 86414475；财务科 86418094",
+          "phones": [
+            "0451-86418827",
+            "0451-86414475",
+            "0451-86418094"
+          ],
+          "email": null,
+          "officeLocation": "校医院",
+          "keywords": [
+            "医保",
+            "医院财务"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "hit-ca",
+      "name": "网络安全和信息化办公室",
+      "shortName": "网信办",
+      "category": "itLibrary",
+      "summary": "校园网、VPN、统一身份认证、校园卡、学校邮箱与信息系统技术支持",
+      "officeLocation": "一校区22号楼（繁荣街155号）/ 服务中心22窗",
+      "mainPhone": "0451-86414659",
+      "email": "ca@hit.edu.cn",
+      "sourceURL": "http://ca.hit.edu.cn/gywm/lxwm.htm",
+      "accessNote": null,
+      "keywords": [
+        "网信办",
+        "网络中心",
+        "校园网",
+        "VPN",
+        "统一身份认证",
+        "校园卡",
+        "一卡通",
+        "邮箱",
+        "22号窗口"
+      ],
+      "entries": [
+        {
+          "id": "hit-ca-hotline",
+          "unit": "技术服务热线",
+          "person": null,
+          "role": null,
+          "duties": "校园网、VPN、校园卡、统一身份认证技术支持（同步入驻师生服务中心22号窗口）",
+          "phones": [
+            "0451-86414659"
+          ],
+          "email": "ca@hit.edu.cn",
+          "officeLocation": "一校区22号楼 / 22号窗口",
+          "keywords": [
+            "校园网",
+            "VPN",
+            "一卡通",
+            "校园卡",
+            "邮箱"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "hit-lib",
+      "name": "图书馆",
+      "shortName": "图书馆",
+      "category": "itLibrary",
+      "summary": "一/二校区借阅赔书、学位论文提交、查收查引、科技查新、数据库故障、馆际互借与专利服务",
+      "officeLocation": "一校区 / 二校区图书馆",
+      "mainPhone": "0451-86402416",
+      "email": "tushuguan@hit.edu.cn",
+      "sourceURL": "http://lib.hit.edu.cn/14734/list.htm",
+      "accessNote": null,
+      "keywords": [
+        "图书馆",
+        "借书",
+        "赔书",
+        "学位论文",
+        "查收查引",
+        "科技查新",
+        "数据库",
+        "馆际互借",
+        "文献传递",
+        "荐购",
+        "专利"
+      ],
+      "entries": [
+        {
+          "id": "hit-lib-circ",
+          "unit": "读者服务部（借阅与赔书）",
+          "person": "牟老师",
+          "role": "读者服务部",
+          "duties": "一校区二楼总服务台 86402416；二校区三楼服务台/405室 86286710",
+          "phones": [
+            "0451-86402416",
+            "0451-86286710"
+          ],
+          "email": "hitlibdzfwb@163.com",
+          "officeLocation": "一区二楼 / 304",
+          "keywords": [
+            "借阅",
+            "赔书",
+            "还书"
+          ]
+        },
+        {
+          "id": "hit-lib-zhao",
+          "unit": "知识服务中心（查新/查收查引/论文）",
+          "person": "赵老师",
+          "role": "知识服务中心",
+          "duties": "科技查新 86403590；学位论文提交 86403221；收录引用与数据库使用 86414637",
+          "phones": [
+            "0451-86403590",
+            "0451-86403221",
+            "0451-86414637"
+          ],
+          "email": "hitlibzsfw@hit.edu.cn",
+          "officeLocation": "一区421室",
+          "keywords": [
+            "学位论文",
+            "查收查引",
+            "科技查新",
+            "SCI"
+          ]
+        },
+        {
+          "id": "hit-lib-li2",
+          "unit": "知识服务中心（二校区）",
+          "person": "李老师",
+          "role": "二区负责人",
+          "duties": "二校区收录引用查询、科技查新与文献检索",
+          "phones": [
+            "0451-86281175"
+          ],
+          "email": "hitlibzsfw@hit.edu.cn",
+          "officeLocation": "二区202室",
+          "keywords": [
+            "二校区图书馆",
+            "查收查引"
+          ]
+        },
+        {
+          "id": "hit-lib-zhang",
+          "unit": "资源建设部",
+          "person": "张老师",
+          "role": "资源建设部",
+          "duties": "数据库故障咨询（86416388）、图书荐购（86414437）",
+          "phones": [
+            "0451-86416388",
+            "0451-86414437"
+          ],
+          "email": "hitlib-zyjs@hit.edu.cn",
+          "officeLocation": "一区424室",
+          "keywords": [
+            "数据库故障",
+            "荐购"
+          ]
+        },
+        {
+          "id": "hit-lib-gao",
+          "unit": "信息技术部",
+          "person": "高老师",
+          "role": "信息技术部",
+          "duties": "图书馆设备与系统故障维护",
+          "phones": [
+            "0451-86414837"
+          ],
+          "email": "hitlibinfotech@hit.edu.cn",
+          "officeLocation": "一区206室",
+          "keywords": [
+            "设备维护"
+          ]
+        },
+        {
+          "id": "hit-lib-cao",
+          "unit": "图书馆办公室 / 馆际互借",
+          "person": "曹老师",
+          "role": "办公室",
+          "duties": "办公室 86414094；文献传递与馆际互借 86414137（孙老师）",
+          "phones": [
+            "0451-86414094",
+            "0451-86414137"
+          ],
+          "email": "tushuguan@hit.edu.cn",
+          "officeLocation": "一区206室",
+          "keywords": [
+            "文献传递",
+            "馆际互借"
+          ]
+        },
+        {
+          "id": "hit-lib-huang",
+          "unit": "知识产权信息服务中心",
+          "person": "黄老师",
+          "role": "知识产权中心",
+          "duties": "专利代理、专利查新与知识产权培训",
+          "phones": [
+            "0451-86403288"
+          ],
+          "email": "hitlibzscq@hit.edu.cn",
+          "officeLocation": "一区419 / 427室",
+          "keywords": [
+            "专利",
+            "知识产权"
+          ]
+        },
+        {
+          "id": "hit-lib-ji",
+          "unit": "学科情报分析中心",
+          "person": "季老师",
+          "role": "情报分析中心",
+          "duties": "学科情报与评价分析",
+          "phones": [
+            "0451-86418174"
+          ],
+          "email": "jiying1971@hit.edu.cn",
+          "officeLocation": "一区306室",
+          "keywords": [
+            "学科情报"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "hit-cwc",
+      "name": "计划财务处",
+      "shortName": "计财处",
+      "category": "financeAssets",
+      "summary": "师生服务中心财务窗口、科研经费报销、学费缴纳与财务查询",
+      "officeLocation": "行政楼 / 明德楼E区师生服务中心",
+      "mainPhone": "0451-86210152",
+      "email": null,
+      "sourceURL": "https://cwc.hit.edu.cn/financeIndex/index.jsp",
+      "accessNote": "计财处门户内各科室明细需在校园网/登录后查看，校外建议直接致电师生服务中心计财窗口",
+      "keywords": [
+        "计划财务处",
+        "计财处",
+        "财务",
+        "报销",
+        "科研经费",
+        "学费",
+        "经费卡"
+      ],
+      "entries": [
+        {
+          "id": "hit-cwc-fssc",
+          "unit": "师生服务中心计财窗口",
+          "person": null,
+          "role": null,
+          "duties": "日常财务报销、科研绩效与综合财务咨询",
+          "phones": [
+            "0451-86210152"
+          ],
+          "email": null,
+          "officeLocation": "明德楼E区师生服务中心",
+          "keywords": [
+            "报销",
+            "计财窗口",
+            "财务"
+          ]
+        },
+        {
+          "id": "hit-cwc-card",
+          "unit": "经费卡业务参考",
+          "person": null,
+          "role": null,
+          "duties": "科研经费卡 86418381；教学经费卡 86414171（历史公开分机，建议优先拨打计财窗口）",
+          "phones": [
+            "0451-86418381",
+            "0451-86414171"
+          ],
+          "email": null,
+          "officeLocation": "计划财务处",
+          "keywords": [
+            "经费卡"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "hit-fssc",
+      "name": "师生服务中心",
+      "shortName": "师生服务中心",
+      "category": "administration",
+      "summary": "一站式办事大厅（汇聚教务16窗、研院18窗、网信22窗、保卫24窗、计财窗口等）",
+      "officeLocation": "明德楼E区一楼",
+      "mainPhone": "0451-86210700",
+      "email": "fssc@hit.edu.cn",
+      "sourceURL": "http://fssc.hit.edu.cn/9899/list.htm",
+      "accessNote": null,
+      "keywords": [
+        "师生服务中心",
+        "办事大厅",
+        "一站式",
+        "窗口",
+        "盖章",
+        "证明",
+        "明德楼"
+      ],
+      "entries": [
+        {
+          "id": "hit-fssc-main",
+          "unit": "总服务台",
+          "person": null,
+          "role": null,
+          "duties": "师生服务中心总咨询与窗口指引",
+          "phones": [
+            "0451-86210700"
+          ],
+          "email": "fssc@hit.edu.cn",
+          "officeLocation": "明德楼E区一楼",
+          "keywords": [
+            "师生服务中心",
+            "办事大厅"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "hit-office",
+      "name": "学校办公室",
+      "shortName": "学校办",
+      "category": "administration",
+      "summary": "学校总值班室、综合室（印信/会务）、机要室、秘书室、督查室与信访办",
+      "officeLocation": "主楼 630 / 212 / 618 / 626",
+      "mainPhone": "0451-86415999",
+      "email": null,
+      "sourceURL": "http://office.hit.edu.cn/fgjlxfs/list.htm",
+      "accessNote": null,
+      "keywords": [
+        "学校办公室",
+        "总值班室",
+        "综合室",
+        "印信",
+        "公章",
+        "信访",
+        "节假日通知",
+        "OA"
+      ],
+      "entries": [
+        {
+          "id": "hit-office-lixianyang",
+          "unit": "总值班室 / 综合室",
+          "person": "李冼阳",
+          "role": null,
+          "duties": "应急值守、OA维护、信息公开、法定节假日通知（综合室 86413099）",
+          "phones": [
+            "0451-86415999",
+            "0451-86413099"
+          ],
+          "email": null,
+          "officeLocation": "主楼212 / 630",
+          "keywords": [
+            "总值班",
+            "OA",
+            "假期通知"
+          ]
+        },
+        {
+          "id": "hit-office-duanmengda",
+          "unit": "总值班室 / 综合室",
+          "person": "段梦达",
+          "role": null,
+          "duties": "日常值班、传真信函、OA 与信息公开",
+          "phones": [
+            "0451-86415999",
+            "0451-86413099"
+          ],
+          "email": null,
+          "officeLocation": "主楼212 / 630",
+          "keywords": [
+            "总值班",
+            "信息公开"
+          ]
+        },
+        {
+          "id": "hit-office-tanghuilin",
+          "unit": "综合室",
+          "person": "唐惠琳",
+          "role": null,
+          "duties": "校级重要会议活动、党委与行政印信（公章）管理",
+          "phones": [
+            "0451-86413099"
+          ],
+          "email": null,
+          "officeLocation": "主楼630",
+          "keywords": [
+            "印信",
+            "公章",
+            "综合室"
+          ]
+        },
+        {
+          "id": "hit-office-zhangziqi",
+          "unit": "综合室",
+          "person": "张子麒",
+          "role": null,
+          "duties": "综合室公务协调与印信服务",
+          "phones": [
+            "0451-86412668"
+          ],
+          "email": null,
+          "officeLocation": "主楼630",
+          "keywords": [
+            "综合室"
+          ]
+        },
+        {
+          "id": "hit-office-lishujing",
+          "unit": "综合室",
+          "person": "李淑静",
+          "role": null,
+          "duties": "综合室行政事务",
+          "phones": [
+            "0451-86210036"
+          ],
+          "email": null,
+          "officeLocation": "主楼630",
+          "keywords": [
+            "综合室"
+          ]
+        },
+        {
+          "id": "hit-office-fengwenbo",
+          "unit": "机要室",
+          "person": "冯文博",
+          "role": null,
+          "duties": "文件审核制发、收文分办与机要交换",
+          "phones": [
+            "0451-86416008"
+          ],
+          "email": null,
+          "officeLocation": "主楼618",
+          "keywords": [
+            "公文",
+            "机要"
+          ]
+        },
+        {
+          "id": "hit-office-lijiali",
+          "unit": "机要室",
+          "person": "李嘉俐",
+          "role": null,
+          "duties": "机要公文与信件管理",
+          "phones": [
+            "0451-86413199"
+          ],
+          "email": null,
+          "officeLocation": "主楼618",
+          "keywords": [
+            "机要"
+          ]
+        },
+        {
+          "id": "hit-office-zhangjifeng",
+          "unit": "信访办",
+          "person": "张继峰",
+          "role": null,
+          "duties": "来信来电来访与校长信箱协调",
+          "phones": [
+            "0451-86418190"
+          ],
+          "email": null,
+          "officeLocation": "能源楼105",
+          "keywords": [
+            "信访",
+            "校长信箱"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "hit-dag",
+      "name": "档案馆",
+      "shortName": "档案馆",
+      "category": "administration",
+      "summary": "毕业生成绩单、录取名册、四六级证明、毕业/学位证补办与英文翻译、会计及科技档案利用",
+      "officeLocation": "明德楼E区11楼",
+      "mainPhone": "0451-86413898",
+      "email": null,
+      "sourceURL": "http://dag.hit.edu.cn/web/news/info/231509/231525.htmlx?fatherName=%E6%9C%AC%E9%A6%86%E6%A6%82%E5%86%B5",
+      "accessNote": null,
+      "keywords": [
+        "档案馆",
+        "成绩单",
+        "毕业证明",
+        "学位证明",
+        "补办毕业证",
+        "英文成绩单",
+        "录取名册",
+        "学历认证",
+        "档案"
+      ],
+      "entries": [
+        {
+          "id": "hit-dag-liuyang",
+          "unit": "馆长室",
+          "person": "刘洋",
+          "role": "馆长",
+          "duties": "主持档案馆全面工作",
+          "phones": [
+            "0451-86413399"
+          ],
+          "email": null,
+          "officeLocation": "明德楼E1104",
+          "keywords": [
+            "档案馆"
+          ]
+        },
+        {
+          "id": "hit-dag-sunhonglie",
+          "unit": "学籍利用室",
+          "person": "孙红烈",
+          "role": null,
+          "duties": "毕业成绩单、录取名册、四六级证明、学历核实、补办毕业/学位证、中英文翻译",
+          "phones": [
+            "0451-86413898"
+          ],
+          "email": null,
+          "officeLocation": "明德楼E1101",
+          "keywords": [
+            "成绩单",
+            "英文翻译",
+            "毕业证明",
+            "学位证明",
+            "补办"
+          ]
+        },
+        {
+          "id": "hit-dag-yangwen",
+          "unit": "综合办公室",
+          "person": "杨雯",
+          "role": null,
+          "duties": "馆综合事务及会计档案查询（8楼 E801）",
+          "phones": [
+            "0451-86402583"
+          ],
+          "email": null,
+          "officeLocation": "明德楼E1105",
+          "keywords": [
+            "会计档案"
+          ]
+        },
+        {
+          "id": "hit-dag-haochunlei",
+          "unit": "综合办公室",
+          "person": "郝春雷",
+          "role": null,
+          "duties": "馆综合事务及会计档案查询",
+          "phones": [
+            "0451-86402583"
+          ],
+          "email": null,
+          "officeLocation": "明德楼E1105",
+          "keywords": [
+            "会计档案"
+          ]
+        },
+        {
+          "id": "hit-dag-anqi",
+          "unit": "文书档案室",
+          "person": "安琪",
+          "role": null,
+          "duties": "学校文件、上级文件、校友信息档案",
+          "phones": [
+            "0451-86413289"
+          ],
+          "email": null,
+          "officeLocation": "明德楼E1106-3",
+          "keywords": [
+            "文书档案"
+          ]
+        },
+        {
+          "id": "hit-dag-wangshixiao",
+          "unit": "科技档案室",
+          "person": "王世潇",
+          "role": null,
+          "duties": "教学（含博士后）、科研、招投标、设备、基建档案",
+          "phones": [
+            "0451-86402285"
+          ],
+          "email": null,
+          "officeLocation": "明德楼E1106-2",
+          "keywords": [
+            "科技档案"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "hit-intl",
+      "name": "国际合作部 / 国际教育学院",
+      "shortName": "国合部/国教院",
+      "category": "administration",
+      "summary": "国际交流合作、港澳台事务、外籍专家引智与国际学生招生管理",
+      "officeLocation": "国际校园办事处 / 一校区",
+      "mainPhone": "0451-86418461",
+      "email": "global@hit.edu.cn",
+      "sourceURL": "http://international.hit.edu.cn/16709/list.htm",
+      "accessNote": null,
+      "keywords": [
+        "国际合作部",
+        "港澳台",
+        "国际教育学院",
+        "留学生",
+        "外籍专家",
+        "出国"
+      ],
+      "entries": [
+        {
+          "id": "hit-intl-gaoyifan",
+          "unit": "国际专家办 / 项目中心",
+          "person": "高一帆",
+          "role": "主任",
+          "duties": "统筹外籍引才与项目管理工作",
+          "phones": [
+            "0451-86416601"
+          ],
+          "email": "international4@hit.edu.cn",
+          "officeLocation": "国际校园办事处",
+          "keywords": [
+            "外专",
+            "国际合作"
+          ]
+        },
+        {
+          "id": "hit-intl-susimiao",
+          "unit": "国际专家办 / 项目中心",
+          "person": "苏思邈",
+          "role": null,
+          "duties": "国家级/省部级及校内培育外专项目",
+          "phones": [
+            "0451-86416852"
+          ],
+          "email": "hitipo2@hit.edu.cn",
+          "officeLocation": "国际校园办事处",
+          "keywords": [
+            "外专项目"
+          ]
+        },
+        {
+          "id": "hit-intl-hekexin",
+          "unit": "国际专家办 / 项目中心",
+          "person": "何可心",
+          "role": null,
+          "duties": "专项引智项目与外籍专家短聘",
+          "phones": [
+            "0451-86416852"
+          ],
+          "email": "hekexin@hit.edu.cn",
+          "officeLocation": "国际校园办事处",
+          "keywords": [
+            "外专"
+          ]
+        },
+        {
+          "id": "hit-intl-zhaojinxuan",
+          "unit": "国际专家办 / 项目中心",
+          "person": "赵津萱",
+          "role": null,
+          "duties": "外国专家来华在华手续办理与外籍引才",
+          "phones": [
+            "0451-86408972"
+          ],
+          "email": "zxx070818@outlook.com",
+          "officeLocation": "国际校园办事处",
+          "keywords": [
+            "来华手续",
+            "签证"
+          ]
+        },
+        {
+          "id": "hit-intl-cie",
+          "unit": "国际教育学院",
+          "person": null,
+          "role": null,
+          "duties": "国际学生招生与培养咨询",
+          "phones": [
+            "0451-86418461",
+            "0451-86402455"
+          ],
+          "email": "StudyatHIT@hit.edu.cn",
+          "officeLocation": "一校区",
+          "keywords": [
+            "留学生",
+            "国际教育"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "hit-rsc-others",
+      "name": "人事处 · 工会 · 校友办 · 基建处",
+      "shortName": "人事/工会/校友",
+      "category": "administration",
+      "summary": "人事招聘（机构分工表见官网图片）、工会、校友总会与基建处联系方式",
+      "officeLocation": "西大直街92号",
+      "mainPhone": "0451-86418762",
+      "email": "hitxy@hit.edu.cn",
+      "sourceURL": "http://rsc.hit.edu.cn/10877/list.htm",
+      "accessNote": "人事处详细科室分工在官网以图片形式发布，可点击原页查看完整表格",
+      "keywords": [
+        "人事处",
+        "人才招聘",
+        "工会",
+        "校友办",
+        "校友总会",
+        "基建处"
+      ],
+      "entries": [
+        {
+          "id": "hit-rsc-main",
+          "unit": "人事处 / 全球人才招聘办",
+          "person": null,
+          "role": null,
+          "duties": "人事管理与人才招聘咨询",
+          "phones": [
+            "0451-86418762",
+            "0451-86414661"
+          ],
+          "email": null,
+          "officeLocation": "主楼",
+          "keywords": [
+            "人事",
+            "招聘"
+          ]
+        },
+        {
+          "id": "hit-gh-yuqingyong",
+          "unit": "校工会",
+          "person": "喻庆勇",
+          "role": "常务副主席",
+          "duties": "常务副主席，工会综合与教职工服务（办公室 86413078）",
+          "phones": [
+            "0451-86413299",
+            "0451-86413078"
+          ],
+          "email": "yuqingyong@hit.edu.cn",
+          "officeLocation": "西大直街92号",
+          "keywords": [
+            "工会"
+          ]
+        },
+        {
+          "id": "hit-alumni-main",
+          "unit": "校友工作办公室（校友总会）",
+          "person": null,
+          "role": null,
+          "duties": "校友总会主任办 86416951；副主任办 86402067；信息联络宣传 86403650",
+          "phones": [
+            "0451-86416951",
+            "0451-86402067",
+            "0451-86403650"
+          ],
+          "email": "hitxy@hit.edu.cn",
+          "officeLocation": "西大直街92号",
+          "keywords": [
+            "校友",
+            "校友卡"
+          ]
+        },
+        {
+          "id": "hit-cco-main",
+          "unit": "基建处",
+          "person": null,
+          "role": null,
+          "duties": "校园基建工程事务",
+          "phones": [
+            "0451-86413471"
+          ],
+          "email": null,
+          "officeLocation": "西大直街92号",
+          "keywords": [
+            "基建"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "hit-fac-cs",
+      "name": "计算学部（计算机 / 软件 / 网安 / 人工智能）",
+      "shortName": "计算学部",
+      "category": "faculties",
+      "summary": "校本部计算学部领导、行政/党群/本研教学办公室及全年级辅导员联系方式（综合楼 2 层）。",
+      "officeLocation": "综合楼 2 层",
+      "mainPhone": "0451-86403260",
+      "email": "hyn@hit.edu.cn",
+      "sourceURL": "http://computing.hit.edu.cn/xzryxx/list.htm",
+      "accessNote": null,
+      "keywords": [
+        "计算学部",
+        "计算机学院",
+        "软件学院",
+        "网络安全",
+        "人工智能",
+        "CS"
+      ],
+      "entries": [
+        {
+          "id": "hit-cs-ld-1",
+          "unit": "学部领导",
+          "person": "单既阳",
+          "role": "党委书记",
+          "duties": "计算学部党委书记",
+          "phones": [
+            "0451-86413308"
+          ],
+          "email": "shanjiyang@hit.edu.cn",
+          "officeLocation": "综合楼202",
+          "keywords": [
+            "计算学部",
+            "党委"
+          ]
+        },
+        {
+          "id": "hit-cs-ld-2",
+          "unit": "学部领导",
+          "person": "李柱石",
+          "role": "党委副书记",
+          "duties": "计算学部党委副书记、学生工作负责人",
+          "phones": [
+            "0451-86417972"
+          ],
+          "email": "lizhushi@hit.edu.cn",
+          "officeLocation": "综合楼212",
+          "keywords": [
+            "计算学部",
+            "学工"
+          ]
+        },
+        {
+          "id": "hit-cs-ld-3",
+          "unit": "学部领导",
+          "person": "邬向前",
+          "role": "纪检委员",
+          "duties": "计算学部党委纪检委员",
+          "phones": [],
+          "email": "xqwu@hit.edu.cn",
+          "officeLocation": "综合楼307",
+          "keywords": [
+            "计算学部"
+          ]
+        },
+        {
+          "id": "hit-cs-xz-1",
+          "unit": "行政办公室",
+          "person": "韩祎楠",
+          "role": "行政办主任",
+          "duties": "行政办公室主任，学部印章管理及综合行政",
+          "phones": [
+            "0451-86403260"
+          ],
+          "email": "hyn@hit.edu.cn",
+          "officeLocation": "综合楼210",
+          "keywords": [
+            "行政办",
+            "盖章"
+          ]
+        },
+        {
+          "id": "hit-cs-xz-2",
+          "unit": "行政办公室",
+          "person": "于振洋",
+          "role": "科研秘书",
+          "duties": "科研秘书、学科秘书",
+          "phones": [
+            "0451-86413370"
+          ],
+          "email": null,
+          "officeLocation": "综合楼226",
+          "keywords": [
+            "科研",
+            "学科"
+          ]
+        },
+        {
+          "id": "hit-cs-xz-3",
+          "unit": "行政办公室",
+          "person": "关玉晶",
+          "role": "人事秘书",
+          "duties": "人事秘书，负责学部人事相关工作",
+          "phones": [
+            "0451-86403260"
+          ],
+          "email": null,
+          "officeLocation": "综合楼210",
+          "keywords": [
+            "人事"
+          ]
+        },
+        {
+          "id": "hit-cs-xz-4",
+          "unit": "行政办公室",
+          "person": "张乃千",
+          "role": null,
+          "duties": "国际合作秘书、校友会秘书、人工智能产教融合平台",
+          "phones": [
+            "0451-86413370"
+          ],
+          "email": null,
+          "officeLocation": "综合楼226",
+          "keywords": [
+            "国际合作",
+            "校友"
+          ]
+        },
+        {
+          "id": "hit-cs-xz-5",
+          "unit": "行政办公室",
+          "person": "黄玉华",
+          "role": null,
+          "duties": "公用房管理、基金会、行政财务、安全相关工作",
+          "phones": [
+            "0451-86403260"
+          ],
+          "email": null,
+          "officeLocation": "综合楼210",
+          "keywords": [
+            "财务",
+            "公用房",
+            "安全"
+          ]
+        },
+        {
+          "id": "hit-cs-xz-6",
+          "unit": "行政办公室",
+          "person": "张迪",
+          "role": null,
+          "duties": "学部工会、固定资产管理、退休教职工服务",
+          "phones": [
+            "0451-86413283"
+          ],
+          "email": null,
+          "officeLocation": "综合楼216",
+          "keywords": [
+            "工会",
+            "固定资产"
+          ]
+        },
+        {
+          "id": "hit-cs-xz-7",
+          "unit": "党群办公室",
+          "person": "闫薇",
+          "role": "党群办主任",
+          "duties": "党群办主任兼组织员，学部党委印章管理、党组织关系转接",
+          "phones": [
+            "0451-86403721"
+          ],
+          "email": "hityanwei@hit.edu.cn",
+          "officeLocation": "综合楼222",
+          "keywords": [
+            "党群",
+            "组织关系"
+          ]
+        },
+        {
+          "id": "hit-cs-xz-8",
+          "unit": "党群办公室",
+          "person": "郭明",
+          "role": "党委干事",
+          "duties": "协助完成学部党建工作",
+          "phones": [
+            "0451-86403721"
+          ],
+          "email": null,
+          "officeLocation": "综合楼222",
+          "keywords": [
+            "党建"
+          ]
+        },
+        {
+          "id": "hit-cs-xz-9",
+          "unit": "国内合作办",
+          "person": "玉晓莹",
+          "role": null,
+          "duties": "国内合作秘书、人工智能产教融合平台秘书",
+          "phones": [
+            "18845113113"
+          ],
+          "email": null,
+          "officeLocation": "综合楼209",
+          "keywords": [
+            "国内合作"
+          ]
+        },
+        {
+          "id": "hit-cs-jx-1",
+          "unit": "本科生教学办",
+          "person": "金烁",
+          "role": "教学教研科长",
+          "duties": "教学教研科科长，课程建设、本科生学籍管理、注册与教学质量管理",
+          "phones": [
+            "0451-86418711"
+          ],
+          "email": "jinshuo@hit.edu.cn",
+          "officeLocation": "综合楼218",
+          "keywords": [
+            "本科教务",
+            "学籍",
+            "注册"
+          ]
+        },
+        {
+          "id": "hit-cs-jx-2",
+          "unit": "本科生教学办",
+          "person": "徐佳",
+          "role": "本科教学秘书",
+          "duties": "本科生教学秘书，教学质量监控、课堂准入与教师培训",
+          "phones": [
+            "0451-86403509"
+          ],
+          "email": null,
+          "officeLocation": "综合楼218",
+          "keywords": [
+            "本科教务",
+            "教学质量"
+          ]
+        },
+        {
+          "id": "hit-cs-jx-3",
+          "unit": "本科生教学办",
+          "person": "张雷",
+          "role": "本科教学秘书",
+          "duties": "本科生教学秘书，排课、调停补代课、实验课、选课及2023级本科教学",
+          "phones": [
+            "0451-86403509"
+          ],
+          "email": null,
+          "officeLocation": "综合楼218",
+          "keywords": [
+            "排课",
+            "选课",
+            "调停课",
+            "23级本科"
+          ]
+        },
+        {
+          "id": "hit-cs-jx-4",
+          "unit": "本科生教学办",
+          "person": "张琦",
+          "role": "本科教学辅助",
+          "duties": "考试安排、成绩管理、助教聘用、2022级本科及二学位教学事务",
+          "phones": [
+            "0451-86418711"
+          ],
+          "email": null,
+          "officeLocation": "综合楼218",
+          "keywords": [
+            "考试",
+            "成绩",
+            "助教",
+            "二学位"
+          ]
+        },
+        {
+          "id": "hit-cs-jx-5",
+          "unit": "本科生教学办",
+          "person": "付嘉欣",
+          "role": "本科教学辅助",
+          "duties": "国际暑期学校、科技竞赛、毕业论文（设计）管理及2024级本科教学",
+          "phones": [
+            "0451-86418711"
+          ],
+          "email": null,
+          "officeLocation": "综合楼218",
+          "keywords": [
+            "毕业论文",
+            "竞赛",
+            "24级本科"
+          ]
+        },
+        {
+          "id": "hit-cs-yg-1",
+          "unit": "研究生培养办",
+          "person": "文齐",
+          "role": "研究生培养科长",
+          "duties": "研究生培养科科长，博士招生、博士学位、博导资格与学位点",
+          "phones": [
+            "0451-86417973"
+          ],
+          "email": "wen_qi@hit.edu.cn",
+          "officeLocation": "综合楼226",
+          "keywords": [
+            "博士招生",
+            "博士学位",
+            "研究生教务"
+          ]
+        },
+        {
+          "id": "hit-cs-yg-2",
+          "unit": "研究生培养办",
+          "person": "李宁",
+          "role": "研究生教学干事",
+          "duties": "硕士招生、答辩及学位授予、课程管理与硕导资格申报",
+          "phones": [
+            "0451-86418722"
+          ],
+          "email": null,
+          "officeLocation": "综合楼226",
+          "keywords": [
+            "硕士招生",
+            "答辩",
+            "学位"
+          ]
+        },
+        {
+          "id": "hit-cs-yg-3",
+          "unit": "研究生培养办",
+          "person": "谢慧昭",
+          "role": "研究生教学秘书",
+          "duties": "硕士招生、学位点、留学生与研究生教育教学考核",
+          "phones": [
+            "0451-86403711"
+          ],
+          "email": null,
+          "officeLocation": "综合楼226",
+          "keywords": [
+            "硕士招生",
+            "留学生"
+          ]
+        },
+        {
+          "id": "hit-cs-yg-4",
+          "unit": "研究生培养办",
+          "person": "刘博宇",
+          "role": "研究生教学辅助",
+          "duties": "工程硕博校企联合培养、硕博学籍工作",
+          "phones": [
+            "0451-86413331"
+          ],
+          "email": null,
+          "officeLocation": "综合楼226",
+          "keywords": [
+            "工程硕博",
+            "硕博学籍"
+          ]
+        },
+        {
+          "id": "hit-cs-fdy-1",
+          "unit": "学生工作办公室",
+          "person": "田庆波",
+          "role": "学工办主任",
+          "duties": "学工办主任、学工秘书、心理专项；2024级软件工程/网安/电子信息硕士辅导员",
+          "phones": [
+            "18846160919"
+          ],
+          "email": null,
+          "officeLocation": "综合楼213",
+          "keywords": [
+            "学工办",
+            "24级硕士",
+            "心理"
+          ]
+        },
+        {
+          "id": "hit-cs-fdy-2",
+          "unit": "学生工作办公室",
+          "person": "薛文",
+          "role": "团委书记",
+          "duties": "团委书记；2022级人工智能/软件工程/大数据/网安本科生辅导员",
+          "phones": [
+            "15375388847"
+          ],
+          "email": null,
+          "officeLocation": "综合楼207",
+          "keywords": [
+            "团委",
+            "22级本科"
+          ]
+        },
+        {
+          "id": "hit-cs-fdy-3",
+          "unit": "学生工作办公室",
+          "person": "王丝雨",
+          "role": "学工办副主任",
+          "duties": "学工办副主任；机器学习/语言/模式识别/社会计算等研究中心博士生辅导员",
+          "phones": [],
+          "email": null,
+          "officeLocation": "综合楼224",
+          "keywords": [
+            "博士辅导员"
+          ]
+        },
+        {
+          "id": "hit-cs-fdy-4",
+          "unit": "学生工作办公室",
+          "person": "刘文倩",
+          "role": "学工办副主任",
+          "duties": "学工办副主任、就业引导；网安/智能机器人/感知计算/威海异地培养博士生辅导员",
+          "phones": [
+            "0451-86401829"
+          ],
+          "email": null,
+          "officeLocation": "综合楼224",
+          "keywords": [
+            "就业",
+            "博士辅导员"
+          ]
+        },
+        {
+          "id": "hit-cs-fdy-5",
+          "unit": "学生工作办公室",
+          "person": "徐佳媛",
+          "role": "团委副书记",
+          "duties": "团委副书记、学生党建；2023级计科/电子信息硕士生辅导员",
+          "phones": [
+            "0451-86411848"
+          ],
+          "email": null,
+          "officeLocation": "综合楼205",
+          "keywords": [
+            "党建",
+            "23级硕士"
+          ]
+        },
+        {
+          "id": "hit-cs-fdy-6",
+          "unit": "学生工作办公室",
+          "person": "邓艺婷",
+          "role": "团委副书记",
+          "duties": "团委副书记；2023级网安/软件工程/联培硕士生辅导员",
+          "phones": [
+            "13206528331"
+          ],
+          "email": null,
+          "officeLocation": "综合楼213",
+          "keywords": [
+            "23级硕士",
+            "软件工程",
+            "网安"
+          ]
+        },
+        {
+          "id": "hit-cs-fdy-7",
+          "unit": "学生工作办公室",
+          "person": "王语涵",
+          "role": "团委副书记",
+          "duties": "团委副书记；2024级计科/电子信息硕士生辅导员",
+          "phones": [
+            "18946002925"
+          ],
+          "email": null,
+          "officeLocation": "综合楼205",
+          "keywords": [
+            "24级硕士"
+          ]
+        },
+        {
+          "id": "hit-cs-fdy-8",
+          "unit": "学生工作办公室",
+          "person": "张云祺",
+          "role": "团委副书记",
+          "duties": "团委副书记；2025级硕士生（智能/计算机技术/苏州郑州基地）辅导员",
+          "phones": [
+            "0451-86411848"
+          ],
+          "email": null,
+          "officeLocation": "综合楼205",
+          "keywords": [
+            "25级硕士"
+          ]
+        },
+        {
+          "id": "hit-cs-fdy-9",
+          "unit": "学生工作办公室",
+          "person": "潘昊",
+          "role": "团委副书记",
+          "duties": "团委副书记、学部科创工作；2023级本科生辅导员",
+          "phones": [
+            "0451-86401832"
+          ],
+          "email": null,
+          "officeLocation": "综合楼224",
+          "keywords": [
+            "科创",
+            "23级本科"
+          ]
+        },
+        {
+          "id": "hit-cs-fdy-10",
+          "unit": "学生工作办公室",
+          "person": "林治顺",
+          "role": "团委副书记",
+          "duties": "团委副书记；2024级本科生辅导员",
+          "phones": [
+            "19234616526"
+          ],
+          "email": null,
+          "officeLocation": "综合楼205",
+          "keywords": [
+            "24级本科"
+          ]
+        },
+        {
+          "id": "hit-cs-fdy-11",
+          "unit": "学生工作办公室",
+          "person": "崔文学",
+          "role": "兼职辅导员",
+          "duties": "智能接口与人机交互研究中心博士生兼职辅导员",
+          "phones": [
+            "18846129924"
+          ],
+          "email": null,
+          "officeLocation": "综合楼609",
+          "keywords": [
+            "博士辅导员"
+          ]
+        },
+        {
+          "id": "hit-cs-fdy-12",
+          "unit": "学生工作办公室",
+          "person": "燕钰",
+          "role": "兼职辅导员",
+          "duties": "海量数据计算/生物信息学研究中心博士生兼职辅导员",
+          "phones": [
+            "17645056836"
+          ],
+          "email": null,
+          "officeLocation": "科创大厦K1421",
+          "keywords": [
+            "博士辅导员"
+          ]
+        },
+        {
+          "id": "hit-cs-fdy-13",
+          "unit": "学生工作办公室",
+          "person": "田笑妍",
+          "role": "兼职辅导员",
+          "duties": "模式识别/语言技术/企业与服务智能计算研究中心博士生兼职辅导员",
+          "phones": [
+            "18167969362"
+          ],
+          "email": null,
+          "officeLocation": "新技术楼904",
+          "keywords": [
+            "博士辅导员"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "hit-fac-civil",
+      "name": "土木工程学院",
+      "shortName": "土木学院",
+      "category": "faculties",
+      "summary": "校本部土木工程学院办公室全员分工及学生工作办公室联系方式。",
+      "officeLocation": "土木楼 304 / 306 / 307",
+      "mainPhone": "0451-86282095",
+      "email": "pchzhang@hit.edu.cn",
+      "sourceURL": "http://civil.hit.edu.cn/8462/list.htm",
+      "accessNote": null,
+      "keywords": [
+        "土木工程学院",
+        "土木学院",
+        "二校区"
+      ],
+      "entries": [
+        {
+          "id": "hit-civ-1",
+          "unit": "学院办公室",
+          "person": "张鹏程",
+          "role": "办公室主任",
+          "duties": "行政、工会、财务",
+          "phones": [
+            "0451-86282095"
+          ],
+          "email": "pchzhang@hit.edu.cn",
+          "officeLocation": "土木楼307",
+          "keywords": [
+            "土木",
+            "财务",
+            "工会"
+          ]
+        },
+        {
+          "id": "hit-civ-2",
+          "unit": "学院办公室",
+          "person": "杜晓鸥",
+          "role": "人事秘书",
+          "duties": "人事、离退休",
+          "phones": [
+            "0451-86289192"
+          ],
+          "email": "hitdxo@163.com",
+          "officeLocation": "土木楼306",
+          "keywords": [
+            "人事"
+          ]
+        },
+        {
+          "id": "hit-civ-3",
+          "unit": "学院办公室",
+          "person": "汪琯琪",
+          "role": "组织员",
+          "duties": "党委工作",
+          "phones": [
+            "0451-86289577"
+          ],
+          "email": "wangguanqi@hit.edu.cn",
+          "officeLocation": "土木楼306",
+          "keywords": [
+            "党委"
+          ]
+        },
+        {
+          "id": "hit-civ-4",
+          "unit": "学院办公室",
+          "person": "杨瑜蓉",
+          "role": "科研秘书",
+          "duties": "科研、国际合作",
+          "phones": [
+            "0451-86289577"
+          ],
+          "email": "yyang@hit.edu.cn",
+          "officeLocation": "土木楼306",
+          "keywords": [
+            "科研",
+            "国际合作"
+          ]
+        },
+        {
+          "id": "hit-civ-5",
+          "unit": "学院办公室",
+          "person": "吕娜",
+          "role": "本科教学秘书",
+          "duties": "本科教学研究、教学建设",
+          "phones": [
+            "0451-86282077"
+          ],
+          "email": "lvna2005@126.com",
+          "officeLocation": "土木楼304",
+          "keywords": [
+            "本科教务"
+          ]
+        },
+        {
+          "id": "hit-civ-6",
+          "unit": "学院办公室",
+          "person": "陈春霈",
+          "role": "研究生教学秘书",
+          "duties": "研究生教学与管理（博士）、学院印章管理",
+          "phones": [
+            "0451-86282073"
+          ],
+          "email": "chenchunpei@hit.edu.cn",
+          "officeLocation": "土木楼304",
+          "keywords": [
+            "博士",
+            "盖章",
+            "研究生教务"
+          ]
+        },
+        {
+          "id": "hit-civ-7",
+          "unit": "学院办公室",
+          "person": "赵蕊",
+          "role": "研究生教学秘书",
+          "duties": "研究生教学与管理（硕士）、招生",
+          "phones": [
+            "0451-86282073"
+          ],
+          "email": "hitzhaor@hit.edu.cn",
+          "officeLocation": "土木楼304",
+          "keywords": [
+            "硕士",
+            "招生",
+            "研究生教务"
+          ]
+        },
+        {
+          "id": "hit-civ-8",
+          "unit": "学院办公室",
+          "person": "孙东冬",
+          "role": "工会秘书",
+          "duties": "工会工作、图书资料",
+          "phones": [
+            "0451-86282082"
+          ],
+          "email": "13703615525@139.com",
+          "officeLocation": "土木楼322",
+          "keywords": [
+            "工会",
+            "资料"
+          ]
+        },
+        {
+          "id": "hit-civ-9",
+          "unit": "学院办公室",
+          "person": "王庆瑞",
+          "role": "实验岗",
+          "duties": "国有资产、网络信息",
+          "phones": [
+            "0451-86289192"
+          ],
+          "email": "wqrbj@163.com",
+          "officeLocation": "土木楼306",
+          "keywords": [
+            "资产",
+            "网络"
+          ]
+        },
+        {
+          "id": "hit-civ-10",
+          "unit": "学院办公室",
+          "person": "沈晓东",
+          "role": null,
+          "duties": "环境管理、会议室管理、离退休联络",
+          "phones": [
+            "0451-86289192"
+          ],
+          "email": null,
+          "officeLocation": "土木楼306",
+          "keywords": [
+            "会议室"
+          ]
+        },
+        {
+          "id": "hit-civ-11",
+          "unit": "学院办公室",
+          "person": "郭思睿",
+          "role": "学院秘书",
+          "duties": "本科生教学运行、学籍管理、招生、人事工资",
+          "phones": [
+            "0451-86282077"
+          ],
+          "email": "gsr33resume@163.com",
+          "officeLocation": "土木楼304",
+          "keywords": [
+            "本科教务",
+            "学籍",
+            "招生"
+          ]
+        },
+        {
+          "id": "hit-civ-12",
+          "unit": "学院办公室",
+          "person": "卜宁",
+          "role": "学院秘书",
+          "duties": "会议接待、摄影、宣传报道、学科组秘书",
+          "phones": [
+            "0451-86282095"
+          ],
+          "email": null,
+          "officeLocation": "土木楼307",
+          "keywords": [
+            "宣传"
+          ]
+        },
+        {
+          "id": "hit-civ-13",
+          "unit": "学院办公室",
+          "person": "刘洋",
+          "role": "学院秘书",
+          "duties": "学科建设秘书、校友会基金会工作",
+          "phones": [
+            "0451-86282077"
+          ],
+          "email": "liuyang0211@hit.edu.cn",
+          "officeLocation": "土木楼304",
+          "keywords": [
+            "校友",
+            "学科"
+          ]
+        },
+        {
+          "id": "hit-civ-14",
+          "unit": "学院办公室",
+          "person": "赵天翊",
+          "role": "学院秘书",
+          "duties": "国内合作",
+          "phones": [
+            "0451-86289577"
+          ],
+          "email": null,
+          "officeLocation": "土木楼306",
+          "keywords": [
+            "国内合作"
+          ]
+        },
+        {
+          "id": "hit-civ-15",
+          "unit": "学院办公室",
+          "person": "张新颖",
+          "role": "学院秘书",
+          "duties": "临时与应急事务",
+          "phones": [],
+          "email": null,
+          "officeLocation": "土木楼217",
+          "keywords": [
+            "应急"
+          ]
+        },
+        {
+          "id": "hit-civ-xg-1",
+          "unit": "学生工作办公室",
+          "person": "纪欣宇",
+          "role": "辅导员",
+          "duties": "土木学院学工办辅导员",
+          "phones": [],
+          "email": null,
+          "officeLocation": null,
+          "keywords": [
+            "土木学工"
+          ]
+        },
+        {
+          "id": "hit-civ-xg-2",
+          "unit": "学生工作办公室",
+          "person": "由晶",
+          "role": "辅导员",
+          "duties": "土木学院学工办辅导员",
+          "phones": [],
+          "email": null,
+          "officeLocation": null,
+          "keywords": [
+            "土木学工"
+          ]
+        },
+        {
+          "id": "hit-civ-xg-3",
+          "unit": "学生工作办公室",
+          "person": "李文丹",
+          "role": "辅导员",
+          "duties": "土木学院学工办辅导员",
+          "phones": [],
+          "email": null,
+          "officeLocation": null,
+          "keywords": [
+            "土木学工"
+          ]
+        },
+        {
+          "id": "hit-civ-xg-4",
+          "unit": "学生工作办公室",
+          "person": "刘秀",
+          "role": "辅导员",
+          "duties": "土木学院学工办辅导员",
+          "phones": [],
+          "email": null,
+          "officeLocation": null,
+          "keywords": [
+            "土木学工"
+          ]
+        },
+        {
+          "id": "hit-civ-xg-5",
+          "unit": "学生工作办公室",
+          "person": "孙祥祖",
+          "role": "辅导员",
+          "duties": "土木学院学工办辅导员",
+          "phones": [],
+          "email": null,
+          "officeLocation": null,
+          "keywords": [
+            "土木学工"
+          ]
+        },
+        {
+          "id": "hit-civ-xg-6",
+          "unit": "学生工作办公室",
+          "person": "万梓晗",
+          "role": "辅导员",
+          "duties": "土木学院学工办辅导员",
+          "phones": [],
+          "email": null,
+          "officeLocation": null,
+          "keywords": [
+            "土木学工"
+          ]
+        },
+        {
+          "id": "hit-civ-xg-7",
+          "unit": "学生工作办公室",
+          "person": "刘利",
+          "role": "辅导员",
+          "duties": "土木学院学工办辅导员",
+          "phones": [],
+          "email": null,
+          "officeLocation": null,
+          "keywords": [
+            "土木学工"
+          ]
+        },
+        {
+          "id": "hit-civ-xg-8",
+          "unit": "学生工作办公室",
+          "person": "王绍君",
+          "role": "辅导员",
+          "duties": "土木学院学工办辅导员",
+          "phones": [],
+          "email": null,
+          "officeLocation": null,
+          "keywords": [
+            "土木学工"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "hit-fac-ee",
+      "name": "电气工程及自动化学院",
+      "shortName": "电气学院",
+      "category": "faculties",
+      "summary": "校本部电气学院党政综合及学工队伍联系方式（电机楼 30022 / 30024）。",
+      "officeLocation": "电机楼 30022 / 30024",
+      "mainPhone": "0451-86413608",
+      "email": "hitee2018@hit.edu.cn",
+      "sourceURL": "http://hitee.hit.edu.cn/17086/list.htm",
+      "accessNote": null,
+      "keywords": [
+        "电气工程及自动化学院",
+        "电气学院",
+        "电机楼"
+      ],
+      "entries": [
+        {
+          "id": "hit-ee-1",
+          "unit": "学生工作办公室",
+          "person": "刘毅",
+          "role": "党委副书记",
+          "duties": "学院党委副书记，分管学生工作",
+          "phones": [
+            "0451-86413608"
+          ],
+          "email": "liuyi1992hit@163.com",
+          "officeLocation": "电机楼30022",
+          "keywords": [
+            "电气",
+            "学工"
+          ]
+        },
+        {
+          "id": "hit-ee-2",
+          "unit": "学生工作办公室",
+          "person": "宋宏宇",
+          "role": "学工办主任",
+          "duties": "学工办主任、就业联络人、学工秘书、博士生辅导员",
+          "phones": [
+            "0451-86413608"
+          ],
+          "email": "songhongyu@hit.edu.cn",
+          "officeLocation": "电机楼30024",
+          "keywords": [
+            "电气",
+            "就业",
+            "博士辅导员"
+          ]
+        },
+        {
+          "id": "hit-ee-3",
+          "unit": "学生工作办公室",
+          "person": "田佳敏",
+          "role": "团委书记",
+          "duties": "团委书记，2023级、2024级本科生辅导员",
+          "phones": [
+            "0451-86413608"
+          ],
+          "email": "tjmhit@163.com",
+          "officeLocation": "电机楼30024",
+          "keywords": [
+            "团委",
+            "23级本科",
+            "24级本科"
+          ]
+        },
+        {
+          "id": "hit-ee-4",
+          "unit": "学生工作办公室",
+          "person": "南佳良",
+          "role": "团委副书记",
+          "duties": "团委副书记，2022级本科生辅导员",
+          "phones": [
+            "0451-86413608"
+          ],
+          "email": "nanjialiang_hit@163.com",
+          "officeLocation": "电机楼30024",
+          "keywords": [
+            "22级本科"
+          ]
+        },
+        {
+          "id": "hit-ee-5",
+          "unit": "学生工作办公室",
+          "person": "王兆楠",
+          "role": "团委副书记",
+          "duties": "团委副书记，2023级硕士生辅导员",
+          "phones": [
+            "0451-86413608"
+          ],
+          "email": "18846032010@163.com",
+          "officeLocation": "电机楼30024",
+          "keywords": [
+            "23级硕士"
+          ]
+        },
+        {
+          "id": "hit-ee-6",
+          "unit": "学生工作办公室",
+          "person": "洪师楠",
+          "role": "团委副书记",
+          "duties": "团委副书记，2024级硕士生辅导员",
+          "phones": [
+            "0451-86413608"
+          ],
+          "email": "hiteehsn@163.com",
+          "officeLocation": "电机楼30024",
+          "keywords": [
+            "24级硕士"
+          ]
+        },
+        {
+          "id": "hit-ee-7",
+          "unit": "学生工作办公室",
+          "person": "王宇轩",
+          "role": "兼职辅导员",
+          "duties": "2025级硕士生兼职辅导员",
+          "phones": [
+            "0451-86413608"
+          ],
+          "email": "hitwangyx@163.com",
+          "officeLocation": "电机楼30024",
+          "keywords": [
+            "25级硕士"
+          ]
+        },
+        {
+          "id": "hit-ee-8",
+          "unit": "学院综合办",
+          "person": null,
+          "role": null,
+          "duties": "电气学院综合办公与咨询电话",
+          "phones": [
+            "0451-86418297"
+          ],
+          "email": "hitee2018@hit.edu.cn",
+          "officeLocation": "电机楼",
+          "keywords": [
+            "电气学院",
+            "院办"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "hit-fac-sa",
+      "name": "航天学院",
+      "shortName": "航天学院",
+      "category": "faculties",
+      "summary": "校本部航天学院学工队伍（含控制/力学/宇航/光学/集成电路方向辅导员）及院办。",
+      "officeLocation": null,
+      "mainPhone": null,
+      "email": null,
+      "sourceURL": "http://sa.hit.edu.cn/xgdw/list.htm",
+      "accessNote": null,
+      "keywords": [
+        "航天学院",
+        "宇航",
+        "控制",
+        "力学",
+        "光学工程"
+      ],
+      "entries": [
+        {
+          "id": "hit-sa-1",
+          "unit": "学生工作办公室",
+          "person": "苗成国",
+          "role": "党委副书记",
+          "duties": "学院党委副书记，分管学生工作",
+          "phones": [],
+          "email": null,
+          "officeLocation": null,
+          "keywords": [
+            "航天学院",
+            "学工"
+          ]
+        },
+        {
+          "id": "hit-sa-2",
+          "unit": "学生工作办公室",
+          "person": "赵丽媛",
+          "role": "辅导员",
+          "duties": "控制学科研究生辅导员",
+          "phones": [],
+          "email": null,
+          "officeLocation": null,
+          "keywords": [
+            "控制",
+            "航天"
+          ]
+        },
+        {
+          "id": "hit-sa-3",
+          "unit": "学生工作办公室",
+          "person": "魏昕辰",
+          "role": "辅导员",
+          "duties": "2022级本科生及2024级第二学士学位辅导员",
+          "phones": [],
+          "email": null,
+          "officeLocation": null,
+          "keywords": [
+            "22级本科",
+            "二学位"
+          ]
+        },
+        {
+          "id": "hit-sa-4",
+          "unit": "学生工作办公室",
+          "person": "钱程屹",
+          "role": "辅导员",
+          "duties": "2022级本科生及2024级第二学士学位辅导员",
+          "phones": [],
+          "email": null,
+          "officeLocation": null,
+          "keywords": [
+            "22级本科",
+            "二学位"
+          ]
+        },
+        {
+          "id": "hit-sa-5",
+          "unit": "学生工作办公室",
+          "person": "荀炳章",
+          "role": "辅导员",
+          "duties": "力学学科研究生及工程力学强基计划本科生辅导员",
+          "phones": [],
+          "email": null,
+          "officeLocation": null,
+          "keywords": [
+            "力学",
+            "强基"
+          ]
+        },
+        {
+          "id": "hit-sa-6",
+          "unit": "学生工作办公室",
+          "person": "王浩瑞",
+          "role": "辅导员",
+          "duties": "力学、材料学科研究生辅导员",
+          "phones": [],
+          "email": null,
+          "officeLocation": null,
+          "keywords": [
+            "力学",
+            "材料"
+          ]
+        },
+        {
+          "id": "hit-sa-7",
+          "unit": "学生工作办公室",
+          "person": "彭云峰",
+          "role": "辅导员",
+          "duties": "控制学科研究生辅导员",
+          "phones": [],
+          "email": null,
+          "officeLocation": null,
+          "keywords": [
+            "控制"
+          ]
+        },
+        {
+          "id": "hit-sa-8",
+          "unit": "学生工作办公室",
+          "person": "李钊",
+          "role": "辅导员",
+          "duties": "宇航、力学、材料学科研究生辅导员",
+          "phones": [],
+          "email": null,
+          "officeLocation": null,
+          "keywords": [
+            "宇航",
+            "力学"
+          ]
+        },
+        {
+          "id": "hit-sa-9",
+          "unit": "学生工作办公室",
+          "person": "原广林",
+          "role": "辅导员",
+          "duties": "集成电路学科研究生辅导员",
+          "phones": [],
+          "email": null,
+          "officeLocation": null,
+          "keywords": [
+            "集成电路"
+          ]
+        },
+        {
+          "id": "hit-sa-10",
+          "unit": "学生工作办公室",
+          "person": "于泓博",
+          "role": "辅导员",
+          "duties": "控制学科研究生辅导员",
+          "phones": [],
+          "email": null,
+          "officeLocation": null,
+          "keywords": [
+            "控制"
+          ]
+        },
+        {
+          "id": "hit-sa-11",
+          "unit": "学生工作办公室",
+          "person": "杨舜元",
+          "role": "辅导员",
+          "duties": "控制学科研究生辅导员",
+          "phones": [],
+          "email": null,
+          "officeLocation": null,
+          "keywords": [
+            "控制"
+          ]
+        },
+        {
+          "id": "hit-sa-12",
+          "unit": "学生工作办公室",
+          "person": "陈佳月",
+          "role": "辅导员",
+          "duties": "2023级本科生辅导员",
+          "phones": [],
+          "email": null,
+          "officeLocation": null,
+          "keywords": [
+            "23级本科"
+          ]
+        },
+        {
+          "id": "hit-sa-13",
+          "unit": "学生工作办公室",
+          "person": "都英鑫",
+          "role": "辅导员",
+          "duties": "2023级本科生及2025级第二学士学位辅导员",
+          "phones": [],
+          "email": null,
+          "officeLocation": null,
+          "keywords": [
+            "23级本科",
+            "二学位"
+          ]
+        },
+        {
+          "id": "hit-sa-14",
+          "unit": "学生工作办公室",
+          "person": "肖旭辉",
+          "role": "辅导员",
+          "duties": "力学、材料学科研究生辅导员",
+          "phones": [],
+          "email": null,
+          "officeLocation": null,
+          "keywords": [
+            "力学"
+          ]
+        },
+        {
+          "id": "hit-sa-15",
+          "unit": "学生工作办公室",
+          "person": "王琛皓",
+          "role": "辅导员",
+          "duties": "宇航学科研究生辅导员",
+          "phones": [],
+          "email": null,
+          "officeLocation": null,
+          "keywords": [
+            "宇航"
+          ]
+        },
+        {
+          "id": "hit-sa-16",
+          "unit": "学生工作办公室",
+          "person": "曹占东",
+          "role": "辅导员",
+          "duties": "光学工程学科研究生辅导员",
+          "phones": [],
+          "email": null,
+          "officeLocation": null,
+          "keywords": [
+            "光学工程"
+          ]
+        },
+        {
+          "id": "hit-sa-17",
+          "unit": "学生工作办公室",
+          "person": "孙立尧",
+          "role": "辅导员",
+          "duties": "2024级本科生辅导员",
+          "phones": [],
+          "email": null,
+          "officeLocation": null,
+          "keywords": [
+            "24级本科"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "hit-fac-me-seie",
+      "name": "机电 / 电信 / 材料 / 能源 / 建筑学院",
+      "shortName": "机电电信材料",
+      "category": "faculties",
+      "summary": "校本部传统工科核心学院党政办、本研教学与研招联系方式",
+      "officeLocation": "一校区（机械楼 / 电机楼 / 综合楼等）",
+      "mainPhone": "0451-86403518",
+      "email": null,
+      "sourceURL": "http://yzb.hit.edu.cn/22286/list.htm",
+      "accessNote": null,
+      "keywords": [
+        "航天学院",
+        "电子与信息工程学院",
+        "电信学院",
+        "机电工程学院",
+        "仪器科学与工程学院",
+        "电气工程及自动化学院"
+      ],
+      "entries": [
+        {
+          "id": "hit-sa",
+          "unit": "航天学院",
+          "person": "张老师",
+          "role": "研招联系",
+          "duties": "学院办公室 86403518；研究生招生 86413406",
+          "phones": [
+            "0451-86403518",
+            "0451-86413406"
+          ],
+          "email": null,
+          "officeLocation": "一校区",
+          "keywords": [
+            "航天学院"
+          ]
+        },
+        {
+          "id": "hit-seie",
+          "unit": "电子与信息工程学院",
+          "person": "宋老师",
+          "role": "研招联系",
+          "duties": "学院综合办 86413408；研究生招生 86403822",
+          "phones": [
+            "0451-86413408",
+            "0451-86403822"
+          ],
+          "email": "qqzhang@hit.edu.cn",
+          "officeLocation": "一校区",
+          "keywords": [
+            "电信学院",
+            "电子信息"
+          ]
+        },
+        {
+          "id": "hit-sme-xuwen",
+          "unit": "机电工程学院 · 办公室",
+          "person": "徐稳",
+          "role": "办公室主任",
+          "duties": "办公室主任、科研秘书（党政综合办 86413109）",
+          "phones": [
+            "0451-86413109"
+          ],
+          "email": "hitsme@hit.edu.cn",
+          "officeLocation": "机械楼2025",
+          "keywords": [
+            "机电学院",
+            "机械"
+          ]
+        },
+        {
+          "id": "hit-sme-liudawei",
+          "unit": "机电工程学院 · 人事",
+          "person": "刘大威",
+          "role": "人事秘书",
+          "duties": "人事秘书",
+          "phones": [
+            "0451-86403575"
+          ],
+          "email": "hitsme@hit.edu.cn",
+          "officeLocation": "机械楼2025",
+          "keywords": [
+            "机电人事"
+          ]
+        },
+        {
+          "id": "hit-sme-teach",
+          "unit": "机电工程学院 · 教学与学工",
+          "person": "于老师",
+          "role": null,
+          "duties": "本科培养 86413808；研究生 86413811（于老师）；学工 86413809",
+          "phones": [
+            "0451-86413808",
+            "0451-86413811",
+            "0451-86413809"
+          ],
+          "email": "hitsme@hit.edu.cn",
+          "officeLocation": "机械楼",
+          "keywords": [
+            "机电教务",
+            "机电学工"
+          ]
+        },
+        {
+          "id": "hit-hitee",
+          "unit": "电气工程及自动化学院",
+          "person": "丁老师",
+          "role": null,
+          "duties": "学院办 86418297；本科教学 86413609；研究生教学 86402470（丁老师）",
+          "phones": [
+            "0451-86418297",
+            "0451-86413609",
+            "0451-86402470"
+          ],
+          "email": "hitee2018@hit.edu.cn",
+          "officeLocation": "一校区",
+          "keywords": [
+            "电气学院"
+          ]
+        },
+        {
+          "id": "hit-ise",
+          "unit": "仪器科学与工程学院",
+          "person": "刘老师",
+          "role": null,
+          "duties": "学院办 86415857；研究生招生 86414554（刘老师）；学工办 86413217 / 86418534",
+          "phones": [
+            "0451-86415857",
+            "0451-86414554",
+            "0451-86413217"
+          ],
+          "email": null,
+          "officeLocation": "一校区电机楼",
+          "keywords": [
+            "仪器学院"
+          ]
+        },
+        {
+          "id": "hit-mse",
+          "unit": "材料科学与工程学院",
+          "person": "杨老师",
+          "role": "研招联系",
+          "duties": "学院办 86413909 / 86402590；研究生教务/招生 86413945",
+          "phones": [
+            "0451-86413909",
+            "0451-86402590",
+            "0451-86413945"
+          ],
+          "email": "mser@hit.edu.cn",
+          "officeLocation": "一校区",
+          "keywords": [
+            "材料学院"
+          ]
+        },
+        {
+          "id": "hit-power",
+          "unit": "能源科学与工程学院",
+          "person": "张老师",
+          "role": "研招联系",
+          "duties": "学院综合/研招 86413209；科研平台 86413587；学工办 86413208",
+          "phones": [
+            "0451-86413209",
+            "0451-86413587",
+            "0451-86413208"
+          ],
+          "email": "nyxyyzxx@hit.edu.cn",
+          "officeLocation": "一校区",
+          "keywords": [
+            "能源学院"
+          ]
+        },
+        {
+          "id": "hit-chemeng",
+          "unit": "化工与化学学院",
+          "person": "连老师",
+          "role": "研招联系",
+          "duties": "学院办与研招 86403609",
+          "phones": [
+            "0451-86403609"
+          ],
+          "email": "hgxy@hit.edu.cn",
+          "officeLocation": "一校区",
+          "keywords": [
+            "化工学院",
+            "化学"
+          ]
+        },
+        {
+          "id": "hit-env",
+          "unit": "环境学院",
+          "person": "席老师",
+          "role": "研招联系",
+          "duties": "学院联系 86281609 / 86283787 / 86283082；研招 86283006",
+          "phones": [
+            "0451-86281609",
+            "0451-86283006",
+            "0451-86283082"
+          ],
+          "email": "env@hit.edu.cn",
+          "officeLocation": "二校区黄河路73号",
+          "keywords": [
+            "环境学院"
+          ]
+        },
+        {
+          "id": "hit-jtxy",
+          "unit": "交通科学与工程学院",
+          "person": "石老师",
+          "role": "研招联系",
+          "duties": "学院联系与研招 86282116",
+          "phones": [
+            "0451-86282116"
+          ],
+          "email": null,
+          "officeLocation": "二校区黄河路73号",
+          "keywords": [
+            "交通学院"
+          ]
+        },
+        {
+          "id": "hit-arch",
+          "unit": "建筑与设计学院",
+          "person": "于老师",
+          "role": "研招联系",
+          "duties": "研招/教学 86417288；行政 86417201 / 86417229",
+          "phones": [
+            "0451-86417288",
+            "0451-86417201"
+          ],
+          "email": null,
+          "officeLocation": "土木楼",
+          "keywords": [
+            "建筑学院",
+            "设计"
+          ]
+        },
+        {
+          "id": "hit-mse-1",
+          "unit": "材料学院本科教学办",
+          "person": "夏昕",
+          "role": "本科教学",
+          "duties": "材料科学与工程学院本科教学管理",
+          "phones": [
+            "0451-86412943"
+          ],
+          "email": "xiaxin85@hit.edu.cn",
+          "officeLocation": "材料楼624",
+          "keywords": [
+            "材料学院",
+            "本科教务"
+          ]
+        },
+        {
+          "id": "hit-mse-2",
+          "unit": "材料学院本科教学办",
+          "person": "郏凌",
+          "role": "本科教学",
+          "duties": "材料科学与工程学院本科教学管理",
+          "phones": [
+            "0451-86412943"
+          ],
+          "email": "jialing@hit.edu.cn",
+          "officeLocation": "材料楼624",
+          "keywords": [
+            "材料学院",
+            "本科教务"
+          ]
+        },
+        {
+          "id": "hit-me-1",
+          "unit": "机电工程学院",
+          "person": null,
+          "role": null,
+          "duties": "机电工程学院综合办 / 学工办 / 本研培养办",
+          "phones": [
+            "0451-86413109",
+            "0451-86413809",
+            "0451-86413808",
+            "0451-86413811"
+          ],
+          "email": null,
+          "officeLocation": null,
+          "keywords": [
+            "机电学院",
+            "院办",
+            "学工办"
+          ]
+        },
+        {
+          "id": "hit-seie-1",
+          "unit": "电子与信息工程学院",
+          "person": null,
+          "role": null,
+          "duties": "电信学院综合行政办与学工办",
+          "phones": [
+            "0451-86413408",
+            "0451-86403499"
+          ],
+          "email": null,
+          "officeLocation": null,
+          "keywords": [
+            "电信学院",
+            "院办",
+            "学工办"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "hit-fac-sci-hum",
+      "name": "数学 · 物理 · 生命 · 医学 · 经管 · 商学 · 人文 · 马院 · 未来技术 · 体育部",
+      "shortName": "数理/生命/经管/人文",
+      "category": "faculties",
+      "summary": "基础学科、生命医学、经管商学、人文社科、马克思主义、未来技术学院与体育部办公电话",
+      "officeLocation": "一校区 / 科学园 / 法院街",
+      "mainPhone": "0451-86414009",
+      "email": null,
+      "sourceURL": "http://yzb.hit.edu.cn/22286/list.htm",
+      "accessNote": null,
+      "keywords": [
+        "数学学院",
+        "物理学院",
+        "生命学院",
+        "医学与健康学院",
+        "经管学院",
+        "商学院",
+        "人文社科学部",
+        "马克思主义学院",
+        "未来技术学院",
+        "未来工学院",
+        "体育部"
+      ],
+      "entries": [
+        {
+          "id": "hit-math",
+          "unit": "数学学院",
+          "person": "李老师",
+          "role": "研招联系",
+          "duties": "研招 86414209 / 行政 86415647",
+          "phones": [
+            "0451-86414209",
+            "0451-86415647"
+          ],
+          "email": "HIT_math1987@163.com",
+          "officeLocation": "一校区",
+          "keywords": [
+            "数学学院"
+          ]
+        },
+        {
+          "id": "hit-phy",
+          "unit": "物理学院",
+          "person": "赵老师",
+          "role": "研招联系",
+          "duties": "学院与研招联系 86414109",
+          "phones": [
+            "0451-86414109"
+          ],
+          "email": null,
+          "officeLocation": "一校区",
+          "keywords": [
+            "物理学院"
+          ]
+        },
+        {
+          "id": "hit-life-med",
+          "unit": "生命与医学学部",
+          "person": null,
+          "role": null,
+          "duties": "生命学院 86403827；医学与健康学院 86403963（科学园科创大厦16楼）",
+          "phones": [
+            "0451-86403827",
+            "0451-86403963"
+          ],
+          "email": "life@hit.edu.cn",
+          "officeLocation": "明德楼 / 科学园",
+          "keywords": [
+            "生命学院",
+            "医学院"
+          ]
+        },
+        {
+          "id": "hit-som",
+          "unit": "经济与管理学院",
+          "person": "白老师",
+          "role": "研招联系",
+          "duties": "院办 86414009 / 本科 86414002 / 研究生 86414016 / 学工 86416520",
+          "phones": [
+            "0451-86414009",
+            "0451-86414002",
+            "0451-86414016",
+            "0451-86416520"
+          ],
+          "email": "guanlixueyuan@hit.edu.cn",
+          "officeLocation": "法院街13号",
+          "keywords": [
+            "经管学院"
+          ]
+        },
+        {
+          "id": "hit-hbs",
+          "unit": "商学院",
+          "person": "崔老师",
+          "role": "研招联系",
+          "duties": "学院办 86402909 / 研招 86402819",
+          "phones": [
+            "0451-86402909",
+            "0451-86402819"
+          ],
+          "email": "hbsyuanzhang@hit.edu.cn",
+          "officeLocation": "土木楼",
+          "keywords": [
+            "商学院",
+            "MBA"
+          ]
+        },
+        {
+          "id": "hit-hum",
+          "unit": "人文社科学部",
+          "person": "丁老师",
+          "role": "研招联系",
+          "duties": "学部办公 86414609 / 研招 86414509",
+          "phones": [
+            "0451-86414609",
+            "0451-86414509"
+          ],
+          "email": null,
+          "officeLocation": "复华二道街1号",
+          "keywords": [
+            "人文社科",
+            "外语"
+          ]
+        },
+        {
+          "id": "hit-marx",
+          "unit": "马克思主义学院",
+          "person": "孟老师",
+          "role": "研招联系",
+          "duties": "学院办 86210478 / 研招 86210495",
+          "phones": [
+            "0451-86210478",
+            "0451-86210495"
+          ],
+          "email": "myyzxx@126.com",
+          "officeLocation": "一校区",
+          "keywords": [
+            "马院"
+          ]
+        },
+        {
+          "id": "hit-future",
+          "unit": "未来技术学院 · 未来工学院",
+          "person": "王老师",
+          "role": null,
+          "duties": "未来技术学院办 86413054；未来工学院研招 86402619（王老师）",
+          "phones": [
+            "0451-86413054",
+            "0451-86402619"
+          ],
+          "email": null,
+          "officeLocation": "一校区",
+          "keywords": [
+            "未来技术学院",
+            "未来工学院"
+          ]
+        },
+        {
+          "id": "hit-tyb",
+          "unit": "体育部",
+          "person": null,
+          "role": null,
+          "duties": "体育教学与体测事务",
+          "phones": [
+            "0451-86416157"
+          ],
+          "email": "tybhit@hit.edu.cn",
+          "officeLocation": "一校区",
+          "keywords": [
+            "体育部",
+            "体测"
+          ]
+        },
+        {
+          "id": "hit-som-xg-1",
+          "unit": "经管学院学工办",
+          "person": null,
+          "role": null,
+          "duties": "经济与管理学院学生工作办公室",
+          "phones": [
+            "0451-86414006",
+            "0451-86403466"
+          ],
+          "email": "students-som@hit.edu.cn",
+          "officeLocation": "管理楼204",
+          "keywords": [
+            "经管学院",
+            "学工办"
+          ]
+        },
+        {
+          "id": "hit-future-bg-1",
+          "unit": "未来技术学院办公室",
+          "person": null,
+          "role": null,
+          "duties": "未来技术学院综合事务与咨询",
+          "phones": [
+            "0451-86413054"
+          ],
+          "email": "leizhiqiang@hit.edu.cn",
+          "officeLocation": null,
+          "keywords": [
+            "未来技术学院",
+            "问天书院"
+          ]
+        },
+        {
+          "id": "hit-life-1",
+          "unit": "生命科学与技术学院",
+          "person": "蒋一冉",
+          "role": "24级辅导员",
+          "duties": "2024级本科生辅导员及学院综合/学工办",
+          "phones": [
+            "0451-86403827",
+            "0451-86402021"
+          ],
+          "email": null,
+          "officeLocation": "科学园",
+          "keywords": [
+            "生命学院",
+            "生物"
+          ]
+        },
+        {
+          "id": "hit-phys-1",
+          "unit": "物理学院办公室",
+          "person": null,
+          "role": null,
+          "duties": "物理学院综合事务与咨询",
+          "phones": [
+            "0451-86414109"
+          ],
+          "email": null,
+          "officeLocation": null,
+          "keywords": [
+            "物理学院"
+          ]
+        }
+      ]
+    }
+  ]
+}

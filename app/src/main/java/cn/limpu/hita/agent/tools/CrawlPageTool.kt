@@ -6,7 +6,7 @@ class CrawlPageTool : ReActTool {
     override fun execute(input: ReActToolInput): String? {
         return try {
             val url = extractString(input.actionInput, "url", "param")
-                .ifBlank { input.actionInput.trim().removeSurrounding("{", "}").trim('"') }
+            if (url.isBlank()) return "读取网页失败：缺少 url 参数"
             val page = AgentBackendClient.crawlPageSync(url) ?: return "无法获取页面内容"
             val range = extractCharRange(input.actionInput) ?: TextRange(0, DEFAULT_PAGE_CHARS.coerceAtMost(page.length))
             val start = range.start.coerceIn(0, page.length)
@@ -33,14 +33,8 @@ class CrawlPageTool : ReActTool {
         }
     }
 
-    private fun extractString(actionInput: String, vararg keys: String): String {
-        keys.forEach { key ->
-            val regex = Regex(""""$key"\s*:\s*"([^"]+)"""")
-            val value = regex.find(actionInput)?.groupValues?.getOrNull(1)?.trim()
-            if (!value.isNullOrBlank()) return value
-        }
-        return ""
-    }
+    private fun extractString(actionInput: String, vararg keys: String): String =
+        ReActToolArgs.stringParam(actionInput, keys.toList())
 
     private fun extractCharRange(actionInput: String): TextRange? {
         val start = extractInt(actionInput, "start", "char_start", "offset", "from")
@@ -54,14 +48,8 @@ class CrawlPageTool : ReActTool {
         }
     }
 
-    private fun extractInt(actionInput: String, vararg keys: String): Int? {
-        keys.forEach { key ->
-            val regex = Regex(""""$key"\s*:\s*(\d+)""")
-            val value = regex.find(actionInput)?.groupValues?.getOrNull(1)?.toIntOrNull()
-            if (value != null) return value
-        }
-        return null
-    }
+    private fun extractInt(actionInput: String, vararg keys: String): Int? =
+        ReActToolArgs.optInt(ReActToolArgs.parseObject(actionInput), *keys)
 
     private data class TextRange(val start: Int, val end: Int)
 
