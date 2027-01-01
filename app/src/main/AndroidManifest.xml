@@ -243,6 +243,9 @@
         <activity android:name=".ui.campus.CampusCardActivity" />
         <activity android:name=".ui.campus.SilentPodActivity" />
         <activity android:name=".ui.campus.UniversityTownLibraryActivity" />
+        <activity android:name=".ui.campus.CampusLibraryActivity" android:exported="false" />
+        <activity android:name=".ui.campus.CampusPortalCardActivity" android:exported="false" />
+        <activity android:name=".ui.evaluation.TeachingEvaluationActivity" android:exported="false" />
         <activity android:name=".ui.campus.LabCenterActivity" />
         <activity android:name=".ui.campus.LabCenterLoginActivity" />
         <activity android:name=".ui.campus.contacts.CampusContactsActivity" android:exported="false" />
