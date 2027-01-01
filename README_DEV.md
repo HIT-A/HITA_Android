@@ -122,7 +122,7 @@ try {
 }
 ```
 
-3. 在 `app/build/outputs/androidTest-results/connected/`（报告页在 `app/build/reports/androidTests/connected/`）核对 **136 个设备用例**的 JUnit XML，确认 `tests=136`、`failures=0`、`errors=0` 且 **`skipped=0`**（跳过不算通过）。按当前源码 `@Test` 与继承关系计算的预期执行数为 `22 + 14×3 + 31 + 14 + 6 + 16 + 5 = 136`（既有 8 个课表 runner 131 项 + 选课 E2E 5 项；2027-01-01 本机专用 API 35 模拟器最终 `versionCode=2027010102` 实测 JUnit XML 为 `tests=136 failures=0 errors=0 skipped=0`）。普通 CI 不传 `mockJw` 参数时这组测试按设计跳过（CI 默认跳过不算 MockJW 回归通过）；一旦传入 `mockJw=true` 而服务器未启动或场景缺失，测试会失败而不是跳过。也可缩小 `$classes` 只跑其中一组。
+3. 在 `app/build/outputs/androidTest-results/connected/`（报告页在 `app/build/reports/androidTests/connected/`）核对 **138 个设备用例**的 JUnit XML，确认 `tests=138`、`failures=0`、`errors=0` 且 **`skipped=0`**（跳过不算通过）。按当前源码 `@Test` 与继承关系计算的预期执行数为 `22 + 14×3 + 31 + 14 + 6 + 16 + 7 = 138`（既有 8 个课表 runner 131 项 + 选课 E2E 7 项，选课 E2E 覆盖快捷/冲突/未知重发/未开放浏览、唯一多级类别入口与过滤、选课预览不导入课表、深圳研究生同站选课闭环；具体本轮实测 XML 统计见 [功能扩展与选课专题验证章节](docs/more-campus-services.md)）。普通 CI 不传 `mockJw` 参数时这组测试按设计跳过（CI 默认跳过不算 MockJW 回归通过）；一旦传入 `mockJw=true` 而服务器未启动或场景缺失，测试会失败而不是跳过。也可缩小 `$classes` 只跑其中一组。
 
 - `MockJwUndergraduateSyncTest` 每校区 7 项，另有 1 项验证本部旧表在核实本科归属后补齐作息。三校区共同用例比较首次导入的时间和校区、接受调课、保留后撤回、换教室、自动刷新、异常恢复、新晚课的节次选择及退出后查看历史再登录的影响。接受周三第 7–8 节调至周五第 9–10 节后，除核对事件起止时间，还用周视图的时间定位函数检查 18:50，并在事件副本上试选第 9–10 节。尚无晚课时也要能选第 11–12 节。
 - 本部 `MockJwHarbinLoopbackTest`、威海 `MockJwWeihaiLoopbackTest` 和深圳 `MockJwLoopbackTest` 各跑下表 14 项。同周碰撞用例从 `moved` 切换至 `wedfri` 或 `monwedfri`，确保作息和课程来自同一份完整课表。旧提醒用例在解析后修改教室，模拟新教室尚未同步的情况。
@@ -171,11 +171,11 @@ python3 scripts/check_repository.py         # 仓库卫生、Markdown 本地链�
 
 Windows 上若命令名为 `python` 或只有 `py -3`（`python3` 不在 PATH 时），用对应解释器执行上述 Python 脚本。`scripts/ci/repository-checks.sh` 在 CI 中依次执行这四个脚本，并在调用最后的 `check_repository.py` 时传入 `--base-ref`（见下文「分层依赖检查」）。
 
-- 在 [app/build.gradle](app/build.gradle) 维护公测版本名 `appVersionNameValue` 和默认构建号 `appVersionCodeValue`。`VERSION_CODE` 环境变量为纯数字（`\d+`）时优先采用，否则回退默认值；当前 `android-ci.yml` 未注入 `VERSION_CODE`，CI Debug 包使用默认构建号。配置阶段强制检查 `appVersionCodeValue` 必须高于内置下限（当前 `3.4.0-beta.0` 门禁下限为 `2027010101`，即构建号须严格高于上一本地测试包构建号 `2027010101`；当前默认构建号为 `2027010102`），否则抛 `GradleException`。每次准备新公测包须同时上调 `appVersionNameValue`、默认 `appVersionCodeValue` 和下限值（beta.3 曾把下限设为 `3.3.5-recovery.1` 的 `2026122402` 以避开恢复包构建号）。手动或外部脚本注入 `VERSION_CODE` 时，核对 APK 实际构建号与发版记录一致。
+- 在 [app/build.gradle](app/build.gradle) 维护公测版本名 `appVersionNameValue` 和默认构建号 `appVersionCodeValue`。`VERSION_CODE` 环境变量为纯数字（`\d+`）时优先采用，否则回退默认值；当前 `android-ci.yml` 未注入 `VERSION_CODE`，CI Debug 包使用默认构建号。配置阶段强制检查 `appVersionCodeValue` 必须高于内置下限（当前 `3.4.0-beta.0` 门禁下限为 `2027010102`，即构建号须严格高于上一本地测试包构建号 `2027010102`；当前默认构建号为 `2027010103`），否则抛 `GradleException`。每次准备新公测包须同时上调 `appVersionNameValue`、默认 `appVersionCodeValue` 和下限值（beta.3 曾把下限设为 `3.3.5-recovery.1` 的 `2026122402` 以避开恢复包构建号）。手动或外部脚本注入 `VERSION_CODE` 时，核对 APK 实际构建号与发版记录一致。
 - 插件和库的版本统一维护在 [gradle/libs.versions.toml](gradle/libs.versions.toml)；模块保留各自的依赖作用域、Compose BOM 及已有版本差异，调整版本时应分别验证受影响模块。
 - 插件和库默认仅使用 [settings.gradle](settings.gradle) 中的远端仓库（阿里云 / 腾讯 / JitPack 等），不读取 Maven 本地仓库；CI 使用这一默认配置。
 - 需要使用本机发布的插件或库时，运行 `./gradlew assembleDebug -Phita.useMavenLocal=true`。同一开关会在插件和库的两个仓库域中将 `mavenLocal()` 放在首位；未设置或设为 `false` 时均关闭。个人默认偏好可写入 `~/.gradle/gradle.properties`，不要在仓库中启用。
-- Debug 包使用独立 applicationId `cn.limpu.hita.diag`（应用名"HITA 诊断版"），可与正式版共存安装。测试包签名不能和已有测试包冲突：本地诊断测试包固定使用同一 debug 密钥与 `.diag` 后缀，不更换密钥覆盖已有测试包，也不与正式版 release 签名混用同一 `applicationId`。本地诊断测试包出包时递增默认 `appVersionCodeValue` 并同步上调配置期下限门禁；本轮本地诊断测试包按约定保持 `versionName` 为 `3.4.0-beta.0` 不变、`versionCode` 升至 `2027010102`（公测/正式发布仍须同时递增 `appVersionNameValue`）
+- Debug 包使用独立 applicationId `cn.limpu.hita.diag`（应用名"HITA 诊断版"），可与正式版共存安装。测试包签名不能和已有测试包冲突：本地诊断测试包固定使用同一 debug 密钥与 `.diag` 后缀，不更换密钥覆盖已有测试包，也不与正式版 release 签名混用同一 `applicationId`。本地诊断测试包出包时递增默认 `appVersionCodeValue` 并同步上调配置期下限门禁；本轮本地诊断测试包按约定保持 `versionName` 为 `3.4.0-beta.0` 不变、`versionCode` 升至 `2027010103`（公测/正式发布仍须同时递增 `appVersionNameValue`）
 - 深圳校区「内置 aTrust 通道」需要深信服私有 AAR：把 `SangforSDK.aar`（2.7.10.2）放到 `app/libs/SangforSDK.aar`。该文件被 gitignore，不要提交；存在时 `ATRUST_SDK_ENABLED=true`，APK 会带 `libsangforsdk.so`，缺失时功能自动关闭并走原有 WebVPN 链路。CI 从仓库 secret `ATRUST_SDK_AAR_BASE64`（AAR 的 base64）注入，未配置时按无 SDK 构建。
 - Release 签名需要本地配置 `keystore.properties`（`storeFile` / `storePassword` / `keyAlias` / `keyPassword`）及对应的 `.jks` 文件，二者均被 gitignore，不要提交
 - 设备测试可在 Android Studio 创建 API 35 模拟器，选用 Google APIs x86_64 系统镜像。将 `ANDROID_HOME` 指向本机 SDK、`JAVA_HOME` 指向 JDK 21，不提交个人路径。
