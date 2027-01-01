@@ -2,37 +2,60 @@ package cn.limpu.hita.ui.main.navigation
 
 import cn.limpu.hita.data.model.eas.EASToken
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * 「扩展」栏的可见性规则。
+ * 「功能扩展」上方校区扩展组的可见性与三校区隔离规则。
  *
- * 最容易写错的两点：未登录时 campus 仍默认深圳；非深圳账号不应看到深圳专属扩展。
- * 这两条必须被测试锁住，否则会出现「未登录也能进校园卡」。
+ * 未登录时 campus 默认深圳，因此必须同时看登录态；各校区扩展列表互不交叉。
  */
 class CampusExtensionTest {
 
+    private val shenzhenList = listOf(
+        CampusExtension.CAMPUS_CARD,
+        CampusExtension.SILENT_POD,
+        CampusExtension.LIBRARY,
+        CampusExtension.LAB_CENTER,
+    )
+    private val benbuList = listOf(CampusExtension.BENBU_CAMPUS_CARD, CampusExtension.BENBU_LIBRARY)
+    private val weihaiList = listOf(CampusExtension.WEIHAI_CAMPUS_CARD, CampusExtension.WEIHAI_LIBRARY)
+
     @Test
-    fun `not signed in yields no extensions even though campus defaults to shenzhen`() {
-        val entries = CampusExtension.available(EASToken.Campus.SHENZHEN, loggedIn = false)
-        assertTrue(entries.isEmpty())
+    fun `not signed in yields no extensions for any campus even though campus defaults to shenzhen`() {
+        for (campus in EASToken.Campus.entries) {
+            assertTrue(CampusExtension.available(campus, loggedIn = false).isEmpty())
+        }
+        assertTrue(CampusExtension.available(EASToken().campus, loggedIn = false).isEmpty())
     }
 
     @Test
-    fun `shenzhen signed in yields every extension`() {
+    fun `shenzhen signed in yields only original four shenzhen extensions`() {
         val entries = CampusExtension.available(EASToken.Campus.SHENZHEN, loggedIn = true)
-        assertEquals(CampusExtension.entries.toList(), entries)
+        assertEquals(shenzhenList, entries)
+        assertFalse(CampusExtension.BENBU_CAMPUS_CARD in entries)
+        assertFalse(CampusExtension.WEIHAI_LIBRARY in entries)
     }
 
     @Test
-    fun `benbu signed in yields none because services are shenzhen only`() {
-        assertTrue(CampusExtension.available(EASToken.Campus.BENBU, loggedIn = true).isEmpty())
+    fun `benbu signed in yields only benbu card and library`() {
+        assertEquals(benbuList, CampusExtension.available(EASToken.Campus.BENBU, loggedIn = true))
     }
 
     @Test
-    fun `weihai signed in yields none`() {
-        assertTrue(CampusExtension.available(EASToken.Campus.WEIHAI, loggedIn = true).isEmpty())
+    fun `weihai signed in yields only weihai card and library`() {
+        assertEquals(weihaiList, CampusExtension.available(EASToken.Campus.WEIHAI, loggedIn = true))
+    }
+
+    @Test
+    fun `three campus extension lists are pairwise disjoint and cover every enum entry`() {
+        val all = shenzhenList + benbuList + weihaiList
+        assertEquals(CampusExtension.entries.toSet(), all.toSet())
+        assertEquals(all.size, all.toSet().size)
+        assertTrue(shenzhenList.intersect(benbuList).isEmpty())
+        assertTrue(shenzhenList.intersect(weihaiList).isEmpty())
+        assertTrue(benbuList.intersect(weihaiList).isEmpty())
     }
 
     @Test
@@ -41,8 +64,11 @@ class CampusExtensionTest {
     }
 
     @Test
-    fun `empty result means the whole section is hidden`() {
-        // 与 UI 的 if (entries.isNotEmpty()) 契约一致：空列表时整栏不渲染。
-        assertTrue(CampusExtension.available(EASToken.Campus.BENBU, loggedIn = true).isNotEmpty().not())
+    fun `teaching evaluation is only visible for logged in shenzhen`() {
+        assertTrue(MoreVisibilityPolicy.showTeachingEvaluation(true, EASToken.Campus.SHENZHEN))
+        assertFalse(MoreVisibilityPolicy.showTeachingEvaluation(false, EASToken.Campus.SHENZHEN))
+        assertFalse(MoreVisibilityPolicy.showTeachingEvaluation(true, EASToken.Campus.BENBU))
+        assertFalse(MoreVisibilityPolicy.showTeachingEvaluation(true, EASToken.Campus.WEIHAI))
+        assertFalse(MoreVisibilityPolicy.showTeachingEvaluation(true, null))
     }
 }

@@ -31,7 +31,7 @@
 ### 「更多资源」入口与 More 页可见性（已与用户确认的两项边界）
 
 - 更多页原「课程资源」改名为「更多资源」（`navi_course_resource_title` 改为 `更多资源`；内部资源搜索页标题仍用 `course_resource_title` = 「课程资源」，不受影响）。
-- 「更多资源」内部保留原 `NavigationGroup` 三行原样：查询资源（公开课程资料，未登录可见）、提交课程资料 PR（公开资料贡献，未登录可见）、实用网址（`MoreVisibilityPolicy.showUsefulLinks`：仅登录显示，内部已按深圳/本部/威海分组）。下方新增独立一栏卡片「校园通讯录」（电话图标 + 简介），仅登录（`EASToken.isLogin()`）显示，点击进入 `CampusContactsActivity`。
+- 「更多资源」内部只有一个 `NavigationGroup` 卡片：查询资源（公开课程资料，未登录可见）、提交课程资料 PR（公开资料贡献，未登录可见）、实用网址（`MoreVisibilityPolicy.showUsefulLinks`：仅登录显示），以及末尾的「校园通讯录」（电话图标 + 简介，`MoreVisibilityPolicy.showCampusContacts`：仅登录显示）。校园通讯录与上方条目在同一卡片 `Column` 内按 56dp 行高紧密相邻排列，不再单独用第二个 `NavigationGroup` 隔开；未登录时不显示实用网址与校园通讯录、不留空卡片。点击校园通讯录进入 `CampusContactsActivity`。
 - 已确认的两项边界：
   1. 一级「教务功能」目录未登录整体隐藏，登录后显示（未登录 More 一级只显示课表管理、功能扩展、更多资源、设置，不留空目录页）。
   2. 单一校区/培养类型专属接口条目**保留原有校区/培养类型条件**，同时补齐未登录一律隐藏（修复未登录时 `EASToken.campus` 默认 `SHENZHEN` 导致深圳专属项误显示的问题）。
@@ -44,7 +44,10 @@ More 全量审计表（基线 `origin/beta` `2c862145`，所有校区相关项�
 | More 一级 | 功能扩展 | 内含底部功能开关 | 保持未登录可见（内部按子项过滤） |
 | More 一级 | 教务功能 | 7 个子项全部走教务数据 | **未登录隐藏整个一级入口**，登录显示 |
 | More 一级 | 更多资源（原课程资源） | 含公开资料与登录专属子项 | 保持未登录可见（内部按子项过滤） |
-| 功能扩展 | 校园卡 / 静音舱 / 大学城图书馆 / 电子实验中心 | `CampusExtension.available`（依赖深圳 hitsz/dxcdp/utszlib/lab 会话） | 仅深圳且登录（原有已合规） |
+| 功能扩展 | 深圳组：校园卡 / 静音舱 / 大学城图书馆 / 电子实验中心 | `CampusExtension.available`（依赖深圳 hitsz/dxcdp/utszlib/lab 会话） | 仅深圳且登录 |
+| 功能扩展 | 本部组：校园卡 / 图书馆 | `CampusExtension.available`（本部 i.hit.edu.cn 与 lib.hit.edu.cn） | 仅本部且登录（不与深圳/威海项交叉） |
+| 功能扩展 | 威海组：校园卡 / 图书馆 | `CampusExtension.available`（威海 sinojy 与 lib.hitwh.edu.cn） | 仅威海且登录（不与深圳/本部项交叉） |
+| 功能扩展 | 评教（独立中间组） | `MoreVisibilityPolicy.showTeachingEvaluation`（深圳麦可思评教） | 仅深圳且登录，位于上方扩展组与底部功能组之间 |
 | 功能扩展 | 底部功能 | 开关本地底栏；资讯开关内部 `MainTab.showsInfo` 已按登录过滤 | 保持可见 |
 | 教务功能 | 考试安排 / 成绩查询 / 空教室 / 培养方案(深)或学分统计(其他) | EAS 教务查询（`ExamActivity`、`ScoreInquiryActivity`、`EmptyClassroomActivity` 的 `AcademicReloginButton`、`CreditStatsActivity`） | **未登录隐藏**，登录后三校区均显示 |
 | 教务功能 | 个人成绩明细 | `ShenzhenGradeAnalysisActivity` 深圳专属接口 | 未登录隐藏；登录后**仅深圳校区**显示 |

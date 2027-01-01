@@ -31,6 +31,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -49,6 +51,7 @@ import cn.limpu.hita.ui.design.hitaSumiBrushUnderline
 @Composable
 internal fun NavigationGroup(
     title: String? = null,
+    modifier: Modifier = Modifier,
     content: @Composable () -> Unit,
 ) {
     val tokens = HitaTheme.tokens
@@ -70,7 +73,7 @@ internal fun NavigationGroup(
     }
     val cardShape = hitaStyleCardShape(tokens.radius.lg, 14.dp)
     Card(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = tokens.spacing.lg)
             .hitaGlassCardModifier(cardShape, elevation = 12.dp),
@@ -95,6 +98,7 @@ internal fun NavigationRow(
     onClick: () -> Unit,
     trailing: @Composable (() -> Unit)? = null,
     danger: Boolean = false,
+    modifier: Modifier = Modifier,
 ) {
     val tokens = HitaTheme.tokens
     // 危险入口只换前景色，布局与普通行完全一致；取色来自主题 error 令牌，
@@ -102,7 +106,7 @@ internal fun NavigationRow(
     val titleColor = if (danger) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
     val subtitleColor = if (danger) MaterialTheme.colorScheme.error.copy(alpha = 0.8f) else MaterialTheme.colorScheme.onSurfaceVariant
     Row(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .height(56.dp)
             .clickable(onClick = onClick)
@@ -200,7 +204,8 @@ internal fun MoreDirectoryScaffold(
                 .fillMaxSize()
                 .padding(padding)
                 .verticalScroll(rememberScrollState())
-                .padding(bottom = tokens.spacing.xl),
+                .padding(bottom = tokens.spacing.xl)
+                .semantics { testTagsAsResourceId = true },
             verticalArrangement = Arrangement.spacedBy(tokens.spacing.sm),
             content = content,
         )
