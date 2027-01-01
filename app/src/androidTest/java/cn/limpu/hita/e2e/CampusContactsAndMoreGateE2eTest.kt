@@ -230,10 +230,31 @@ class CampusContactsAndMoreGateE2eTest {
                     activity.dialAction = { phone -> dialed.add(phone) }
                 }
 
-                // 校园网热线卡片（点唯一号码文本，避开同名「校园网」场景 chip）展开运营商细分选项（BottomSheet）
+                // 先测主列表热线卡右侧一键拨打按钮（此时无 BottomSheet 遮挡，主 Activity 在活动窗口中）：
+                // contentDescription 与 CampusContactsWidgets 一致使用 hotline.title，直接走 ACTION_DIAL 回调。
                 val repo = CampusContactsRepository(context)
                 val nicHotline = repo.directory(ContactsCampus.SHENZHEN)
                     .emergencyHotlines.first { it.id == "sz-hotline-nic" }
+                val callDesc = context.getString(R.string.campus_contacts_call_named, nicHotline.title)
+                var callBtn = device.wait(Until.findObject(By.desc(callDesc)), 6_000)
+                if (callBtn == null || callBtn.visibleBounds.bottom > device.displayHeight) {
+                    // 慢速小步下滑把热线卡滚入主列表可视区
+                    val w = context.resources.displayMetrics.widthPixels / 2
+                    val h = context.resources.displayMetrics.heightPixels
+                    repeat(4) {
+                        if (device.hasObject(By.desc(callDesc))) return@repeat
+                        device.swipe(w, (h * 0.72).toInt(), w, (h * 0.56).toInt(), 16)
+                        Thread.sleep(200)
+                    }
+                    callBtn = device.wait(Until.findObject(By.desc(callDesc)), 5_000)
+                }
+                assertNotNull("主热线卡一键拨打按钮应可见 desc=$callDesc", callBtn)
+                callBtn!!.click()
+                device.waitForIdle()
+                assertTrue("Expected main hotline number in dial callback: $dialed", dialed.contains(nicHotline.phone))
+
+                // 再打开校园网热线 BottomSheet 验证运营商细分选项（放最后测，测完直接结束由 ActivityScenario 销毁关闭，
+                // 避免对全屏 BottomSheet 连按 Back 误关底层 CampusContactsActivity）。
                 val hotlinePhoneText = device.wait(Until.findObject(By.text(nicHotline.phone)), 10_000)
                 assertNotNull(hotlinePhoneText)
                 hotlinePhoneText!!.click()
@@ -247,21 +268,18 @@ class CampusContactsAndMoreGateE2eTest {
                 for (title in optionTitles) {
                     assertNotNull("Missing option row in hotline sheet: $title", bringTextIntoView(title))
                 }
-                dismissBottomSheet(sheetCallLabel)
-                device.waitForIdle()
+            }
+        }
+    }
 
-                // 卡片右侧一键拨打按钮走 ACTION_DIAL 回调且不离开应用
-                val callDesc = context.getString(R.string.campus_contacts_call_named, "校园网")
-                runCatching {
-                    UiScrollable(UiSelector().scrollable(true)).scrollIntoView(UiSelector().description(callDesc))
-                }
-                device.waitForIdle()
-                val callBtn = device.wait(Until.findObject(By.desc(callDesc)), 8_000)
-                assertNotNull(callBtn)
-                callBtn!!.click()
-                device.waitForIdle()
-                assertTrue("Expected main hotline number in dial callback: $dialed", dialed.contains(nicHotline.phone))
-
+    @Test
+    fun contactsPersonSearchSheetAndAcademicDepartmentNavigationWork() {
+        withToken(loggedInToken(EASToken.Campus.SHENZHEN)) {
+            ActivityScenario.launch<CampusContactsActivity>(
+                Intent(context, CampusContactsActivity::class.java),
+            ).use {
+                assertTrue(device.wait(Until.hasObject(By.text(context.getString(R.string.campus_contacts_search_hint))), 10_000))
+                val repo = CampusContactsRepository(context)
                 // 拼音首字母 lzy 搜人并查看首位匹配人员的名片手机号
                 val edit = device.wait(Until.findObject(By.clazz("android.widget.EditText")), 10_000)
                 edit!!.text = "lzy"
