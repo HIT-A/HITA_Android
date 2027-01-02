@@ -81,9 +81,9 @@ class CampusContactsAndMoreGateE2eTest {
                 textPresent(R.string.campus_contacts_title)
                 textPresent(R.string.navi_useful_links_sub)
                 textPresent(R.string.campus_contacts_title, click = true)
-                // 进入校园通讯录速查页：当前登录校区徽标与搜索框出现
-                assertTrue(device.wait(Until.hasObject(By.text("哈尔滨工业大学（深圳）")), 10_000))
+                // 进入校园通讯录速查页：校区徽标已按要求删除，搜索框与深圳独有部门数据出现
                 assertTrue(device.wait(Until.hasObject(By.text(context.getString(R.string.campus_contacts_search_hint))), 10_000))
+                assertFalse("顶部校区框应已删除，不再显示校区名徽标", device.hasObject(By.text("哈尔滨工业大学（深圳）")))
             }
         }
     }
@@ -175,28 +175,37 @@ class CampusContactsAndMoreGateE2eTest {
             ActivityScenario.launch<CampusContactsActivity>(
                 Intent(context, CampusContactsActivity::class.java),
             ).use { scenario ->
-                assertTrue(device.wait(Until.hasObject(By.text("哈尔滨工业大学（深圳）")), 10_000))
-                // 切到本部账号：Compose 收到 LiveData 新 token 后立刻切到本部通讯录，旧深圳徽标消失
-                seedToken(loggedInToken(EASToken.Campus.BENBU, sessionGen = 902L))
-                assertTrue(device.wait(Until.hasObject(By.text("哈尔滨工业大学（校本部）")), 10_000))
-                assertFalse(device.hasObject(By.text("哈尔滨工业大学（深圳）")))
+                assertTrue(device.wait(Until.hasObject(By.text(context.getString(R.string.campus_contacts_search_hint))), 10_000))
+                assertFalse("校区徽标框已删除，不再显示校区名徽标", device.hasObject(By.text("哈尔滨工业大学（深圳）")))
 
-                // 在本部账号下搜索深圳专属人李钊颖 → 不可见
+                // 先在深圳搜深圳专属人李钊颖可查到（正向证明搜索通道与当前深圳目录生效）
+                val editSz = device.wait(Until.findObject(By.clazz("android.widget.EditText")), 10_000)
+                assertNotNull(editSz)
+                editSz!!.text = "李钊颖"
+                assertTrue(device.wait(Until.hasObject(By.text("李钊颖")), 8_000))
+                assertTrue(device.findObjects(By.text("李钊颖")).any { it.className != "android.widget.EditText" })
+                editSz.text = ""
+                device.waitForIdle()
+
+                // 切到本部账号：无深圳徽标（徽标已删），且深圳专属人李钊颖在本部搜不到
+                seedToken(loggedInToken(EASToken.Campus.BENBU, sessionGen = 902L))
+                assertTrue(device.wait(Until.hasObject(By.text(context.getString(R.string.campus_contacts_search_hint))), 8_000))
+                assertFalse(device.hasObject(By.text("哈尔滨工业大学（校本部）")))
+
                 val edit = device.wait(Until.findObject(By.clazz("android.widget.EditText")), 10_000)
                 assertNotNull(edit)
                 edit!!.text = "李钊颖"
                 device.waitForIdle()
-                // 搜索输入框自身持有查询词「李钊颖」，只断言结果区非输入框节点不出现该姓名
                 assertFalse(
                     device.findObjects(By.text("李钊颖")).any { it.className != "android.widget.EditText" },
                 )
                 edit.text = ""
                 device.waitForIdle()
 
-                // 再切到威海账号 → 威海徽标与水电暖报修可查
+                // 再切到威海账号 → 威海水电暖报修可查且本部搜索不残留
                 seedToken(loggedInToken(EASToken.Campus.WEIHAI, sessionGen = 903L))
-                assertTrue(device.wait(Until.hasObject(By.text("哈尔滨工业大学（威海）")), 10_000))
-                assertFalse(device.hasObject(By.text("哈尔滨工业大学（校本部）")))
+                assertFalse(device.hasObject(By.text("哈尔滨工业大学（威海）")))
+                assertFalse(device.hasObject(By.text("李钊颖")))
 
                 val editWh = device.wait(Until.findObject(By.clazz("android.widget.EditText")), 10_000)
                 editWh!!.text = "水电暖"
@@ -213,17 +222,39 @@ class CampusContactsAndMoreGateE2eTest {
             ActivityScenario.launch<CampusContactsActivity>(
                 Intent(context, CampusContactsActivity::class.java),
             ).use { scenario ->
-                assertTrue(device.wait(Until.hasObject(By.text("哈尔滨工业大学（深圳）")), 10_000))
+                assertTrue(device.wait(Until.hasObject(By.text(context.getString(R.string.campus_contacts_search_hint))), 10_000))
+                assertFalse(device.hasObject(By.text("哈尔滨工业大学（深圳）")))
 
                 val dialed = mutableListOf<String>()
                 scenario.onActivity { activity ->
                     activity.dialAction = { phone -> dialed.add(phone) }
                 }
 
-                // 校园网热线卡片（点唯一号码文本，避开同名「校园网」场景 chip）展开运营商细分选项（BottomSheet）
+                // 先测主列表热线卡右侧一键拨打按钮（此时无 BottomSheet 遮挡，主 Activity 在活动窗口中）：
+                // contentDescription 与 CampusContactsWidgets 一致使用 hotline.title，直接走 ACTION_DIAL 回调。
                 val repo = CampusContactsRepository(context)
                 val nicHotline = repo.directory(ContactsCampus.SHENZHEN)
                     .emergencyHotlines.first { it.id == "sz-hotline-nic" }
+                val callDesc = context.getString(R.string.campus_contacts_call_named, nicHotline.title)
+                var callBtn = device.wait(Until.findObject(By.desc(callDesc)), 6_000)
+                if (callBtn == null || callBtn.visibleBounds.bottom > device.displayHeight) {
+                    // 慢速小步下滑把热线卡滚入主列表可视区
+                    val w = context.resources.displayMetrics.widthPixels / 2
+                    val h = context.resources.displayMetrics.heightPixels
+                    repeat(4) {
+                        if (device.hasObject(By.desc(callDesc))) return@repeat
+                        device.swipe(w, (h * 0.72).toInt(), w, (h * 0.56).toInt(), 16)
+                        Thread.sleep(200)
+                    }
+                    callBtn = device.wait(Until.findObject(By.desc(callDesc)), 5_000)
+                }
+                assertNotNull("主热线卡一键拨打按钮应可见 desc=$callDesc", callBtn)
+                callBtn!!.click()
+                device.waitForIdle()
+                assertTrue("Expected main hotline number in dial callback: $dialed", dialed.contains(nicHotline.phone))
+
+                // 再打开校园网热线 BottomSheet 验证运营商细分选项（放最后测，测完直接结束由 ActivityScenario 销毁关闭，
+                // 避免对全屏 BottomSheet 连按 Back 误关底层 CampusContactsActivity）。
                 val hotlinePhoneText = device.wait(Until.findObject(By.text(nicHotline.phone)), 10_000)
                 assertNotNull(hotlinePhoneText)
                 hotlinePhoneText!!.click()
@@ -237,21 +268,18 @@ class CampusContactsAndMoreGateE2eTest {
                 for (title in optionTitles) {
                     assertNotNull("Missing option row in hotline sheet: $title", bringTextIntoView(title))
                 }
-                dismissBottomSheet(sheetCallLabel)
-                device.waitForIdle()
+            }
+        }
+    }
 
-                // 卡片右侧一键拨打按钮走 ACTION_DIAL 回调且不离开应用
-                val callDesc = context.getString(R.string.campus_contacts_call_named, "校园网")
-                runCatching {
-                    UiScrollable(UiSelector().scrollable(true)).scrollIntoView(UiSelector().description(callDesc))
-                }
-                device.waitForIdle()
-                val callBtn = device.wait(Until.findObject(By.desc(callDesc)), 8_000)
-                assertNotNull(callBtn)
-                callBtn!!.click()
-                device.waitForIdle()
-                assertTrue("Expected main hotline number in dial callback: $dialed", dialed.contains(nicHotline.phone))
-
+    @Test
+    fun contactsPersonSearchSheetAndAcademicDepartmentNavigationWork() {
+        withToken(loggedInToken(EASToken.Campus.SHENZHEN)) {
+            ActivityScenario.launch<CampusContactsActivity>(
+                Intent(context, CampusContactsActivity::class.java),
+            ).use {
+                assertTrue(device.wait(Until.hasObject(By.text(context.getString(R.string.campus_contacts_search_hint))), 10_000))
+                val repo = CampusContactsRepository(context)
                 // 拼音首字母 lzy 搜人并查看首位匹配人员的名片手机号
                 val edit = device.wait(Until.findObject(By.clazz("android.widget.EditText")), 10_000)
                 edit!!.text = "lzy"
@@ -298,7 +326,8 @@ class CampusContactsAndMoreGateE2eTest {
                 backBtn!!.click()
                 assertTrue(device.wait(Until.gone(By.text(officialLabel)), 8_000))
                 assertTrue(device.wait(Until.hasObject(By.text(categoryHeader)), 8_000))
-                assertTrue(device.wait(Until.hasObject(By.text("哈尔滨工业大学（深圳）")), 8_000))
+                scrollListToTop()
+                assertTrue(device.wait(Until.hasObject(By.text(context.getString(R.string.campus_contacts_search_hint))), 8_000))
             }
         }
     }
@@ -422,6 +451,15 @@ class CampusContactsAndMoreGateE2eTest {
             device.wait(Until.hasObject(By.desc(context.getString(R.string.today_back))), 5_000),
         )
         device.waitForIdle()
+    }
+
+    private fun scrollListToTop() {
+        val w = context.resources.displayMetrics.widthPixels / 2
+        val h = context.resources.displayMetrics.heightPixels
+        repeat(4) {
+            device.swipe(w, (h * 0.32).toInt(), w, (h * 0.82).toInt(), 12)
+            device.waitForIdle()
+        }
     }
 
     /** 在屏幕中部安全区纵向滑动，直到目标文本节点可见且未超出屏幕裁剪区域。 */

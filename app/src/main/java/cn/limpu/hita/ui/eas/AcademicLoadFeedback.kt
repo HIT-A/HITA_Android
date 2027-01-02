@@ -2,7 +2,9 @@ package cn.limpu.hita.ui.eas
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -12,6 +14,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.LiveData
 import androidx.lifecycle.MediatorLiveData
 import cn.limpu.hita.R
@@ -35,8 +38,12 @@ internal fun <T> LiveData<DataState<T>>.withAcademicLoading(): LiveData<DataStat
 /** Always reachable, including when a server reports a generic error instead of an expiry. */
 @Composable
 internal fun AcademicReloginButton(onRelogin: () -> Unit) {
-    TextButton(onClick = onRelogin) {
-        Text(stringResource(R.string.eas_relogin_entry), maxLines = 1)
+    TextButton(
+        onClick = onRelogin,
+        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+        modifier = Modifier.heightIn(min = 40.dp),
+    ) {
+        Text(stringResource(R.string.eas_relogin_entry), maxLines = 1, fontSize = 13.sp)
     }
 }
 

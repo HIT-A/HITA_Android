@@ -139,13 +139,13 @@ PDF resources come from the pinned PDFBox Android dependency. Initialize `PDFBox
 以下仅约束 Agent 自身的工具操作；需要真人或 r 老师完成的动作不得代办、代签或伪称已执行。用户当次明确指令优先，本节优先于下文与之冲突的默认流程（尤其覆盖旧有的「Review 和构建通过后 commit 无需确认」和「紧急修复直接合入 main」两条默认说法）。
 
 1. **文档与经验库**：动笔前先查 [文档索引与维护规范](docs/README.md) 的「放哪决策表」和模板，确认目标不在归档参考区。功能/配置改动**优先更新已有专题文档的对应小节**（写清现行规则、背景、影响与验证方式，验证只写实际跑过的结果并单列未验证项；不按 PR/日期新建功能流水文档，不改根 `README.md`）；全新业务文档放 `docs/<主题>.md` 并在 `docs/README.md` 登记，环境/命令/联调说明写 `README_DEV.md`；发版或推送更新同步核对文档与 `docs/app-update.md` 版本溯源。反复或有参考价值的问题按 [经验库](docs/experience/README.md) 格式写入 `docs/experience/` 并登记关键词索引（日常新增文档无需改 `docs/document-inventory.md` 盘点快照）。
-2. **本地提交纪律**：Agent 本地 commit 不设协作群消息前置门禁（该门禁已取消；发 beta 版等发布动作仍须按第 3–5、10 条门禁执行）。提交信息使用 conventional commits，仅暂存本功能明确文件。
+2. **本地提交纪律**：提交信息使用 conventional commits（说明做了什么、为什么），仅暂存本功能明确文件，严禁 `git add .` / `git commit -a` 混入无关改动。
 3. **实机自测后推送/合并**：push 或合并 PR 到 `beta` 前，须用户明确告知开发者本人实机自测通过并授权推送/合并（编译、JVM 单测、模拟器测试不算）。发用户群的测试版只用合入 `beta` 后从 `beta` 构建且测试无问题的包。
 4. **新 beta 门禁**：准备发新 beta 前，核对至少两名开发者已验证测试包（覆盖修改与未修改部分）且 Mock 回归已实际运行通过（CI 默认不传 `mockJw`，跳过不算通过）；证据不齐只报告缺口，不推进发布。
 5. **转正式门禁**：`beta` 发布未满 48 小时、缺两人期满复测通过确认或有未闭环遗留问题时，不执行也不准备 `beta` → `main` 发布合并，提示修复后递增版本号进新一轮 beta。
 6. **分支与构建来源**：开发分支从最新 `origin/beta` 切出，PR 只合 `beta`；测试包与 beta 包从合入后的 `beta` 干净提交构建（本地 `.diag` 个人自测包除外）。仅正式版发布由 r 老师将 `beta` 合入 `main`；不向 `main` 直接提交或提日常合并 PR。
 7. **收尾清理清单**：任务或 PR 结束时列出本次涉及的远程临时分支与未关闭 PR 及处理建议；经用户授权后才删远程分支或关 PR（只动 `origin`）。
-8. **版本号与签名**：出测试包/beta 包时递增 `app/build.gradle` 的 `appVersionCodeValue` 并同步上调其配置期下限门禁（`versionName` 按约定递增）；`release` 用 `keystore.properties` 正式签名，`debug` 固定 debug 密钥配 `.diag` 后缀，`benchmark` 用 debug 签名配 `.benchmark` 后缀；禁止同一 `applicationId` 混用签名覆盖安装。
+8. **版本号与签名**：出测试包/beta 包时递增 `app/build.gradle` 的 `appVersionCodeValue` 并同步上调其配置期下限门禁（`versionName` 按约定递增）；`release` 用 `keystore.properties` 正式签名，`debug` 固定 debug 密钥配 `.diag` 后缀，`benchmark` 用 debug 签名配 `.benchmark` 后缀；**测试包签名不能和已有测试包冲突**：本地诊断测试包始终使用同一 debug 密钥与 `.diag` applicationId，不更换密钥覆盖已有测试包，也不与正式版 release 签名混用同一 `applicationId`。
 9. **交付包信息**：交付对外 APK 时附文件名、完整 commit SHA、`beta` 分支来源、版本名/`versionCode`、签名类型、大小与 `SHA-256` 供发用户群留存回退；未实际发群只写「待发用户群留存」，不删除仍需回退的历史包。
 10. **r 老师执行发布**：beta/正式 Release 或 Pre-release 创建与附件上传、分发仓 `update.json` 推荐变更、`beta` → `main` 发布合并均由 r 老师执行。Agent 默认只做版本/签名/`sourceCommit`/SHA-256 核验、构建与变更日志草稿，仅执行用户明确点名授权的单步。
 
@@ -211,7 +211,7 @@ chore/xxx       # 构建、发布、文档等维护
 
 ### 提交与推送纪律
 
-- Review 与本地验证通过后按功能分类 commit（conventional commits），仅暂存本功能明确文件。本地 commit 无协作群消息前置要求；用户明确要求不提交时不提交。
+- Review 与本地验证通过后按功能分类 commit（conventional commits），仅暂存本功能明确文件；用户明确要求不提交时不提交。
 - Push、合并 PR 前先过开发者守则第 3 条（开发者本人实机自测通过 + 用户授权）；只推 `origin`，不维护或推送 `fork`。
 - Commit 授权不包含 Push；不得因已提交而自动推送、合并或发布。
 

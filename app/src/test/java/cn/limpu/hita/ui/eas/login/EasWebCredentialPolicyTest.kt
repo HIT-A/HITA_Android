@@ -84,11 +84,21 @@ class EasWebCredentialPolicyTest {
             "https://webvpn.hitwh.edu.cn/authserver/login",
             false
         ))
-        // 深圳 CAS 也要能拿到账号密码并自动填充：三校区共用同一条无感登录路径
+        // 深圳 CAS 也要能拿到账号密码并自动填充：代理与直连两条 CAS 域都允许
         assertTrue(EasWebCredentialPolicy.matchesLoginPage(
             EASToken.Campus.SHENZHEN,
             "https://ids-hit-edu-cn-s.hitsz.edu.cn/authserver/login?service=x",
             true
+        ))
+        assertTrue(EasWebCredentialPolicy.matchesLoginPage(
+            EASToken.Campus.SHENZHEN,
+            "https://ids.hit.edu.cn/authserver/login?service=http%3A%2F%2Fjw.hitsz.edu.cn%2FcasLogin",
+            true
+        ))
+        assertFalse(EasWebCredentialPolicy.matchesLoginPage(
+            EASToken.Campus.SHENZHEN,
+            "https://ids.hit.edu.cn/authserver/login",
+            false
         ))
         assertFalse(EasWebCredentialPolicy.matchesLoginPage(
             EASToken.Campus.SHENZHEN,
@@ -138,7 +148,12 @@ class EasWebCredentialPolicyTest {
             EASToken.Campus.WEIHAI to "https://ids.hit.edu.cn.evil/authserver/login",
             EASToken.Campus.WEIHAI to "https://ids.hit.edu.cn/not-authserver/login",
             EASToken.Campus.WEIHAI to "https://ids.hit.edu.cn:8443/authserver/login",
-            EASToken.Campus.WEIHAI to "https://user@ids.hit.edu.cn/authserver/login"
+            EASToken.Campus.WEIHAI to "https://user@ids.hit.edu.cn/authserver/login",
+            EASToken.Campus.SHENZHEN to "http://ids.hit.edu.cn/authserver/login",
+            EASToken.Campus.SHENZHEN to "https://ids.hit.edu.cn:8443/authserver/login",
+            EASToken.Campus.SHENZHEN to "https://user@ids.hit.edu.cn/authserver/login",
+            EASToken.Campus.SHENZHEN to "https://ids.hit.edu.cn.hitsz.edu.cn.evil.invalid/authserver/login",
+            EASToken.Campus.SHENZHEN to "https://ids-hit-edu-cn-s.hitsz.edu.cn.evil.invalid/authserver/login"
         ).forEach { (campus, url) ->
             assertFalse(url, EasWebCredentialPolicy.matchesLoginPage(campus, url, true))
         }

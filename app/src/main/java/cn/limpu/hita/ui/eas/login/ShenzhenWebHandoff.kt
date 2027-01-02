@@ -50,7 +50,8 @@ internal class ShenzhenWebHandoff {
         fun autofillScript(username: String, password: String) = """
             (function() {
               $interactionVisible
-              if (location.origin !== 'https://ids-hit-edu-cn-s.hitsz.edu.cn' ||
+              if ((location.origin !== 'https://ids-hit-edu-cn-s.hitsz.edu.cn' &&
+                   location.origin !== 'https://ids.hit.edu.cn') ||
                   !location.pathname.replace(/\/$/, '').endsWith('/authserver/login') ||
                   location.hash || interactionVisible(true)) return false;
               return ${EasWebCredentialPolicy.autofillScript(username, password)}

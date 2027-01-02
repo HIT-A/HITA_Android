@@ -33,6 +33,13 @@ internal object MoreVisibilityPolicy {
     fun showATrust(atrackSdkEnabled: Boolean, loggedIn: Boolean, campus: EASToken.Campus): Boolean =
         atrackSdkEnabled && loggedIn && campus == EASToken.Campus.SHENZHEN
 
+    /**
+     * 评教为深圳麦可思教学质量管理平台（hitsz.mycospxk.com）专属，仅深圳校区已登录显示，
+     * 位于上方校区扩展组与下方「底部功能」组之间。
+     */
+    fun showTeachingEvaluation(loggedIn: Boolean, campus: EASToken.Campus?): Boolean =
+        loggedIn && campus == EASToken.Campus.SHENZHEN
+
     fun academicFunctions(loggedIn: Boolean, token: EASToken): List<AcademicFunctionItem> {
         if (!loggedIn) return emptyList()
         return buildList {

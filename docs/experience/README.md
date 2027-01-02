@@ -101,3 +101,4 @@ rg -i "Bad Request|Continuation|Type T not present|sourceCommit" docs/experience
 | 2026-12-27 | [本部 aTrust `:1080` 网关 400：HTTPS 与 `-s` 别名](2026-12-27-benbu-atrust-https-400.md) | `BenbuGateway`, `-s`, `:1080`, `400 Bad Request`, `jwts-hit-edu-cn` | 本部 Web 登录/教务/子系统入口；现行有效 |
 | 2026-12-29 | [JDK 21 与非 MSYS bash 下 Windows Gradle 调用](2026-12-29-jdk21-windows-gradle-invocation.md) | `Type T not present`, JDK 25, `GradleWrapperMain`, `gradlew.bat`, `JAVA_HOME` | 本机 Windows 构建环境；现行有效 |
 | 2026-12-29 | [审计文档写死行号与「引用全部有效」承诺漂移](2026-12-29-doc-citation-drift.md) | `路径:行号`, `verify_citations.py`, 引用失效, 基线 commit | 审计/设计文档维护；现行有效 |
+| 2027-01-01 | [AGP 本地 JVM 单测不能用 `com.sun.net.httpserver`，改用 `ServerSocket` 回环工具](2027-01-01-agp-jvm-unit-test-bootclasspath-http.md) | `com.sun.net.httpserver`, `Unresolved reference 'HttpServer'`, `LoopbackHttpServer`, bootclasspath, `LiveData` | 本地 JVM 单测回环 HTTP 与异步状态测试；现行有效 |

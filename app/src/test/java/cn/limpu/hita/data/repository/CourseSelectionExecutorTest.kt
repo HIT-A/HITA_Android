@@ -52,7 +52,7 @@ class CourseSelectionExecutorTest {
     }
 
     @Test
-    fun `executor never exceeds ten concurrent submissions`() = runBlocking {
+    fun `executor never exceeds configured two concurrent submissions`() = runBlocking {
         val fake = RecordingGateway(trackConcurrency = true)
 
         CourseSelectionExecutor(fake).execute(jobWithCourses(20))

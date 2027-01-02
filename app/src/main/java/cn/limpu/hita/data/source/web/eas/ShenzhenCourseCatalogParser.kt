@@ -1,8 +1,10 @@
 package cn.limpu.hita.data.source.web.eas
 
+import cn.limpu.hita.data.model.eas.CourseSelectionSubmissionContext
 import cn.limpu.hita.data.model.eas.ShenzhenCourseCatalogItem
 import cn.limpu.hita.data.model.eas.ShenzhenCourseCatalogPage
 import cn.limpu.hita.data.model.eas.ShenzhenCourseCatalogSource
+import cn.limpu.hita.data.model.eas.ShenzhenSelectionAvailability
 import cn.limpu.hita.data.model.eas.ShenzhenCourseMeeting
 import cn.limpu.hita.data.model.eas.ShenzhenCourseAttachment
 import cn.limpu.hita.data.model.eas.ShenzhenCourseAttachmentKind
@@ -18,8 +20,13 @@ internal object ShenzhenCourseCatalogParser {
     fun parseSelectionPools(body: String): List<ShenzhenSelectionPool> {
         val parsed = runCatching { JsonParser().parse(body) }.getOrNull()
             ?.takeIf { it.isJsonObject }?.asJsonObject ?: return emptyList()
-        val rows = parsed.get("xkgzszList")?.takeIf { it.isJsonArray }?.asJsonArray
-            ?: return emptyList()
+        return parseSelectionPoolsArray(
+            parsed.get("xkgzszList")?.takeIf { it.isJsonArray }?.asJsonArray
+        )
+    }
+
+    private fun parseSelectionPoolsArray(rows: JsonArray?): List<ShenzhenSelectionPool> {
+        if (rows == null) return emptyList()
         return rows.mapNotNull { element ->
             val row = element.takeIf { it.isJsonObject }?.asJsonObject ?: return@mapNotNull null
             val code = first(row, "xkfsdm", "XKFSDM")
@@ -29,6 +36,41 @@ internal object ShenzhenCourseCatalogParser {
                 name = first(row, "xkfsmc", "XKFSMC").ifBlank { code }
             )
         }.distinctBy { it.code }
+    }
+
+    /**
+     * 教务选课接口约定 `jg == "1"` 为成功（官方前端 `if (res.jg == '1') ... else error(res.message)`）。
+     * 当返回 `jg != "1"`（如「查询请求频率过高 请稍后重试！」、`jg=-1`）时返回用户可读原因，否则返回 `null`。
+     */
+    fun failureMessage(body: String): String? {
+        val root = runCatching { JsonParser().parse(body) }.getOrNull()
+            ?.takeIf { it.isJsonObject }?.asJsonObject ?: return null
+        val content = root.get("content")?.takeIf { it.isJsonObject }?.asJsonObject
+        val data = root.get("data")?.takeIf { it.isJsonObject }?.asJsonObject
+        val jg = firstNonNull(content, data, root, "jg") ?: return null
+        if (jg == "1") return null
+        val rawMessage = firstNonNull(content, data, root, "message", "msg")
+        val sanitized = rawMessage
+            ?.let { cn.limpu.hita.data.model.eas.CourseSelectionMessageSanitizer.sanitize(it) }
+            .orEmpty()
+        return sanitized.ifBlank { "教务选课查询失败（返回码 $jg），请稍后重试" }
+    }
+
+    private fun firstNonNull(vararg sourcesAndKeys: Any?): String? {
+        val keys = sourcesAndKeys.takeLastWhile { it is String }.map { it as String }
+        val sources = sourcesAndKeys.take(sourcesAndKeys.size - keys.size).filterIsInstance<JsonObject>()
+        for (source in sources) {
+            for (key in keys) {
+                val text = first(source, key)
+                if (text.isNotBlank()) return text
+            }
+        }
+        return null
+    }
+
+    private fun jgCode(root: JsonObject): String? {
+        val content = root.get("content")?.takeIf { it.isJsonObject }?.asJsonObject
+        return first(root, "jg").ifBlank { first(content ?: JsonObject(), "jg") }.ifBlank { null }
     }
 
     fun parseSelectionTermId(body: String): String? {
@@ -98,6 +140,9 @@ internal object ShenzhenCourseCatalogParser {
         if (!parsed.isJsonObject) return null
         val root = parsed.asJsonObject
         val pageKey = if (source == ShenzhenCourseCatalogSource.AVAILABLE) "kxrwList" else "rwList"
+        val hasPageContainer = root.get(pageKey) != null || root.get("yxkcList") != null ||
+            root.get("content")?.isJsonObject == true
+        if (jgCode(root) != "1" && jgCode(root) != null && !hasPageContainer) return null
         val pageElement = root.get(pageKey) ?: root.get("yxkcList")
         val pageObject = pageElement?.takeIf { it.isJsonObject }?.asJsonObject ?: root
         val rows = when {
@@ -110,6 +155,7 @@ internal object ShenzhenCourseCatalogParser {
             ?: intValue(root, "pageSize")
             ?: rows.size().coerceAtLeast(20)
         val total = intValue(pageObject, "total") ?: intValue(root, "total") ?: rows.size()
+        val pageAvailability = availabilityFromMergedRoot(root)
 
         val items = buildList<ShenzhenCourseCatalogItem> {
             rows.forEachIndexed { index, element ->
@@ -170,12 +216,148 @@ internal object ShenzhenCourseCatalogParser {
                             "bjh", "BJH", "rwbh", "RWBH", "jxbh", "JXBH", "dgbjmc", "DGBJMC"
                         ),
                         meetings = parseMeetings(row, rawSchedule, teacher),
-                        source = source
+                        source = source,
+                        selectionAvailability = parseAvailability(rowMergedWithRule(row)),
                     )
                 )
             }
         }
-        return ShenzhenCourseCatalogPage(items, total.coerceAtLeast(items.size), page, pageSize)
+        return ShenzhenCourseCatalogPage(
+            items = items,
+            total = total.coerceAtLeast(items.size),
+            page = page,
+            pageSize = pageSize,
+            selectionAvailability = pageAvailability,
+            availablePools = parseSelectionPoolsArray(
+                root.get("xkgzszList")?.takeIf { it.isJsonArray }?.asJsonArray
+            ),
+        )
+    }
+
+    /** 从 `/Xsxk/queryYxkc` 等页面初始化响应解析池/页级选课开放状态。 */
+    fun parseSelectionAvailabilityFromBody(body: String): ShenzhenSelectionAvailability? {
+        val root = runCatching { JsonParser().parse(body) }.getOrNull()?.takeIf { it.isJsonObject }?.asJsonObject
+            ?: return null
+        return availabilityFromMergedRoot(root)
+    }
+
+    /** 解析提交选课表单所需的当前学期与过滤开关上下文（与 iOS submissionContext 对齐）。 */
+    fun parseSubmissionContextFromBody(body: String): CourseSelectionSubmissionContext? {
+        val root = runCatching { JsonParser().parse(body) }.getOrNull()?.takeIf { it.isJsonObject }?.asJsonObject
+            ?: return null
+        return parseSubmissionContext(mergedPageContext(root))
+    }
+
+    private fun parseSubmissionContext(context: Map<String, String>): CourseSelectionSubmissionContext? {
+        val year = context.firstNonBlank("p_dqxn", "dqxn", "p_xn", "xn") ?: return null
+        val term = context.firstNonBlank("p_dqxq", "dqxq", "p_xq", "xq") ?: return null
+        val combined = context.firstNonBlank("p_dqxnxq", "dqxnxq") ?: "$year$term"
+        return CourseSelectionSubmissionContext(
+            currentYearCode = year,
+            currentTermCode = term,
+            currentCombinedCode = combined,
+            allowsCrossGrade = context.firstNonBlank("p_sfgldjr", "sfgldjr") ?: "0",
+            filtersConflictingCourses = context.firstNonBlank("p_sfhlctkc", "sfhlctkc") ?: "0",
+            filtersCapacityLimitedCourses = context.firstNonBlank("p_sfhllrlkc", "sfhllrlkc") ?: "0",
+        )
+    }
+
+    private fun Map<String, String>.firstNonBlank(vararg keys: String): String? {
+        for (key in keys) {
+            val v = this[key]?.trim()
+            if (!v.isNullOrEmpty()) return v
+        }
+        return null
+    }
+
+    private fun mergeObjects(vararg sources: JsonObject?): JsonObject {
+        val out = JsonObject()
+        for (obj in sources) {
+            if (obj == null) continue
+            for ((k, v) in obj.entrySet()) out.add(k, v)
+        }
+        return out
+    }
+
+    private fun rowMergedWithRule(row: JsonObject): JsonObject =
+        mergeObjects(row, row.get("xkgzszOne")?.takeIf { it.isJsonObject }?.asJsonObject)
+
+    private fun mergedAvailabilitySource(root: JsonObject): JsonObject {
+        val content = root.get("content")?.takeIf { it.isJsonObject }?.asJsonObject
+            ?: root.get("data")?.takeIf { it.isJsonObject }?.asJsonObject
+        val page = root.get("xsxkPage")?.takeIf { it.isJsonObject }?.asJsonObject
+            ?: content?.get("xsxkPage")?.takeIf { it.isJsonObject }?.asJsonObject
+        val rule = root.get("xkgzszOne")?.takeIf { it.isJsonObject }?.asJsonObject
+            ?: page?.get("xkgzszOne")?.takeIf { it.isJsonObject }?.asJsonObject
+            ?: content?.get("xkgzszOne")?.takeIf { it.isJsonObject }?.asJsonObject
+        return mergeObjects(root, content, page, rule)
+    }
+
+    private fun mergedPageContext(root: JsonObject): Map<String, String> {
+        val content = root.get("content")?.takeIf { it.isJsonObject }?.asJsonObject
+            ?: root.get("data")?.takeIf { it.isJsonObject }?.asJsonObject
+        val page = root.get("xsxkPage")?.takeIf { it.isJsonObject }?.asJsonObject
+            ?: content?.get("xsxkPage")?.takeIf { it.isJsonObject }?.asJsonObject
+        val rule = content?.get("xkgzszOne")?.takeIf { it.isJsonObject }?.asJsonObject
+            ?: page?.get("xkgzszOne")?.takeIf { it.isJsonObject }?.asJsonObject
+            ?: root.get("xkgzszOne")?.takeIf { it.isJsonObject }?.asJsonObject
+        val merged = mergeObjects(page, rule)
+        val out = LinkedHashMap<String, String>()
+        for ((k, v) in merged.entrySet()) {
+            if (v.isJsonPrimitive) {
+                runCatching { v.asString }.getOrNull()?.let { out[k] = it }
+            }
+        }
+        return out
+    }
+
+    private fun availabilityFromMergedRoot(root: JsonObject): ShenzhenSelectionAvailability? =
+        parseAvailability(mergedAvailabilitySource(root))
+
+    internal fun parseAvailability(source: JsonObject): ShenzhenSelectionAvailability? {
+        val jg = first(source, "jg")
+        val explicitNote = first(source, "xksm", "sfktsm", "xktsxx")
+        val statusMessage = if (jg.isNotBlank() && jg != "1") {
+            first(source, "message", "MESSAGE", "msg", "MSG")
+        } else {
+            ""
+        }
+        val note = explicitNote.ifBlank { statusMessage }.trim()
+            .takeIf { it.isNotBlank() && !it.equals("操作成功") }
+        val avail = ShenzhenSelectionAvailability(
+            allowsSelection = boolValue(source, "sfkt", "SFKT"),
+            isGloballyOpen = boolValue(source, "zksfkt", "ZKSFKT"),
+            isRepeatSelectionOpen = boolValue(source, "cqxzsfkt", "CQXZSFKT"),
+            startsAt = first(source, "ksrq", "KSRQ", "ktxkkssj", "KTXKKSSJ").ifBlank { null },
+            endsAt = first(source, "jsrq", "JSRQ", "ktxkjssj", "KTXKJSSJ").ifBlank { null },
+            serverExplanation = note,
+            serverTime = first(source, "dqsj", "DQSJ").ifBlank { null },
+            isCrossGradeBypass = boolValue(source, "p_sfgldjr", "sfgldjr"),
+        )
+        return avail.takeIf {
+            it.allowsSelection != null || it.isGloballyOpen != null || it.isRepeatSelectionOpen != null ||
+                it.startsAt != null || it.endsAt != null || it.serverTime != null ||
+                !it.serverExplanation.isNullOrEmpty()
+        }
+    }
+
+    private fun boolValue(obj: JsonObject, vararg keys: String): Boolean? {
+        for (key in keys) {
+            val el = obj.get(key) ?: continue
+            if (el.isJsonNull || !el.isJsonPrimitive) continue
+            val prim = el.asJsonPrimitive
+            when {
+                prim.isBoolean -> return prim.asBoolean
+                prim.isNumber -> return prim.asDouble != 0.0
+                prim.isString -> {
+                    when (prim.asString.trim().lowercase()) {
+                        "true", "1" -> return true
+                        "false", "0" -> return false
+                    }
+                }
+            }
+        }
+        return null
     }
 
     fun parseAttachments(body: String, courseId: String): List<ShenzhenCourseAttachment>? {

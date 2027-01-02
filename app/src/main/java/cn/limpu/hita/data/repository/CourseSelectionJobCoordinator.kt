@@ -62,6 +62,61 @@ class CourseSelectionJobCoordinator @Inject constructor(
         return job
     }
 
+    /**
+     * 前台直发选课：用户在页面内点击立即选课/单课选课，直接通过 CourseSelectionExecutor 提交并核对，
+     * 不启动前台服务、不需要通知或精确闹钟权限；进度同步持久化到选课记录供事后核对。
+     */
+    suspend fun submitDirectInForeground(
+        term: TermItem,
+        pool: ShenzhenSelectionPool,
+        courses: List<ShenzhenCourseCatalogItem>,
+        filterOverrides: Map<String, String> = emptyMap(),
+        onProgress: (CourseSelectionJob) -> Unit,
+    ): CourseSelectionJob = executionMutex.withLock {
+        val nowMillis = System.currentTimeMillis()
+        val created = createJob(term, pool, courses, nowMillis, nowMillis)
+        synchronized(stateLock) { store.create(created) }
+
+        val running = created.copy(
+            status = CourseSelectionJobStatus.RUNNING,
+            message = appContext.getString(R.string.course_selection_notification_running),
+        )
+        synchronized(stateLock) { store.update(running) }
+        onProgress(running)
+
+        val finished = try {
+            val terminal = executor.execute(running, filterOverrides = filterOverrides) { progress ->
+                store.update(progress)
+                onProgress(progress)
+            }
+            terminal.copy(message = terminalMessage(terminal.status))
+        } catch (_: CourseSelectionCredentialScopeMismatchException) {
+            synchronized(stateLock) {
+                val existing = store.get(created.id) ?: running
+                existing.copy(
+                    status = CourseSelectionJobStatus.FAILED,
+                    message = CourseSelectionCredentialScopePolicy.DIFFERENT_ACCOUNT_NO_REQUEST_MESSAGE,
+                )
+            }
+        } catch (cancellation: CancellationException) {
+            withContext(NonCancellable) {
+                markRunningJobUnknown(created.id)
+            }
+            throw cancellation
+        } catch (_: Exception) {
+            withContext(NonCancellable) {
+                markRunningJobUnknown(created.id)
+            }
+            store.get(created.id) ?: running.copy(
+                status = CourseSelectionJobStatus.FAILED,
+                message = appContext.getString(R.string.course_selection_unknown_result_recovery),
+            )
+        }
+        synchronized(stateLock) { store.update(finished) }
+        onProgress(finished)
+        finished
+    }
+
     fun createScheduled(
         term: TermItem,
         pool: ShenzhenSelectionPool,

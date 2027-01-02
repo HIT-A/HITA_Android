@@ -123,7 +123,7 @@
 - 鉴权规则变化的用户可感知点：Agent 的 `get_timetable`、`search_timetable`、`search_empty_classroom` 以及全部新增个人/通讯录工具在未登录时统一返回需登录提示（此前 `get_timetable`/`search_timetable` 未登录会读本地课表明细、空教室会发出教务请求）。这与用户在需求 3 确认的「未登录时 prompt 与工具结果不含课表明细、成绩、个人资料、电话等私有字段」契约一致；人类用户在主课表 Tab 仍能正常看本地课表，只是未登录时不经 Agent 转述。
 - 文本 ReAct 依赖模型输出 `思考/动作/动作输入` 纯文本协议；通过自定义 OpenAI 接入能力差异较大的模型时，指令遵循能力取决于该模型本身。系统已通过宽松标签解析、JSON 参数清洗、重复熔断与 30 步上限降低失败率，但真实大模型的回答质量仍需真机人工验证。
 - 自定义 Base URL 若填不带 `/v1` 的裸域名而中转站只路由 `/v1/*`，会收到 404——客户端不会盲目二次尝试不同路径以免掩盖配置错误，而是返回带「检查 Base URL 是否包含正确的 /v1 前缀」的明确 404 提示。
-- 未修改 `analytics-catalog-v2.json` 或 `network_security_config.xml`，避免偏离后端事件目录与仓库安全资源钉死测试。`AGENTS.md` 与 `CLAUDE.md` 已同步删除「本地 commit 前必须发协作群三段说明」的 Agent 门禁（其余 push/发布门禁保留）。
+- 未修改 `analytics-catalog-v2.json` 或 `network_security_config.xml`，避免偏离后端事件目录与仓库安全资源钉死测试。
 
 ## 验证方式与未覆盖项
 

@@ -21,9 +21,9 @@ internal object EasWebCredentialPolicy {
             "yjsgl.hitwh.edu.cn",
             "ids.hit.edu.cn",
         ),
-        // 深圳统一身份认证 CAS：aTrust 放行后由 jw 代理 302 到这里，是三校区里
-        // 唯一还要再输一次账号密码的页面，因此同样需要自动填充。
-        EASToken.Campus.SHENZHEN to setOf("ids-hit-edu-cn-s.hitsz.edu.cn")
+        // 深圳统一身份认证 CAS：直连 jw 302 到 ids.hit.edu.cn，aTrust 代理则跳到
+        // ids-hit-edu-cn-s.hitsz.edu.cn；两者都是 https 官方 CAS，都允许凭据捕获与填充。
+        EASToken.Campus.SHENZHEN to setOf("ids-hit-edu-cn-s.hitsz.edu.cn", "ids.hit.edu.cn")
     )
 
     fun matchesLoginPage(campus: EASToken.Campus, url: String, isMainFrame: Boolean): Boolean {

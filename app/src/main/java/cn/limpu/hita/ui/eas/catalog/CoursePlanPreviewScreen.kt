@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.lazy.LazyColumn
@@ -50,6 +51,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -78,8 +80,6 @@ import cn.limpu.hita.data.repository.CoursePlanPreviewProjection
 internal fun CoursePlanPreviewScreen(
     viewModel: ShenzhenCourseCatalogViewModel,
     onBack: () -> Unit,
-    onShowInTimetable: () -> Unit,
-    onHideFromTimetable: () -> Unit,
     onClearDraft: () -> Unit
 ) {
     val termDisplay by viewModel.selectedTermDisplay.observeAsState()
@@ -96,8 +96,6 @@ internal fun CoursePlanPreviewScreen(
         scheduleState = scheduleState,
         draft = draft,
         onBack = onBack,
-        onShowInTimetable = onShowInTimetable,
-        onHideFromTimetable = onHideFromTimetable,
         onClearDraft = onClearDraft,
         onRetryDependencies = viewModel::retryCoursePlanPreviewDependencies,
     )
@@ -112,8 +110,6 @@ internal fun CoursePlanPreviewContent(
     scheduleState: DataState<MutableList<TimePeriodInDay>>?,
     draft: CourseSelectionDraft?,
     onBack: () -> Unit,
-    onShowInTimetable: () -> Unit,
-    onHideFromTimetable: () -> Unit,
     onClearDraft: () -> Unit,
     onRetryDependencies: () -> Unit,
 ) {
@@ -172,8 +168,6 @@ internal fun CoursePlanPreviewContent(
         state == null || state.state == DataState.STATE.NOTHING || state.state == DataState.STATE.LOADING
     }
     val metadataError = previewDependencyError(startDateState, scheduleState)
-    val selectedCoursesReady = selectedState?.state == DataState.STATE.SUCCESS
-    val canShowInTimetable = selectedCoursesReady && projection?.courses?.isNotEmpty() == true
 
     Scaffold(
         topBar = {
@@ -213,14 +207,10 @@ internal fun CoursePlanPreviewContent(
             )
         },
         bottomBar = {
-            CoursePlanPreviewActions(
-                canShowInTimetable = canShowInTimetable,
-                projectionEnabled = draft?.projectionEnabled == true,
-                hasManualCourses = manualCourses.isNotEmpty(),
-                onShowInTimetable = onShowInTimetable,
-                onHideFromTimetable = onHideFromTimetable,
-                onClearDraft = onClearDraft
-            )
+            // 选课预览仅在当前页内做纯本地时间格预览，绝不导入或写入主课表；只保留清理手动预览草稿一个轻量操作。
+            if (manualCourses.isNotEmpty()) {
+                CoursePlanPreviewActions(onClearDraft = onClearDraft)
+            }
         }
     ) { padding ->
         Column(
@@ -447,39 +437,18 @@ private fun WeekSelector(
 
 @Composable
 private fun CoursePlanPreviewActions(
-    canShowInTimetable: Boolean,
-    projectionEnabled: Boolean,
-    hasManualCourses: Boolean,
-    onShowInTimetable: () -> Unit,
-    onHideFromTimetable: () -> Unit,
     onClearDraft: () -> Unit
 ) {
-    Surface(tonalElevation = 3.dp) {
-        Column(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+    Surface(tonalElevation = 2.dp, modifier = Modifier.navigationBarsPadding()) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.End,
         ) {
-            Button(
-                onClick = onShowInTimetable,
-                enabled = canShowInTimetable,
-                modifier = Modifier.fillMaxWidth()
+            TextButton(
+                onClick = onClearDraft,
+                modifier = Modifier.testTag("preview_clear_draft_button"),
             ) {
-                Text(if (projectionEnabled) "更新时间表并打开" else "在时间表中显示")
-            }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                if (projectionEnabled) {
-                    OutlinedButton(onClick = onHideFromTimetable, modifier = Modifier.weight(1f)) {
-                        Text("从时间表隐藏")
-                    }
-                }
-                if (hasManualCourses) {
-                    TextButton(onClick = onClearDraft, modifier = Modifier.weight(1f)) {
-                        Text("清空手动草稿")
-                    }
-                }
+                Text("清空预览草稿", fontSize = 13.sp)
             }
         }
     }

@@ -119,18 +119,36 @@ class EasRememberMeInstrumentedTest {
         assertEquals("true", page.eval("window.clicked"))
     }
 
-    @Test fun shenzhenCasFillsWithoutSubmittingAndLeavesVerificationAlone() = Page("""
-        <form onsubmit="window.sent=true;return false">
-          <input name="username" id="user"><input type="password" id="pass">
-          <button type="submit" onclick="window.sent=true">登录</button>
-        </form>
-    """, "https://ids-hit-edu-cn-s.hitsz.edu.cn/authserver/login").use { page ->
-        val fill = ShenzhenWebHandoff.autofillScript("student", "dummy")
-        assertEquals("true", page.eval(fill))
-        assertEquals("true", page.eval("user.value === 'student' && pass.value === 'dummy' && !window.sent"))
-        page.eval("document.forms[0].reset();document.body.insertAdjacentHTML('beforeend','<input autocomplete=one-time-code>')")
-        assertEquals("false", page.eval(fill))
-        assertEquals("true", page.eval("!user.value && !pass.value && !window.sent"))
+    @Test fun shenzhenCasFillsWithoutSubmittingAndLeavesVerificationAlone() {
+        for (base in listOf(
+            "https://ids-hit-edu-cn-s.hitsz.edu.cn/authserver/login",
+            "https://ids.hit.edu.cn/authserver/login",
+        )) {
+            Page("""
+                <form onsubmit="window.sent=true;return false">
+                  <input name="username" id="user"><input type="password" id="pass">
+                  <button type="submit" onclick="window.sent=true">登录</button>
+                </form>
+            """, base).use { page ->
+                val fill = ShenzhenWebHandoff.autofillScript("student", "dummy")
+                assertEquals("true", page.eval(fill))
+                assertEquals("true", page.eval("user.value === 'student' && pass.value === 'dummy' && !window.sent"))
+                page.eval("document.forms[0].reset();document.body.insertAdjacentHTML('beforeend','<input autocomplete=one-time-code>')")
+                assertEquals("false", page.eval(fill))
+                assertEquals("true", page.eval("!user.value && !pass.value && !window.sent"))
+            }
+        }
+    }
+
+    @Test fun mobileCasRememberMeSpanCheckedOnceAndTrustDeviceUntouched() = Page("""
+        <input type="checkbox" name="rememberMe" id="rememberMe" value="true"
+          onchange="window.changes=(window.changes||0)+1"/><span class="rememberMe_font m_font">7天免登录</span>
+        <input type="checkbox" id="trustDevice"/><span>信任此设备</span>
+    """).use { page ->
+        repeat(3) { page.runRememberMe() }
+        assertEquals("true", page.eval("document.getElementById('rememberMe').checked"))
+        assertEquals("1", page.eval("window.changes"))
+        assertEquals("false", page.eval("document.getElementById('trustDevice').checked"))
     }
 
     @Test fun shenzhenPortalShellNeedsPositiveEvidenceAndNoVisibleChallenge() = Page("""

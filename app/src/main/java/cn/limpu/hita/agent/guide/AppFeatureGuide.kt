@@ -17,6 +17,11 @@ enum class MoreRuleKey {
     SILENT_POD,
     LIBRARY,
     LAB_CENTER,
+    BENBU_CAMPUS_CARD,
+    BENBU_LIBRARY,
+    WEIHAI_CAMPUS_CARD,
+    WEIHAI_LIBRARY,
+    TEACHING_EVALUATION,
     MORE_FEATURES,
     ACADEMIC_EXAM,
     ACADEMIC_SCORE,
@@ -81,6 +86,11 @@ data class AppGuideEntry(
             MoreRuleKey.SILENT_POD -> CampusExtension.SILENT_POD in CampusExtension.available(campus, loggedIn)
             MoreRuleKey.LIBRARY -> CampusExtension.LIBRARY in CampusExtension.available(campus, loggedIn)
             MoreRuleKey.LAB_CENTER -> CampusExtension.LAB_CENTER in CampusExtension.available(campus, loggedIn)
+            MoreRuleKey.BENBU_CAMPUS_CARD -> CampusExtension.BENBU_CAMPUS_CARD in CampusExtension.available(campus, loggedIn)
+            MoreRuleKey.BENBU_LIBRARY -> CampusExtension.BENBU_LIBRARY in CampusExtension.available(campus, loggedIn)
+            MoreRuleKey.WEIHAI_CAMPUS_CARD -> CampusExtension.WEIHAI_CAMPUS_CARD in CampusExtension.available(campus, loggedIn)
+            MoreRuleKey.WEIHAI_LIBRARY -> CampusExtension.WEIHAI_LIBRARY in CampusExtension.available(campus, loggedIn)
+            MoreRuleKey.TEACHING_EVALUATION -> MoreVisibilityPolicy.showTeachingEvaluation(loggedIn, campus)
             MoreRuleKey.ACADEMIC_EXAM -> AcademicFunctionItem.EXAM in MoreVisibilityPolicy.academicFunctions(loggedIn, token)
             MoreRuleKey.ACADEMIC_SCORE -> AcademicFunctionItem.SCORE in MoreVisibilityPolicy.academicFunctions(loggedIn, token)
             MoreRuleKey.ACADEMIC_SHENZHEN_GRADE_DETAIL ->
@@ -145,8 +155,8 @@ object AppFeatureGuide {
         ),
         AppGuideEntry(
             id = "more_function_extension", title = "功能扩展目录", path = "「更多」→「功能扩展」",
-            summary = "包含校园扩展（深圳专属服务）与「底部功能」开关（待办/资讯/助手）。目录本身未登录可见。",
-            loginRequired = false, campusNote = "三校区通用", keywords = listOf("功能扩展", "扩展"),
+            summary = "包含按校区隔离的校园扩展（深圳校园卡/静音舱/大学城图书馆/电子实验中心；本部校园卡/图书馆；威海校园卡/图书馆）、评教（仅深圳已登录，位于上方扩展组与底部功能组之间并各留分组间距）以及「底部功能」开关（待办/资讯/助手）。目录本身未登录可见；扩展与评教需对应校区登录。",
+            loginRequired = false, campusNote = "三校区通用（扩展与评教按校区与登录态过滤）", keywords = listOf("功能扩展", "扩展"),
             moreRule = MoreRuleKey.FUNCTION_EXTENSION,
         ),
         AppGuideEntry(
@@ -157,8 +167,8 @@ object AppFeatureGuide {
         ),
         AppGuideEntry(
             id = "more_resources_root", title = "更多资源目录", path = "「更多」→「更多资源」",
-            summary = "原「课程资源」改名为「更多资源」。保留查询资源、提交课程资料 PR、实用网址（登录可见），并在登录后新增「校园通讯录」一栏入口。",
-            loginRequired = false, campusNote = "三校区通用（部分栏需登录）",
+            summary = "原「课程资源」改名为「更多资源」。查询资源、提交课程资料 PR、实用网址（登录可见）和校园通讯录（登录可见）在同一分组卡片内紧密相连排列，不再单独隔开。",
+            loginRequired = false, campusNote = "三校区通用（部分条目需登录）",
             keywords = listOf("更多资源", "课程资源", "资源目录"), moreRule = MoreRuleKey.MORE_RESOURCES_ROOT,
         ),
         AppGuideEntry(
@@ -168,9 +178,9 @@ object AppFeatureGuide {
             moreRule = MoreRuleKey.SETTINGS_ROOT,
         ),
         AppGuideEntry(
-            id = "ext_campus_card", title = "校园卡", path = "「更多」→「功能扩展」→「校园卡」",
-            summary = "深圳校区一卡通相关服务，依赖深圳独立门户会话。仅深圳校区且已登录时显示；其他校区或未登录不显示。",
-            loginRequired = true, campusNote = "仅深圳校区且已登录", keywords = listOf("校园卡", "一卡通", "饭卡"),
+            id = "ext_campus_card", title = "校园卡（深圳）", path = "「更多」→「功能扩展」→「校园卡」",
+            summary = "深圳校区一卡通服务，依赖深圳独立门户会话。仅深圳校区且已登录时显示；本部/威海有各自独立的校园卡入口，不混用会话。",
+            loginRequired = true, campusNote = "仅深圳校区且已登录", keywords = listOf("校园卡", "一卡通", "饭卡", "深圳校园卡"),
             moreRule = MoreRuleKey.CAMPUS_CARD,
         ),
         AppGuideEntry(
@@ -180,8 +190,8 @@ object AppFeatureGuide {
             moreRule = MoreRuleKey.SILENT_POD,
         ),
         AppGuideEntry(
-            id = "ext_library", title = "大学城图书馆", path = "「更多」→「功能扩展」→「大学城图书馆」",
-            summary = "深圳大学城图书馆查询服务。仅深圳校区且已登录时显示。",
+            id = "ext_library", title = "大学城图书馆（深圳）", path = "「更多」→「功能扩展」→「大学城图书馆」",
+            summary = "深圳大学城图书馆在馆人数与空间占用查询服务。仅深圳校区且已登录时显示；本部/威海有各自的图书馆扩展入口。",
             loginRequired = true, campusNote = "仅深圳校区且已登录", keywords = listOf("图书馆", "大学城图书馆"),
             moreRule = MoreRuleKey.LIBRARY,
         ),
@@ -190,6 +200,36 @@ object AppFeatureGuide {
             summary = "本部/深圳相关实验服务中以深圳实验中心门户会话接入的扩展入口，代码仅允许深圳已登录账号显示。",
             loginRequired = true, campusNote = "仅深圳校区且已登录", keywords = listOf("电子实验", "实验中心"),
             moreRule = MoreRuleKey.LAB_CENTER,
+        ),
+        AppGuideEntry(
+            id = "ext_benbu_campus_card", title = "校园卡（本部）", path = "「更多」→「功能扩展」→「校园卡」",
+            summary = "本部一卡通余额与消费流水查询，在本部门户 i.hit.edu.cn 页面会话内读取并校验学号一致。仅本部校区且已登录时显示，与深圳/威海扩展完全隔离。",
+            loginRequired = true, campusNote = "仅本部校区且已登录", keywords = listOf("本部校园卡", "校园卡", "一卡通", "余额"),
+            moreRule = MoreRuleKey.BENBU_CAMPUS_CARD,
+        ),
+        AppGuideEntry(
+            id = "ext_benbu_library", title = "图书馆（本部）", path = "「更多」→「功能扩展」→「图书馆」",
+            summary = "本部图书馆开馆时间、公告、馆藏 OPAC 检索与读者服务入口（公共 HTTPS 数据，无需读者登录）。仅本部校区且教务已登录时在功能扩展显示。",
+            loginRequired = true, campusNote = "仅本部校区且已登录", keywords = listOf("本部图书馆", "图书馆", "馆藏", "开馆时间"),
+            moreRule = MoreRuleKey.BENBU_LIBRARY,
+        ),
+        AppGuideEntry(
+            id = "ext_weihai_campus_card", title = "校园卡（威海）", path = "「更多」→「功能扩展」→「校园卡」",
+            summary = "威海校园卡余额查询，在威海缴费平台页面会话内读取并校验学号一致。仅威海校区且已登录时显示，与深圳/本部扩展完全隔离。",
+            loginRequired = true, campusNote = "仅威海校区且已登录", keywords = listOf("威海校园卡", "校园卡", "一卡通", "缴费平台"),
+            moreRule = MoreRuleKey.WEIHAI_CAMPUS_CARD,
+        ),
+        AppGuideEntry(
+            id = "ext_weihai_library", title = "图书馆（威海）", path = "「更多」→「功能扩展」→「图书馆」",
+            summary = "威海图书馆开馆时间、公告、馆藏 OPAC 检索与馆内服务入口（公共页面数据，馆藏检索建议校园网）。仅威海校区且教务已登录时在功能扩展显示。",
+            loginRequired = true, campusNote = "仅威海校区且已登录", keywords = listOf("威海图书馆", "图书馆", "馆藏", "开馆时间"),
+            moreRule = MoreRuleKey.WEIHAI_LIBRARY,
+        ),
+        AppGuideEntry(
+            id = "ext_teaching_evaluation", title = "评教", path = "「更多」→「功能扩展」→「评教」",
+            summary = "深圳麦可思教学评价（hitsz.mycospxk.com）：查看评教任务与进度、按教师填写问卷、快捷标签、暂存草稿与确认提交。位于功能扩展上方校区扩展组与下方底部功能组之间，上下均保留分组间距。仅深圳校区且已登录显示；进入后需统一身份认证登录评教平台。",
+            loginRequired = true, campusNote = "仅深圳校区且已登录", keywords = listOf("评教", "教学评价", "评价问卷", "麦可思"),
+            moreRule = MoreRuleKey.TEACHING_EVALUATION,
         ),
         AppGuideEntry(
             id = "ext_more_features", title = "底部功能开关", path = "「更多」→「功能扩展」→「底部功能」",
@@ -234,9 +274,9 @@ object AppFeatureGuide {
             moreRule = MoreRuleKey.ACADEMIC_WEIHAI_OPEN_LAB,
         ),
         AppGuideEntry(
-            id = "jw_catalog", title = "课程目录 / 研究生课程目录", path = "「更多」→「教务功能」→「课程目录」或研究生课程目录入口",
-            summary = "课程目录查询。仅深圳校区（显示课程目录）或威海校区研究生（显示研究生课程目录）且已登录时显示；本部及威海本科生不显示此入口。",
-            loginRequired = true, campusNote = "仅深圳已登录或威海研究生已登录", keywords = listOf("课程目录", "选课目录", "研究生课程目录", "开课查询"),
+            id = "jw_catalog", title = "课程浏览和选课 / 研究生课程目录", path = "「更多」→「教务功能」→「课程浏览和选课」（深圳）或「研究生课程目录」（威海研究生）",
+            summary = "原深圳课程浏览已合并选课并改名为「课程浏览和选课」：教务返回选课开放时可勾选或直接选课并自动核对结果，未开放或教务未确认开放时仅可浏览课程；支持选课记录查询与结果核对。威海研究生仍显示只读「研究生课程目录」。本部及威海本科不显示此入口。",
+            loginRequired = true, campusNote = "仅深圳已登录或威海研究生已登录", keywords = listOf("课程浏览和选课", "课程浏览", "深圳课程浏览", "选课", "选课目录", "研究生课程目录", "开课查询"),
             moreRule = MoreRuleKey.ACADEMIC_COURSE_CATALOG,
         ),
         AppGuideEntry(

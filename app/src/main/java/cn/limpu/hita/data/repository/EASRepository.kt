@@ -81,6 +81,7 @@ import dagger.hilt.components.SingletonComponent
 @InstallIn(SingletonComponent::class)
 internal interface EasRepositoryWiringEntryPoint {
     fun easRepository(): EASRepository
+    fun teachingEvaluationSessionManager(): TeachingEvaluationSessionManager
     fun appDatabase(): AppDatabase
     fun eventItemDao(): EventItemDao
     fun scoreCacheDao(): ScoreCacheDao
@@ -364,12 +365,19 @@ class EASRepository @Inject internal constructor(
     }
 
     // ===== 委托给 shenzhenRepository =====
+    override suspend fun prepareBatch(job: CourseSelectionJob): String? =
+        shenzhenRepository.prepareBatch(job)
     override suspend fun beginExecution(job: CourseSelectionJob,
         owner: Any) = shenzhenRepository.beginExecution(job, owner)
     override suspend fun endExecution(job: CourseSelectionJob,
         owner: Any) = shenzhenRepository.endExecution(job, owner)
     override suspend fun submitOnce(job: CourseSelectionJob,
         course: CourseSelectionJobCourse): CourseSelectionCourseResult = shenzhenRepository.submitOnce(job, course)
+    override suspend fun submitOnceWithFilters(
+        job: CourseSelectionJob,
+        course: CourseSelectionJobCourse,
+        filterOverrides: Map<String, String>,
+    ): CourseSelectionCourseResult = shenzhenRepository.submitOnceWithFilters(job, course, filterOverrides)
     override suspend fun selectedRequestIds(job: CourseSelectionJob) = shenzhenRepository.selectedRequestIds(job)
     internal fun currentCourseSelectionCredentialScopeGeneration() = shenzhenRepository.currentCourseSelectionCredentialScopeGeneration()
 
@@ -1243,7 +1251,9 @@ class EASRepository @Inject internal constructor(
         pool: ShenzhenSelectionPool,
         keyword: String,
         page: Int,
-        pageSize: Int = 20): LiveData<DataState<ShenzhenCourseCatalogPage>> = shenzhenRepository.queryShenzhenAvailableCourses(term, pool, keyword, page, pageSize)
+        pageSize: Int = 20,
+        filters: cn.limpu.hita.data.model.eas.ShenzhenCourseQueryFilters = cn.limpu.hita.data.model.eas.ShenzhenCourseQueryFilters(),
+    ): LiveData<DataState<ShenzhenCourseCatalogPage>> = shenzhenRepository.queryShenzhenAvailableCourses(term, pool, keyword, page, pageSize, filters)
     fun queryShenzhenSchoolCourses(term: TermItem,
         studentType: String,
         keyword: String,

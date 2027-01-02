@@ -1,5 +1,15 @@
 package cn.limpu.hita.data.model.eas
 
+/** 服务端选课页面返回的规则上下文（当前学期、跨年级与过滤开关），用于提交表单回填。 */
+data class CourseSelectionSubmissionContext(
+    val currentYearCode: String,
+    val currentTermCode: String,
+    val currentCombinedCode: String,
+    val allowsCrossGrade: String = "0",
+    val filtersConflictingCourses: String = "0",
+    val filtersCapacityLimitedCourses: String = "0",
+)
+
 enum class CourseSelectionJobStatus {
     WAITING,
     RUNNING,

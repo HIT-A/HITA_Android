@@ -104,7 +104,8 @@ class CourseSelectionJobPolicyTest {
             )
         )
         assertTrue(CourseSelectionJobPolicy.MAX_COURSES == 20)
-        assertTrue(CourseSelectionJobPolicy.MAX_CONCURRENCY == 10)
+        // 教务对选课高频提交有限流，并发上限固定为 2，由请求起点节流器控制发送间隔。
+        assertTrue(CourseSelectionJobPolicy.MAX_CONCURRENCY == 2)
         assertEquals(500L, CourseSelectionJobPolicy.MIN_SCHEDULE_DELAY_MS)
         assertEquals(86_400_000L, CourseSelectionJobPolicy.MAX_SCHEDULE_AHEAD_MS)
     }

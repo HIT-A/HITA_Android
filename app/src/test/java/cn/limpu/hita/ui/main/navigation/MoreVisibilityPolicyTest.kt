@@ -123,9 +123,21 @@ class MoreVisibilityPolicyTest {
 
     @Test
     fun `every campus related more entry is covered by policy or campus extension gate`() {
-        val szCampusExtensionsLoggedOut = CampusExtension.available(EASToken.Campus.SHENZHEN, loggedIn = false)
-        assertTrue(szCampusExtensionsLoggedOut.isEmpty())
-        val szCampusExtensionsLoggedIn = CampusExtension.available(EASToken.Campus.SHENZHEN, loggedIn = true)
-        assertEquals(CampusExtension.entries.size, szCampusExtensionsLoggedIn.size)
+        assertTrue(CampusExtension.available(EASToken.Campus.SHENZHEN, loggedIn = false).isEmpty())
+        assertTrue(CampusExtension.available(EASToken.Campus.BENBU, loggedIn = false).isEmpty())
+        assertTrue(CampusExtension.available(EASToken.Campus.WEIHAI, loggedIn = false).isEmpty())
+
+        val sz = CampusExtension.available(EASToken.Campus.SHENZHEN, loggedIn = true)
+        val benbu = CampusExtension.available(EASToken.Campus.BENBU, loggedIn = true)
+        val weihai = CampusExtension.available(EASToken.Campus.WEIHAI, loggedIn = true)
+        assertEquals(4, sz.size)
+        assertEquals(2, benbu.size)
+        assertEquals(2, weihai.size)
+        assertEquals(CampusExtension.entries.size, (sz + benbu + weihai).toSet().size)
+
+        assertTrue(MoreVisibilityPolicy.showTeachingEvaluation(true, EASToken.Campus.SHENZHEN))
+        assertFalse(MoreVisibilityPolicy.showTeachingEvaluation(true, EASToken.Campus.BENBU))
+        assertFalse(MoreVisibilityPolicy.showTeachingEvaluation(true, EASToken.Campus.WEIHAI))
+        assertFalse(MoreVisibilityPolicy.showTeachingEvaluation(false, EASToken.Campus.SHENZHEN))
     }
 }

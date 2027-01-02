@@ -83,7 +83,7 @@ class EASWebSource internal constructor(
     private val webHostOverride: String? = null,
     private val examApiHostOverride: String? = null,
     private val onApiSessionChanged: ((EASToken, String?, Map<String, String>) -> Unit)? = null,
-) : EASShenzhenService, EASScoreSummaryService {
+) : EASShenzhenService, EASScoreSummaryService, ShenzhenSelectionContextGateway {
 
     private val hostName = apiHostOverride?.trimEnd('/') ?: "https://mjw.hitsz.edu.cn/incoSpringBoot"
     private val jwDirectHostName = "https://jw.hitsz.edu.cn"
@@ -123,7 +123,8 @@ class EASWebSource internal constructor(
     )
 
     private fun jwHostName(token: EASToken): String =
-        webHostOverride?.trimEnd('/')
+        ShenzhenDebugWebHostOverride.current()
+            ?: webHostOverride?.trimEnd('/')
             ?: if (token.webBaseUrl?.trimEnd('/') == jwProxyHostName) jwProxyHostName else jwDirectHostName
 
     private fun jwRequestTimeout(path: String): Int = if (
@@ -301,28 +302,9 @@ class EASWebSource internal constructor(
     ): Connection.Response {
         val configuredHost = jwHostName(token)
         require(token.hasShenzhenWebSession()) { "A Shenzhen Web session is required" }
-        val cookieJar = token.webCookies
 
-        fun executeAt(host: String): Connection.Response {
-            val base = host.trimEnd('/')
-            val req = Jsoup.newSession()
-                .url("$base$path")
-                .header("Accept", "*/*")
-                .header("Accept-Language", "zh-CN,zh;q=0.9")
-                .header("RoleCode", "01")
-                .header("X-Requested-With", "XMLHttpRequest")
-                .header("Origin", base)
-                .header("Referer", "$base$refererPath")
-                .header("Content-Type", "application/x-www-form-urlencoded; charset=UTF-8")
-                .userAgent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/146.0.0.0 Safari/537.36")
-                .cookies(cookieJar)
-                .timeout(jwRequestTimeout(path))
-                .ignoreContentType(true)
-                .ignoreHttpErrors(true)
-                .method(Connection.Method.POST)
-            data.forEach { (k, v) -> req.data(k, v) }
-            return req.execute().also { response -> if (response.cookies().isNotEmpty() && !isUnusableJwResponse(response)) cookieJar.putAll(response.cookies()) }
-        }
+        fun executeAt(host: String): Connection.Response =
+            executeJwFormAt(token, host, path, data, refererPath)
 
         var resp = executeAt(configuredHost)
 
@@ -332,6 +314,42 @@ class EASWebSource internal constructor(
         onTokenRefreshed?.invoke(token)
         return resp
     }
+
+    private fun executeJwFormAt(
+        token: EASToken,
+        host: String,
+        path: String,
+        data: Map<String, String>,
+        refererPath: String,
+    ): Connection.Response {
+        val base = host.trimEnd('/')
+        val cookieJar = token.webCookies
+        val req = Jsoup.newSession()
+            .url("$base$path")
+            .header("Accept", "*/*")
+            .header("Accept-Language", "zh-CN,zh;q=0.9")
+            .header("RoleCode", "01")
+            .header("X-Requested-With", "XMLHttpRequest")
+            .header("Origin", base)
+            .header("Referer", "$base$refererPath")
+            .header("Content-Type", "application/x-www-form-urlencoded; charset=UTF-8")
+            .userAgent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/146.0.0.0 Safari/537.36")
+            .cookies(cookieJar)
+            .timeout(jwRequestTimeout(path))
+            .ignoreContentType(true)
+            .ignoreHttpErrors(true)
+            .method(Connection.Method.POST)
+        data.forEach { (k, v) -> req.data(k, v) }
+        return req.execute().also { response ->
+            if (response.cookies().isNotEmpty() && !isUnusableJwResponse(response)) {
+                cookieJar.putAll(response.cookies())
+            }
+        }
+    }
+
+    /** 旧 token 的 webBaseUrl 仍是 aTrust 代理域且响应不可用时，/user/me 需要直连复核。 */
+    internal fun shouldRetryShenzhenUserMeDirect(responseUsable: Boolean): Boolean =
+        webHostOverride == null && !responseUsable
 
     /**
      * 旧的校外代理根地址（jw-hitsz-edu-cn）现在挂在 aTrust 网关后面：请求会被 302 到
@@ -784,6 +802,17 @@ class EASWebSource internal constructor(
     ): LiveData<DataState<ShenzhenCourseCatalogPage>> =
         academicSource.queryShenzhenAvailableCourses(token, term, pool, keyword, page, pageSize)
 
+    override fun queryShenzhenAvailableCoursesWithFilters(
+        token: EASToken,
+        term: TermItem,
+        pool: ShenzhenSelectionPool,
+        keyword: String,
+        page: Int,
+        pageSize: Int,
+        filters: cn.limpu.hita.data.model.eas.ShenzhenCourseQueryFilters,
+    ): LiveData<DataState<ShenzhenCourseCatalogPage>> =
+        academicSource.queryShenzhenAvailableCourses(token, term, pool, keyword, page, pageSize, filters)
+
     @WorkerThread
     override fun submitShenzhenCourseOnce(
         token: EASToken,
@@ -791,6 +820,94 @@ class EASWebSource internal constructor(
         course: CourseSelectionJobCourse
     ): CourseSelectionCourseResult =
         academicSource.submitShenzhenCourseOnce(token, job, course)
+
+    override fun submitShenzhenCourseOnceWithContext(
+        token: EASToken,
+        job: CourseSelectionJob,
+        course: CourseSelectionJobCourse,
+        context: cn.limpu.hita.data.model.eas.CourseSelectionSubmissionContext?,
+    ): CourseSelectionCourseResult =
+        academicSource.submitShenzhenCourseOnce(token, job, course, context)
+
+    override fun fetchSelectionBatchContextOnce(
+        token: EASToken,
+        term: cn.limpu.hita.data.model.eas.TermItem,
+        poolCode: String,
+    ): ShenzhenSelectionBatchContext? {
+        return try {
+            if (!token.hasShenzhenWebSession()) {
+                return ShenzhenSelectionBatchContext(authRequired = true, httpOk = false, availability = null, submissionContext = null)
+            }
+            // 与选课页一致先用 queryYxkc 初始化学期/池会话状态，再从 queryKxrw 的 xsxkPage.xkgzszOne
+            // 读取官方行内按钮使用的 dqsj/ksrq/jsrq 窗口与提交表单上下文。
+            val form = buildShenzhenPoolQueryForm(
+                studentType = token.getStudentType(),
+                term = term,
+                poolCode = poolCode,
+                keyword = "",
+                page = 1,
+                pageSize = 1,
+            )
+            val initResponse = jwSelectionFormPostOnce(
+                token, "/Xsxk/queryYxkc?sf_request_type=ajax", form, "/Xsxk/query/1",
+            )
+            mergeShenzhenCourseSelectionCookies(token, initResponse)
+            if (isJwAuthenticationExpired(initResponse)) {
+                return ShenzhenSelectionBatchContext(authRequired = true, httpOk = false, availability = null, submissionContext = null)
+            }
+            if (initResponse.statusCode() !in 200..299) {
+                return ShenzhenSelectionBatchContext(authRequired = false, httpOk = false, availability = null, submissionContext = null)
+            }
+            val initBody = initResponse.body()
+            val initFailure = ShenzhenCourseCatalogParser.failureMessage(initBody)
+            val initAvailability = ShenzhenCourseCatalogParser.parseSelectionAvailabilityFromBody(initBody)
+            val initContext = ShenzhenCourseCatalogParser.parseSubmissionContextFromBody(initBody)
+            if (initFailure != null) {
+                return ShenzhenSelectionBatchContext(
+                    authRequired = false,
+                    httpOk = false,
+                    availability = initAvailability,
+                    submissionContext = null,
+                    errorMessage = initFailure,
+                )
+            }
+
+            shenzhenSelectionQueryPacer.awaitTurn()
+            Thread.sleep(150L)
+            val response = jwSelectionFormPostOnce(
+                token, "/Xsxk/queryKxrw?sf_request_type=ajax", form, "/Xsxk/query/1",
+            )
+            mergeShenzhenCourseSelectionCookies(token, response)
+            if (isJwAuthenticationExpired(response)) {
+                return ShenzhenSelectionBatchContext(authRequired = true, httpOk = false, availability = null, submissionContext = null)
+            }
+            if (response.statusCode() !in 200..299) {
+                return ShenzhenSelectionBatchContext(authRequired = false, httpOk = false, availability = null, submissionContext = null)
+            }
+            val body = response.body()
+            val failure = ShenzhenCourseCatalogParser.failureMessage(body)
+            if (failure != null) {
+                return ShenzhenSelectionBatchContext(
+                    authRequired = false,
+                    httpOk = false,
+                    availability = initAvailability,
+                    submissionContext = null,
+                    errorMessage = failure,
+                )
+            }
+            val pageAvailability = ShenzhenCourseCatalogParser.parseSelectionAvailabilityFromBody(body)
+            ShenzhenSelectionBatchContext(
+                authRequired = false,
+                httpOk = true,
+                availability = pageAvailability?.mergedWithFallback(initAvailability) ?: initAvailability,
+                submissionContext = ShenzhenCourseCatalogParser.parseSubmissionContextFromBody(body) ?: initContext,
+            )
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            null
+        }
+    }
 
     @WorkerThread
     override fun getShenzhenSelectedRequestIdsOnce(
@@ -1595,7 +1712,21 @@ class EASWebSource internal constructor(
         onExpired: () -> Unit = {},
     ): EASToken? {
         return try {
-            val response = jwFormPost(token, "/user/me")
+            var response = jwFormPost(token, "/user/me")
+            var fellBackToDirect = false
+            // 旧 token 的 webBaseUrl 仍是代理域时 /user/me 会打到回源 502 的 aTrust 代理；
+            // 这里直连复核，但只有在学号与身份都校验通过后才把 webBaseUrl 落成直连。
+            if (token.webBaseUrl?.trimEnd('/')?.equals(jwProxyHostName, ignoreCase = true) == true &&
+                shouldRetryShenzhenUserMeDirect(!isUnusableJwResponse(response))
+            ) {
+                val direct = executeJwFormAt(
+                    token, jwDirectHostName, "/user/me", emptyMap(), "/authentication/main"
+                )
+                if (!isUnusableJwResponse(direct)) {
+                    response = direct
+                    fellBackToDirect = true
+                }
+            }
             if (isJwAuthenticationExpired(response)) {
                 onExpired()
                 return null
@@ -1620,6 +1751,7 @@ class EASWebSource internal constructor(
             token.school = payload.optString("bmmc", "").trim().takeIf { it.isNotBlank() } ?: token.school
             token.phone = payload.optString("lxdh", "").trim().takeIf { it.isNotBlank() } ?: token.phone
             shenzhenStudentType(payload)?.let { token.stutype = it }
+            if (fellBackToDirect) token.webBaseUrl = jwDirectHostName
             if (!newLogin) onTokenRefreshed?.invoke(token)
             token
         } catch (error: Exception) {

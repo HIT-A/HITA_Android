@@ -4,10 +4,12 @@ import cn.limpu.hita.R
 import cn.limpu.hita.data.model.eas.EASToken
 
 /**
- * 「扩展」栏可用的校园服务。
+ * 「功能扩展」上方分组的校园服务入口。
  *
- * 这些入口都依赖深圳校区的独立门户会话（dxcdp / utszlib / lab.hitsz.edu.cn），
- * 因此只在深圳校区且已登录时出现。判定收敛到 [available]，`!isNotEmpty()` 时不渲染整栏。
+ * 各校区拥有独立扩展项，互不混用：
+ * - 深圳：校园卡、静音舱、大学城图书馆、电子实验中心（深圳独立门户会话）；
+ * - 本部：本部校园卡、本部图书馆（i.hit.edu.cn 与 lib.hit.edu.cn）；
+ * - 威海：威海校园卡、威海图书馆（sinojy 缴费平台与 lib.hitwh.edu.cn）。
  */
 enum class CampusExtension(
     val titleRes: Int,
@@ -34,19 +36,44 @@ enum class CampusExtension(
         subtitleRes = R.string.extension_lab_center_subtitle,
         iconRes = R.drawable.ic_baseline_done_24,
     ),
+    BENBU_CAMPUS_CARD(
+        titleRes = R.string.extension_campus_card_title,
+        subtitleRes = R.string.extension_campus_card_subtitle,
+        iconRes = R.drawable.ic_bx_credit,
+    ),
+    BENBU_LIBRARY(
+        titleRes = R.string.extension_generic_library_title,
+        subtitleRes = R.string.extension_library_subtitle,
+        iconRes = R.drawable.ic_baseline_search_24,
+    ),
+    WEIHAI_CAMPUS_CARD(
+        titleRes = R.string.extension_campus_card_title,
+        subtitleRes = R.string.extension_campus_card_subtitle,
+        iconRes = R.drawable.ic_bx_credit,
+    ),
+    WEIHAI_LIBRARY(
+        titleRes = R.string.extension_generic_library_title,
+        subtitleRes = R.string.extension_library_subtitle,
+        iconRes = R.drawable.ic_baseline_search_24,
+    ),
     ;
 
     companion object {
+        private val SHENZHEN_EXTENSIONS = listOf(CAMPUS_CARD, SILENT_POD, LIBRARY, LAB_CENTER)
+        private val BENBU_EXTENSIONS = listOf(BENBU_CAMPUS_CARD, BENBU_LIBRARY)
+        private val WEIHAI_EXTENSIONS = listOf(WEIHAI_CAMPUS_CARD, WEIHAI_LIBRARY)
+
         /**
-         * 只有深圳校区的已登录账号才有可用扩展。
-         *
-         * 未登录时 [EASToken.campus] 仍默认深圳，因此必须同时判断登录态；
-         * 只看校区会把未登录用户当成本部之外的深圳用户。
+         * 按校区返回各自专属扩展列表；未登录（包括默认 campus 为深圳的未登录 token）返回空列表。
+         * 三个校区列表两两不相交，防止跨校区入口或会话串用。
          */
         fun available(campus: EASToken.Campus?, loggedIn: Boolean): List<CampusExtension> {
-            if (!loggedIn) return emptyList()
-            if (campus != EASToken.Campus.SHENZHEN) return emptyList()
-            return entries
+            if (!loggedIn || campus == null) return emptyList()
+            return when (campus) {
+                EASToken.Campus.SHENZHEN -> SHENZHEN_EXTENSIONS
+                EASToken.Campus.BENBU -> BENBU_EXTENSIONS
+                EASToken.Campus.WEIHAI -> WEIHAI_EXTENSIONS
+            }
         }
     }
 }

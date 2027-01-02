@@ -479,8 +479,6 @@ class TimetableComponentInstrumentedTest {
                     scheduleState = DataState(schedule.toMutableList(), DataState.STATE.SUCCESS),
                     draft = null,
                     onBack = {},
-                    onShowInTimetable = {},
-                    onHideFromTimetable = {},
                     onClearDraft = {},
                     onRetryDependencies = {},
                 )

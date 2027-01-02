@@ -51,6 +51,47 @@ internal class EASShenzhenRepository(
         private const val JW_PROXY_BASE_URL = "https://jw-hitsz-edu-cn.hitsz.edu.cn"
         private const val SCORE_CACHE_RETENTION_MS = 365L * 24L * 60L * 60L * 1000L
     }
+    private val selectionBatchContexts = java.util.concurrent.ConcurrentHashMap<String, cn.limpu.hita.data.model.eas.CourseSelectionSubmissionContext>()
+
+    override suspend fun prepareBatch(job: CourseSelectionJob): String? = withContext(Dispatchers.IO) {
+        val contextGateway = shenzhenService as? cn.limpu.hita.data.source.web.eas.ShenzhenSelectionContextGateway
+            ?: return@withContext null
+        val token = courseSelectionExecutionTokens.requireToken(job)
+        val term = TermItem(job.termYearCode, job.termYearCode, job.termCode, "")
+        val batch = contextGateway.fetchSelectionBatchContextOnce(token, term, job.courses.first().poolCode)
+            ?: return@withContext "网络异常，未能确认教务选课开放状态，本次未提交任何课程"
+        if (batch.authRequired) {
+            return@withContext "深圳 Web 会话已失效，请重新登录后再选课"
+        }
+        batch.errorMessage?.let { rawError ->
+            val sanitized = cn.limpu.hita.data.model.eas.CourseSelectionMessageSanitizer.sanitize(rawError)
+            return@withContext sanitized.ifBlank { "教务选课查询暂不可用，本次未提交任何课程" }
+        }
+        if (!batch.httpOk) {
+            return@withContext "教务选课服务暂不可用，本次未提交任何课程"
+        }
+        batch.submissionContext?.let { selectionBatchContexts[job.id] = it }
+        val availability = batch.availability
+        val open = availability?.isOpenForSelection
+        when (open) {
+            true -> null
+            false -> {
+                val rawMessage = availability.serverExplanation
+                val fallback = if (!availability.startsAt.isNullOrBlank() && !availability.endsAt.isNullOrBlank()) {
+                    "当前不在选课开放时间内（开放时段：${availability.startsAt} 至 ${availability.endsAt}），本次未提交任何课程"
+                } else {
+                    "当前不在选课开放时间内，本次未提交任何课程"
+                }
+                val message = rawMessage
+                    ?.let { cn.limpu.hita.data.model.eas.CourseSelectionMessageSanitizer.sanitize(it) }
+                    ?.takeIf { it.isNotBlank() }
+                    ?: fallback
+                message
+            }
+            null -> "教务未确认当前选课开放状态，当前仅可浏览，本次未提交任何课程"
+        }
+    }
+
     override suspend fun beginExecution(
         job: CourseSelectionJob,
         owner: Any
@@ -64,6 +105,7 @@ internal class EASShenzhenRepository(
         job: CourseSelectionJob,
         owner: Any
     ) {
+        selectionBatchContexts.remove(job.id)
         withContext(Dispatchers.IO) {
             courseSelectionExecutionTokens.end(job.id, owner)
         }
@@ -73,11 +115,36 @@ internal class EASShenzhenRepository(
         job: CourseSelectionJob,
         course: CourseSelectionJobCourse
     ): CourseSelectionCourseResult = withContext(Dispatchers.IO) {
-        shenzhenService.submitShenzhenCourseOnce(
-            courseSelectionExecutionTokens.requireToken(job),
-            job,
-            course
-        )
+        val token = courseSelectionExecutionTokens.requireToken(job)
+        val contextGateway = shenzhenService as? cn.limpu.hita.data.source.web.eas.ShenzhenSelectionContextGateway
+        if (contextGateway != null) {
+            contextGateway.submitShenzhenCourseOnceWithContext(
+                token, job, course, selectionBatchContexts[job.id],
+            )
+        } else {
+            shenzhenService.submitShenzhenCourseOnce(token, job, course)
+        }
+    }
+
+    override suspend fun submitOnceWithFilters(
+        job: CourseSelectionJob,
+        course: CourseSelectionJobCourse,
+        filterOverrides: Map<String, String>,
+    ): CourseSelectionCourseResult {
+        if (filterOverrides.isEmpty()) return submitOnce(job, course)
+        val token = withContext(Dispatchers.IO) { courseSelectionExecutionTokens.requireToken(job) }
+        val contextGateway = shenzhenService as? cn.limpu.hita.data.source.web.eas.ShenzhenSelectionContextGateway
+        val base = selectionBatchContexts[job.id]
+        if (contextGateway != null && base != null) {
+            val merged = base.copy(
+                filtersConflictingCourses = filterOverrides["p_sfhlctkc"] ?: base.filtersConflictingCourses,
+                filtersCapacityLimitedCourses = filterOverrides["p_sfhllrlkc"] ?: base.filtersCapacityLimitedCourses,
+            )
+            return withContext(Dispatchers.IO) {
+                contextGateway.submitShenzhenCourseOnceWithContext(token, job, course, merged)
+            }
+        }
+        return submitOnce(job, course)
     }
 
     override suspend fun selectedRequestIds(job: CourseSelectionJob): Set<String> =
@@ -122,22 +189,23 @@ internal class EASShenzhenRepository(
         pool: ShenzhenSelectionPool,
         keyword: String,
         page: Int,
-        pageSize: Int = 20
+        pageSize: Int = 20,
+        filters: cn.limpu.hita.data.model.eas.ShenzhenCourseQueryFilters = cn.limpu.hita.data.model.eas.ShenzhenCourseQueryFilters(),
     ): LiveData<DataState<ShenzhenCourseCatalogPage>> {
         val token = easPreferenceSource.getEasToken()
         val ownerKey = scoreCacheOwnerKey(token)
-            ?: return shenzhenService.queryShenzhenAvailableCourses(
-                token, term, pool, keyword, page, pageSize
+            ?: return shenzhenService.queryShenzhenAvailableCoursesWithFilters(
+                token, term, pool, keyword, page, pageSize, filters
             )
         return getCachedPayload(
             scope = EasQueryScope.from(token),
             ownerKey = ownerKey,
-            cacheKey = "catalog:available:${term.id}:${pool.name}:$keyword:$page:$pageSize",
+            cacheKey = "catalog:available:${term.id}:${pool.name}:$keyword:$page:$pageSize:${filters.cacheKeyFragment}",
             payloadType = ShenzhenCourseCatalogPage::class.java,
             canRefreshRemotely = token.isLogin(),
             remote = {
-                shenzhenService.queryShenzhenAvailableCourses(
-                    token, term, pool, keyword, page, pageSize
+                shenzhenService.queryShenzhenAvailableCoursesWithFilters(
+                    token, term, pool, keyword, page, pageSize, filters
                 )
             },
         )

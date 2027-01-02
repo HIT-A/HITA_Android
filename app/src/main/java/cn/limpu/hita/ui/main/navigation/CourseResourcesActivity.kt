@@ -4,8 +4,10 @@ import android.os.Bundle
 import androidx.appcompat.app.AppCompatActivity
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.livedata.observeAsState
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import cn.limpu.hita.R
 import cn.limpu.hita.data.repository.EASRepository
@@ -17,7 +19,7 @@ import cn.limpu.hita.utils.ActivityUtils.CourseResourceMode
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
 
-/** 「更多资源」二级目录：保留原课程资源入口，登录后可进入校园通讯录。 */
+/** 「更多资源」二级目录：查询资源、提交资料 PR、实用网址与校园通讯录在同一分组卡片内紧密相连。 */
 @AndroidEntryPoint
 class CourseResourcesActivity : AppCompatActivity() {
 
@@ -35,7 +37,7 @@ class CourseResourcesActivity : AppCompatActivity() {
                         title = stringResource(R.string.navi_course_resource_title),
                         onBack = { finish() },
                     ) {
-                        NavigationGroup {
+                        NavigationGroup(modifier = Modifier.testTag(TAG_RESOURCES_GROUP)) {
                             NavigationRow(
                                 icon = R.drawable.ic_baseline_search_24,
                                 title = stringResource(R.string.navi_course_lookup),
@@ -43,6 +45,7 @@ class CourseResourcesActivity : AppCompatActivity() {
                                 onClick = {
                                     ActivityUtils.startCourseResourceSearchActivity(context, mode = CourseResourceMode.VIEW)
                                 },
+                                modifier = Modifier.testTag(TAG_LOOKUP_ROW),
                             )
                             NavigationRow(
                                 icon = R.drawable.ic_baseline_edit_24,
@@ -51,6 +54,7 @@ class CourseResourcesActivity : AppCompatActivity() {
                                 onClick = {
                                     ActivityUtils.startCourseResourceSearchActivity(context, mode = CourseResourceMode.SUBMIT)
                                 },
+                                modifier = Modifier.testTag(TAG_PR_ROW),
                             )
                             if (MoreVisibilityPolicy.showUsefulLinks(easToken.isLogin())) {
                                 NavigationRow(
@@ -58,11 +62,10 @@ class CourseResourcesActivity : AppCompatActivity() {
                                     title = stringResource(R.string.navi_useful_links),
                                     subtitle = stringResource(R.string.navi_useful_links_sub),
                                     onClick = { ActivityUtils.startActivity(context, UsefulLinksActivity::class.java) },
+                                    modifier = Modifier.testTag(TAG_LINKS_ROW),
                                 )
                             }
-                        }
-                        if (MoreVisibilityPolicy.showCampusContacts(easToken.isLogin())) {
-                            NavigationGroup {
+                            if (MoreVisibilityPolicy.showCampusContacts(easToken.isLogin())) {
                                 NavigationRow(
                                     icon = R.drawable.ic_baseline_local_phone_24,
                                     title = stringResource(R.string.campus_contacts_title),
@@ -70,6 +73,7 @@ class CourseResourcesActivity : AppCompatActivity() {
                                     onClick = {
                                         ActivityUtils.startActivity(context, CampusContactsActivity::class.java)
                                     },
+                                    modifier = Modifier.testTag(TAG_CONTACTS_ROW),
                                 )
                             }
                         }
@@ -77,5 +81,13 @@ class CourseResourcesActivity : AppCompatActivity() {
                 }
             }
         })
+    }
+
+    companion object {
+        const val TAG_RESOURCES_GROUP = "more_resources_group"
+        const val TAG_LOOKUP_ROW = "more_resources_lookup_row"
+        const val TAG_PR_ROW = "more_resources_pr_row"
+        const val TAG_LINKS_ROW = "more_resources_links_row"
+        const val TAG_CONTACTS_ROW = "more_resources_contacts_row"
     }
 }
